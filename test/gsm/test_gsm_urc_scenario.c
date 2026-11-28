@@ -13,6 +13,8 @@
 #include "mock_web_server.h"
 #include "mock_iec104_process.h"
 #include "mock_led_driver.h"
+#include "mock_bsp.h"
+#include "mock_gsm_init.h"
 #include "gsm_types.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -231,6 +233,58 @@ void test_network_loss_clears_all_connection_leds_without_modem_restart(void)
     gsm_internet_connection_faild_cd();
 
     TEST_ASSERT_FALSE(gsm_module_restart_requested());
+}
+
+/**
+ * @brief Calisma sirasindaki yeniden baslatma hedefleri simdiki tick'e gore kurar.
+ *
+ * On kosul: Kurtarma yeniden baslatmasi 2^31 ms'den buyuk bir tick degerinde olur.
+ * Beklenen: Periyodik hedefler now + sure, hemen calismasi gerekenler now olur.
+ * Kaynak:   GSM-1; gsm_process_init_old() her modem yeniden baslatmasinda cagrilir.
+ */
+void test_init_arms_deadlines_relative_to_current_tick(void)
+{
+    const uint32_t now = 0x90000000U;
+    gsm_get_tick_IgnoreAndReturn(now);
+    bsp_get_tick_IgnoreAndReturn(now);
+    gsm_load_common_init_vector_Ignore();
+    gsm_set_main_state_Ignore();
+
+    gsm_process_init_old();
+
+    TEST_ASSERT_EQUAL_UINT32(now + 60000U, gsm.sms_check_timer);
+    TEST_ASSERT_EQUAL_UINT32(now + 60000U, gsm.signal_quality_timer);
+    TEST_ASSERT_EQUAL_UINT32(now + 90000U, gsm.network_type_timer);
+    TEST_ASSERT_EQUAL_UINT32(now, gsm.socket_info_timer);
+    TEST_ASSERT_EQUAL_UINT32(now + 60000U, gsm.gprs_check_timer);
+    TEST_ASSERT_EQUAL_UINT32(now, gsm.module_event_timer);
+    TEST_ASSERT_EQUAL_UINT32(now, gsm.listener[GSM_LISTENER_WEB].socket_timer);
+    TEST_ASSERT_EQUAL_UINT32(now, gsm.listener[GSM_LISTENER_WEB].data_check_timer);
+    TEST_ASSERT_EQUAL_UINT32(now + GSM_LS_STAGGER_OFFSET_MS,
+                             gsm.listener[GSM_LISTENER_IEC104].socket_timer);
+    TEST_ASSERT_EQUAL_UINT32(now, gsm.listener[GSM_LISTENER_IEC104].data_check_timer);
+}
+
+/**
+ * @brief Tasmadan once kurulan modul olay bekleme suresi tasmadan sonra biter.
+ *
+ * On kosul: CEERNET sorgusu bekler; hedef tasmadan 8 ms once kurulmustur.
+ * Beklenen: Sayac tasmadan sonra sorgu gecikmeden gonderilir.
+ * Kaynak:   GSM-1 denetim bulgusu.
+ */
+void test_module_event_wait_set_before_wrap_ends_after_wrap(void)
+{
+    gsm.modul_event_state  = GSM_GET_CEERNET;
+    gsm.module_event_flag  = 1U;
+    gsm.module_event_timer = 0xFFFFFFF8U;
+    gsm_is_busy_IgnoreAndReturn(false);
+    gsm_get_tick_IgnoreAndReturn(0x00000010U);
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_CEERNET, true);
+
+    gsm_module_event_process();
+
+    TEST_ASSERT_EQUAL_UINT8(2U, gsm.module_event_flag);
+    TEST_ASSERT_EQUAL_UINT8(GSM_GET_RES_GET_CEERNET, gsm.modul_event_state);
 }
 
 /*** end of file ***/

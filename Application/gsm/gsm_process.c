@@ -514,7 +514,7 @@ int32_t gsm_check_internet_connection(void)
 
 void gsm_module_event_process(void)
 {
-	if(/*get_power_state() == POWER_LOW && */!gsm_is_busy() && gsm.module_event_timer > gsm_get_tick())
+	if(/*get_power_state() == POWER_LOW && */!gsm_is_busy() && !gsm_tick_reached(gsm_get_tick(), gsm.module_event_timer))
 	{
 		return;
 	}
@@ -745,13 +745,25 @@ void gsm_process_init_old(void)
 	gsm.module_state = 1;
 
 
-	gsm.sms_check_timer              = 60U * 1000U;  /* bsp_get_tick bazli: init suresince artacak */
-	gsm.signal_quality_timer         = 60U * 1000U;
-	gsm.network_type_timer           = 90U * 1000U;
+	/* Bu fonksiyon her modem kurtarma yeniden baslatmasinda da cagrilir.
+	 * Hedefler fark tabanli karsilastirildigi icin simdiki tick'e gore
+	 * kurulur; memset'ten kalan 0 veya mutlak degerler uzun calisma
+	 * suresinde uzak gelecek sayilirdi. Hemen calismasi gerekenler now olur. */
+	const uint32_t now = gsm_get_tick();
+
+	gsm.sms_check_timer              = now + (60U * 1000U);
+	gsm.signal_quality_timer         = now + (60U * 1000U);
+	gsm.network_type_timer           = now + (90U * 1000U);
+	gsm.socket_info_timer            = now;
 	gsm.gprs_check_timer             = bsp_get_tick() + 60U * 1000U; /* bsp_get_tick bazli */
+	gsm.module_event_timer           = now;
+
+	gsm.listener[GSM_LISTENER_WEB].socket_timer        = now;
+	gsm.listener[GSM_LISTENER_WEB].data_check_timer    = now;
+	gsm.listener[GSM_LISTENER_IEC104].data_check_timer = now;
 
 	/* Stagger IEC104 socket timer to avoid simultaneous AT command contention */
-	gsm.listener[GSM_LISTENER_IEC104].socket_timer = GSM_LS_STAGGER_OFFSET_MS;
+	gsm.listener[GSM_LISTENER_IEC104].socket_timer = now + GSM_LS_STAGGER_OFFSET_MS;
 }
 
 void gsm_process_old(void)
@@ -760,7 +772,7 @@ void gsm_process_old(void)
 
 	if (gsm.delay_flag)
 	{
-		if ((int32_t)(gsm_get_tick() - gsm.delay_timer) >= 0)
+		if (gsm_tick_reached(gsm_get_tick(), gsm.delay_timer))
 		{
 			gsm.delay_flag = 0;
 		}

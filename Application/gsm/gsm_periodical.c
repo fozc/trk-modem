@@ -91,30 +91,30 @@ static void gsm_periodical_schedule(void)
 		return;
 	}
 
-	if (gsm_get_tick() >= gsm.signal_quality_timer)
+	if (gsm_tick_reached(gsm_get_tick(), gsm.signal_quality_timer))
 	{
 		gsm.periodical_event_state = GSM_GET_EXT_SIGNAL_QUALITY;
 		return;
 	}
-	if (gsm_get_tick() >= gsm.sms_check_timer)
+	if (gsm_tick_reached(gsm_get_tick(), gsm.sms_check_timer))
 	{
 		gsm.periodical_event_state = GSM_CHECK_SMS;
 		return;
 	}
 
-	if (gsm_get_tick() >= gsm.network_type_timer)
+	if (gsm_tick_reached(gsm_get_tick(), gsm.network_type_timer))
 	{
 		gsm.periodical_event_state = GSM_GET_COPS_STATE;
 		return;
 	}
 
-	if (gsm_get_tick() >= gsm.socket_info_timer)
+	if (gsm_tick_reached(gsm_get_tick(), gsm.socket_info_timer))
 	{
 		gsm.periodical_event_state = GSM_CHECK_ALL_SOCKET_INFO;
 		return;
 	}
 
-	if (bsp_get_tick() >= gsm.gprs_check_timer)
+	if (gsm_tick_reached(bsp_get_tick(), gsm.gprs_check_timer))
 	{
 		gsm.periodical_event_state = GSM_CHECK_GPRS_CONNECTION;
 		return;

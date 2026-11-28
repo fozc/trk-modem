@@ -43,6 +43,23 @@
 
 #define ISNUM(x) ((x) >= '0' && (x) <= '9')
 
+/**
+ * @brief Tick hedefine ulasilip ulasilmadigini sayac tasmasina dayanikli bicimde verir.
+ *
+ * Hedef deadline = now + sure olarak kurulur. Fark uzerinden yapilan bu
+ * karsilastirma, iki zaman arasindaki fark 2^31 ms'den kucuk oldugu surece
+ * 32 bit ms sayacinin tasmasinin iki tarafinda da dogru calisir.
+ *
+ * @param[in] now       Simdiki tick degeri (ms).
+ * @param[in] deadline  Hedef tick degeri (ms).
+ *
+ * @return Hedef anina gelindiyse veya gecildiyse true, aksi halde false.
+ */
+static inline bool gsm_tick_reached(uint32_t now, uint32_t deadline)
+{
+    return ((uint32_t)(now - deadline) <= 0x7FFFFFFFU);
+}
+
 /* yyyy -> Her yilin
  * MM   -> Her ayin
  * dd   -> her gunun

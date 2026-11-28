@@ -37,6 +37,7 @@ static void arm_timers_idle(void)
 
 void setUp(void)
 {
+    fake_tick = 1000U;
     memset(&gsm, 0, sizeof(gsm));
     arm_timers_idle();
 }
@@ -285,3 +286,77 @@ void test_socket_info_rearms_listener_data_checks(void)
     TEST_ASSERT_EQUAL_UINT32(fake_tick + 30000U,
                              gsm.listener[GSM_LISTENER_IEC104].data_check_timer);
 }
+
+/**
+ * @brief Tick tasmasindan once kurulan hedef, tasmadan sonra tetiklenir.
+ *
+ * On kosul: Sinyal hedefi tasmadan 8 ms once, sayac tasmadan 16 ms sonra.
+ * Beklenen: Zamanlayici gecikmeden secilir ve CESQ sorgusu gonderilir.
+ * Kaynak:   GSM-1 denetim bulgusu; 32 bit ms sayaci 49,7 gunde tasar.
+ */
+void test_deadline_before_wrap_fires_after_wrap(void)
+{
+    fake_tick = 0x00000010U;
+    arm_timers_idle();
+    gsm.signal_quality_timer = 0xFFFFFFF8U;
+
+    gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_EXT_SIGNAL_QUALITY,
+                                          true);
+    gsm_periodical_event_process();
+
+    TEST_ASSERT_EQUAL_UINT8(GSM_GET_EXT_SIGNAL_QUALITY,
+                            gsm.periodical_event_state);
+}
+
+/**
+ * @brief Tasarak kucuk degere dusen hedef erken tetiklenmez.
+ *
+ * On kosul: Butun hedefler sayac tasmadan once now + 60 s olarak kurulur.
+ * Beklenen: Hicbir hedef secilmez ve sorgu gonderilmez.
+ * Kaynak:   GSM-1 denetim bulgusu; erken tetikleme yan etkisi.
+ */
+void test_wrapped_deadline_does_not_fire_early(void)
+{
+    fake_tick = 0xFFFFFFF0U;
+    arm_timers_idle();
+
+    gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
+    bsp_get_tick_ExpectAndReturn(fake_tick);
+    gsm_periodical_event_process();
+
+    TEST_ASSERT_EQUAL_UINT8(0U, gsm.periodical_event_state);
+}
+
+/**
+ * @brief Hedef aninda zamanlayici tetiklenir.
+ *
+ * On kosul: GPRS hedefi tam olarak simdiki tick degerine esittir.
+ * Beklenen: Esitlikte mevcut davranis korunur ve GPRS kontrolu secilir.
+ * Kaynak:   Onceki ">=" karsilastirmasinin esitlik davranisi.
+ */
+void test_deadline_fires_exactly_at_target_tick(void)
+{
+    fake_tick = 0x80000000U;
+    arm_timers_idle();
+    gsm.gprs_check_timer = fake_tick;
+
+    gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
+    bsp_get_tick_ExpectAndReturn(fake_tick);
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_GPRS_STATUS, true);
+    gsm_periodical_event_process();
+
+    TEST_ASSERT_EQUAL_UINT8(GSM_CHECK_GPRS_CONNECTION,
+                            gsm.periodical_event_state);
+}
+
+/*** end of file ***/

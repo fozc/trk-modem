@@ -250,7 +250,7 @@ static void handle_idle(const gsm_listener_cfg_t *p_cfg,
 		}
 	}
 	else if (gsm_get_socket_state(p_cfg->socket_id) == SOCKET_CONNECTED
-	         && ctx->data_check_timer < bsp_get_tick()
+	         && gsm_tick_reached(bsp_get_tick(), ctx->data_check_timer + 1U) /* Esitlikte tetiklenmez. */
 	         && !gsm_is_busy())
 	{
 		/* Periodic data availability check */
@@ -957,7 +957,7 @@ void gsm_listener_socket_process(const gsm_listener_cfg_t *p_cfg)
 
 	/* Timer-triggered periodic socket check */
 	if (!gsm_listener_get_no_carrier(p_cfg->id)
-	    && gsm_get_tick() >= ctx->socket_timer
+	    && gsm_tick_reached(gsm_get_tick(), ctx->socket_timer)
 	    && gsm_get_main_state() == GSM_NORMAL_MODE
 	    && ctx->state == GSM_LS_IDLE)
 	{

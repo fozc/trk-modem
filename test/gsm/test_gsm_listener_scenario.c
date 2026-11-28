@@ -405,4 +405,56 @@ void test_sh_error_after_carrier_loss_waits_for_confirmed_close_before_reopen(vo
     TEST_ASSERT_EQUAL(GSM_LS_CHECK_NET, ctx->state);
 }
 
+/**
+ * @brief Tasmadan once kurulan soket hedefi tasmadan sonra soket kontrolunu baslatir.
+ *
+ * On kosul: WEB listener bostadir; hedef tasmadan 8 ms once, sayac 16 ms sonra.
+ * Beklenen: Periyodik soket kontrolu secilir ve durum sorgusu gonderilir.
+ * Kaynak:   GSM-1 denetim bulgusu.
+ */
+void test_socket_timer_set_before_wrap_fires_after_wrap(void)
+{
+    gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_WEB];
+    ctx->state = GSM_LS_IDLE;
+    ctx->phase = GSM_INIT_PHASE_SEND;
+    ctx->socket_timer = 0xFFFFFFF8U;
+    gsm_get_tick_StopIgnore();
+    gsm_get_tick_IgnoreAndReturn(0x00000010U);
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_LISTENER_SOCKET_STATUS, 1U);
+
+    gsm_listener_web_process();
+
+    TEST_ASSERT_EQUAL(GSM_LS_CHECK_SOCKET, ctx->state);
+    TEST_ASSERT_EQUAL_UINT8(GSM_INIT_PHASE_WAIT_RESPONSE, ctx->phase);
+}
+
+/**
+ * @brief Tasmadan once kurulan veri kontrol hedefi tasmadan sonra AT#SI baslatir.
+ *
+ * On kosul: Soket bagli ve bostadir; veri hedefi tasmadan 8 ms once kurulmustur.
+ * Beklenen: Listener veri kontrolu durumuna gecer.
+ * Kaynak:   GSM-1 denetim bulgusu.
+ */
+void test_data_check_timer_set_before_wrap_fires_after_wrap(void)
+{
+    gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_WEB];
+    ctx->state = GSM_LS_IDLE;
+    ctx->phase = GSM_INIT_PHASE_SEND;
+    ctx->socket_timer = 0x00010010U;
+    ctx->data_check_timer = 0xFFFFFFF8U;
+    gsm_get_tick_StopIgnore();
+    gsm_get_tick_IgnoreAndReturn(0x00000010U);
+    bsp_get_tick_IgnoreAndReturn(0x00000010U);
+    gsm_listener_is_close_socket_requested_IgnoreAndReturn(0U);
+    gsm_listener_get_new_conn_req_IgnoreAndReturn(0U);
+    gsm_listener_get_rx_available_IgnoreAndReturn(0U);
+    gsm_get_tx_state_IgnoreAndReturn(GSM_TX_READY);
+    gsm_is_busy_IgnoreAndReturn(false);
+    gsm_get_socket_state_IgnoreAndReturn(SOCKET_CONNECTED);
+
+    gsm_listener_web_process();
+
+    TEST_ASSERT_EQUAL(GSM_LS_CHECK_SOCKET_INFO, ctx->state);
+}
+
 /*** end of file ***/
