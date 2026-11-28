@@ -356,7 +356,13 @@ PROCESS_THREAD(xmodem_watchdog_process, ev, data)
 				etimer_set(&timer, CLOCK_SECOND * 2);
 				PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer));
 				elog_log_fw_update(ELOG_FW_SRC_XMODEM, ELOG_FW_RESULT_START, 0U);
-				app_ipc_request_update(fw_crc, fw_size, true);
+				const int result = app_ipc_request_update(fw_crc, fw_size, true);
+				if (result != APP_IPC_OK)
+				{
+					elog_log_fw_update(ELOG_FW_SRC_XMODEM, ELOG_FW_RESULT_FAIL, 0U);
+					xmodem_stop_mode();
+					CSLOG_ERR("XMODEM: Guncelleme istegi IPC sektorune kaydedilemedi (%d).\r\n", result);
+				}
 			}
 			else
 			{

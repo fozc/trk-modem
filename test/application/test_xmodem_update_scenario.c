@@ -114,6 +114,14 @@ static void log_update(uint8_t source, uint8_t result, uint32_t bytes,
     }
 }
 
+static int read_download_image_id(uint32_t *crc, uint32_t *size, int call_count)
+{
+    (void)call_count;
+    *crc = 0x12345678U;
+    *size = 64U;
+    return 0;
+}
+
 void setUp(void)
 {
     tick = 0U;
@@ -208,6 +216,36 @@ void test_invalid_image_header_does_not_request_update(void)
     app_ipc_read_download_image_id_IgnoreAndReturn(-1);
     run_watchdog();
     TEST_ASSERT_FALSE(xmodem_is_active());
+    TEST_ASSERT_EQUAL_UINT32(1U, failures);
+}
+
+/**
+ * @brief IPC yazma hatasi XMODEM oturumunu kapatir.
+ *
+ * On kosul: Aktarim tamamlanir ve imaj kimligi okunur.
+ * Yontem:   IPC istegine yazma hatasi dondurulur ve watchdog yeniden calistirilir.
+ * Beklenen: IPC istegi bir kez yapilir, FAIL bir kez yazilir ve konsol geri acilir.
+ * Kaynak:   app_ipc_request_update() donus sozlesmesi ve XMODEM hata akisi.
+ */
+void test_ipc_write_failure_closes_mode_without_retry(void)
+{
+    static const uint8_t chunk[128] = {0};
+    start_download();
+    transport.event_callback(XMODEM_EVT_FILE_DOWNLOAD_STARTED, NULL, 0U);
+    transport.event_callback(XMODEM_EVT_FILE_CHUNK_RECEIVED,
+                             chunk, sizeof(chunk));
+    transport.event_callback(XMODEM_EVT_FILE_DOWNLOAD_COMPLETE, NULL, 0U);
+    app_ipc_read_download_image_id_StubWithCallback(read_download_image_id);
+    app_ipc_request_update_ExpectAndReturn(0x12345678U, 64U, true,
+                                          APP_IPC_ERR_WRITE);
+
+    run_watchdog();
+    run_watchdog();
+    run_watchdog();
+    run_watchdog();
+
+    TEST_ASSERT_FALSE(xmodem_is_active());
+    TEST_ASSERT_TRUE(console_logger_is_enabled_flag);
     TEST_ASSERT_EQUAL_UINT32(1U, failures);
 }
 
