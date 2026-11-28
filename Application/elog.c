@@ -895,6 +895,10 @@ static int elog_shell_command(int argc, char **argv)
         elog_shell_dump(argc, argv);
     }
     else if (strcmp(argv[1], "clear") == 0) {
+        if (shell_get_session_level() < SHELL_LVL_SUPER_USER) {
+            SHELL_LOG("Permission denied.\r\n");
+            return 1;
+        }
         elog_shell_clear(argc, argv);
     }
     else if (strcmp(argv[1], "info") == 0) {

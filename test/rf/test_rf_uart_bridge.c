@@ -65,10 +65,26 @@ void setUp(void)
     busy_polls = 0U;
     last_byte = 0U;
     shell_register_command_StubWithCallback(register_command);
+    shell_get_session_level_IgnoreAndReturn(SHELL_LVL_SUPER_USER);
 }
 
 void tearDown(void)
 {
+}
+
+/**
+ * @brief Kullanici oturumu kopruyu acamaz; RF haberlesmesi surer.
+ */
+void test_bridge_enable_requires_admin(void)
+{
+    rf_uart_bridge_init();
+    shell_get_session_level_StopIgnore();
+    shell_get_session_level_IgnoreAndReturn(SHELL_LVL_USER);
+    char name[] = "rf-bridge";
+    char enable[] = "on";
+    char *args[] = {name, enable};
+    TEST_ASSERT_EQUAL_INT(-1, command.func(2, args));
+    TEST_ASSERT_FALSE(rf_uart_bridge_is_enabled());
 }
 
 void test_bridge_boot_state_shell_registration_and_explicit_enable(void)

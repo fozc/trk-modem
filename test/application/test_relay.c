@@ -136,6 +136,7 @@ static int parse_channel_callback(const char *text, int call_count)
 
 void setUp(void)
 {
+    shell_get_session_level_IgnoreAndReturn(SHELL_LVL_SUPER_USER);
     elog_log_relay_change_Ignore();
     fake_now = 0U;
     process_start_count = 0U;
@@ -286,6 +287,22 @@ void test_relay_deadline_handles_clock_wraparound(void)
     relay_test_service_timer();
     TEST_ASSERT_EQUAL_UINT16(RELAY_HOLD_DUTY_PERMILLE,
                              duty[RELAY_CH_1]);
+}
+
+/**
+ * @brief Kullanici oturumu role kumandasi veremez; durum okumasi acik kalir.
+ */
+void test_relay_shell_on_off_requires_admin(void)
+{
+    char *status[] = { "relay", "status" };
+    char *on[] = { "relay", "2", "on" };
+
+    shell_get_session_level_StopIgnore();
+    shell_get_session_level_IgnoreAndReturn(SHELL_LVL_USER);
+
+    TEST_ASSERT_EQUAL_INT(0, registered_command.func(2, status));
+    TEST_ASSERT_EQUAL_INT(-1, registered_command.func(3, on));
+    TEST_ASSERT_FALSE(relay_is_on(RELAY_CH_2));
 }
 
 void test_relay_shell_validates_arguments_and_sets_selected_channel(void)

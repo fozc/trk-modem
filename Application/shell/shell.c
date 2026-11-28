@@ -979,7 +979,7 @@ void shell_init(const char *prompt, const char *password, shell_putchar_fn_t put
 	shell_register_command(&(shell_cmd_t){.cmd = "reset",
 										   .desc = "Software reset the MCU\r\n"
 												   "\treset            - restart the MCU immediately",
-										   .level = SHELL_LVL_USER,
+										   .level = SHELL_LVL_SUPER_USER,
 									       .func = shell_reset
 	});
 #endif

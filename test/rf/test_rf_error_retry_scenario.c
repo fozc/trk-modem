@@ -3987,8 +3987,27 @@ void test_rf_reset_does_not_interrupt_bridge_or_active_operations(void)
     TEST_ASSERT_FALSE(rf_comm_reset_hub());
 }
 
+/**
+ * @brief Kullanici oturumu MH resetini ve yonetim alt komutlarini baslatamaz.
+ */
+void test_rf_admin_subcommands_are_rejected_for_user_session(void)
+{
+    char *reset[] = {"rf", "reset"};
+    char *epoch[] = {"rf", "epoch", "1"};
+    char *abort_cmd[] = {"rf", "cfg-abort"};
+    char *disc[] = {"rf", "disc"};
+    terminal_level = SHELL_LVL_USER;
+    TEST_ASSERT_EQUAL_INT(-1, rf_shell_command(2, reset));
+    TEST_ASSERT_EQUAL_INT(-1, rf_shell_command(3, epoch));
+    TEST_ASSERT_EQUAL_INT(-1, rf_shell_command(2, abort_cmd));
+    TEST_ASSERT_EQUAL_INT(-1, rf_shell_command(2, disc));
+    TEST_ASSERT_FALSE(reset_asserted);
+    TEST_ASSERT_NOT_NULL(strstr(shell_output, "Permission denied."));
+}
+
 void test_rf_reset_shell_rejects_extra_arguments_before_touching_gpio(void)
 {
+    terminal_level = SHELL_LVL_SUPER_USER;
     char *invalid[] = {"rf", "reset", "extra"};
     TEST_ASSERT_EQUAL_INT(-1, rf_shell_command(3, invalid));
     TEST_ASSERT_FALSE(reset_asserted);

@@ -11,6 +11,7 @@
 #include "unity.h"
 #include "power_board_control.h"
 #include "scp_endian.h"
+#include "../../Application/shell/shell.h"
 #include "mock_elog.h"
 #include "mock_rf_comm.h"
 #include "mock_power_board_scp.h"
@@ -21,6 +22,14 @@
 TEST_SOURCE_FILE("rf_scp_codec.c")
 TEST_SOURCE_FILE("rf_scp.c")
 TEST_SOURCE_FILE("power_board_control_shell.c")
+
+/* power_board_control_shell.c yetki kontrolu icin oturum seviyesini okur. */
+static uint8_t session_level;
+
+uint8_t shell_get_session_level(void)
+{
+    return session_level;
+}
 
 static uint32_t tick;
 static bool free_transport;
@@ -203,6 +212,7 @@ static void start_capacity(void)
 
 void setUp(void)
 {
+    session_level = SHELL_LVL_SUPER_USER;
     battery_log_count = 0U;
     (void)memset(battery_log_info, 0, sizeof(battery_log_info));
     elog_add_StubWithCallback(capture_battery_log);
@@ -761,6 +771,23 @@ void test_shell_rejects_invalid_values_and_exposes_only_customer_commands(void)
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
     TEST_ASSERT_EQUAL_INT(0, power_board_control_shell(4, valid));
     TEST_ASSERT_EQUAL_size_t(1U, request_count);
+}
+
+/**
+ * @brief Kullanici oturumu aku ayarini ve aku degisimini yazamaz.
+ */
+void test_shell_write_commands_require_admin(void)
+{
+    char *cfg_set[] = {"pwrboard", "cfg-set", "capacity", "24"};
+    char *replaced[] = {"pwrboard", "battery-replaced"};
+    char *control[] = {"pwrboard", "control"};
+
+    session_level = SHELL_LVL_USER;
+
+    TEST_ASSERT_EQUAL_INT(-1, power_board_control_shell(4, cfg_set));
+    TEST_ASSERT_EQUAL_INT(-1, power_board_control_shell(2, replaced));
+    TEST_ASSERT_EQUAL_size_t(0U, request_count);
+    TEST_ASSERT_EQUAL_INT(0, power_board_control_shell(2, control));
 }
 
 void test_unset_rate_still_verifies_real_capacity(void)

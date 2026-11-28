@@ -40,6 +40,12 @@ static int rf_uart_bridge_shell_handler(int argc, char *argv[])
 {
     if ((argc >= 2) && (0 == strcmp(argv[1], "on")))
     {
+        /* Kopru RF haberlesmesini reset'e kadar durdurur; yalniz admin. */
+        if (shell_get_session_level() < SHELL_LVL_SUPER_USER)
+        {
+            SHELL_LOG("Permission denied.\r\n");
+            return -1;
+        }
         /* Onayi once yaz: rf_uart_bridge_enable() LPUART1'i saydam veri
          * kanalina cevirir ve konsol log cikisini susturur. */
         SHELL_LOG("[RF-BRIDGE] acildi: USART3 <-> LPUART1 "

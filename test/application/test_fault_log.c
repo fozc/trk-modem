@@ -44,7 +44,31 @@ void shell_putchr(int ch)
 static void boot_virgin(void)
 {
     mock_reset();
+    mock_set_session_level(SHELL_LVL_USER);
     fault_log_init();
+}
+
+/**
+ * @brief Kullanici oturumu fltlog test ve clear ile kalici gecmisi degistiremez.
+ */
+void test_fltlog_test_and_clear_require_admin(void)
+{
+    char *test_args[] = {"fltlog", "test"};
+    char *clear_args[] = {"fltlog", "clear"};
+
+    boot_virgin();
+    check(fault_log_add(111.0f, 1110U, 0U, 0U, 0U, 0U, 0U), "A1: fault added to feeder 1");
+    const uint32_t writes = mock_writes_primary(0U);
+
+    TEST_ASSERT_EQUAL_INT(-1, mock_run_registered_command(2, test_args));
+    TEST_ASSERT_EQUAL_INT(-1, mock_run_registered_command(2, clear_args));
+
+    check(fault_log_get_temp_count(0U, 0U) == 1U, "A1: user commands left the log unchanged");
+    check(mock_writes_primary(0U) == writes, "A1: user commands wrote no flash");
+
+    mock_set_session_level(SHELL_LVL_SUPER_USER);
+    (void)mock_run_registered_command(2, clear_args);
+    check(fault_log_get_temp_count(0U, 0U) == 0U, "A1: admin clear removed the record");
 }
 
 void test_flush_failure_preserves_ram(void)

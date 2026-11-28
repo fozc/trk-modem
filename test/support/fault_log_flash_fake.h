@@ -13,6 +13,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "shell.h"
+
 /* Wipe all slot images to 0xFF and clear all knobs/counters. */
 void mock_reset(void);
 
@@ -46,6 +48,10 @@ uint32_t mock_writes_backup(uint8_t feeder);
  * (see the fail knobs) leaves the target slot ERASED, modelling the
  * real driver's erase-before-program failure mode. */
 uint8_t *mock_slot_image_rw(bool backup, uint8_t feeder);
+
+/* Sahte shell: oturum seviyesini ayarlar ve son kaydedilen komutu calistirir. */
+void mock_set_session_level(uint8_t level);
+int mock_run_registered_command(int argc, char *argv[]);
 
 #endif /* TEST_FAULT_LOG_FLASH_FAKE_H */
 

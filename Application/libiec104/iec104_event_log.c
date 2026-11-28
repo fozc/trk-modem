@@ -787,6 +787,11 @@ static int shell_iec104evtlog(int argc, char *argv[])
     }
     else if (0 == strcmp(argv[1], "test"))
     {
+        if (shell_get_session_level() < SHELL_LVL_SUPER_USER)
+        {
+            SHELL_LOG("Permission denied.\r\n");
+            return 0;
+        }
         uint16_t count = 10U;
         if ((2 != argc) &&
             ((3 != argc) ||
@@ -799,6 +804,11 @@ static int shell_iec104evtlog(int argc, char *argv[])
     }
     else if (0 == strcmp(argv[1], "clear"))
     {
+        if (shell_get_session_level() < SHELL_LVL_SUPER_USER)
+        {
+            SHELL_LOG("Permission denied.\r\n");
+            return 0;
+        }
         iec104_event_log_clear();
     }
     else

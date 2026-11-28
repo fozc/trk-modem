@@ -620,6 +620,11 @@ static int iec104_elog_shell_handler(int argc, char *argv[])
 {
     if (argc > 1 && strcmp(argv[1], "clear") == 0)
     {
+        if (shell_get_session_level() < SHELL_LVL_SUPER_USER)
+        {
+            SHELL_LOG("Permission denied.\r\n");
+            return 0;
+        }
         iec104_elog_clear();
     }
     else if (argc > 1 && strcmp(argv[1], "info") == 0)

@@ -319,10 +319,29 @@ int w25qxx_page_write(uint32_t addr, const void *buff, uint32_t len)
 /* Silenced platform services                                       */
 /* ---------------------------------------------------------------- */
 
+/* Son kaydedilen komut ve oturum seviyesi testlerden kontrol edilir. */
+static shell_cmd_handler_t registered_handler = NULL;
+static uint8_t fake_session_level = SHELL_LVL_USER;
+
 int shell_register_command(const shell_cmd_t *cmd)
 {
-    (void)cmd;
+    registered_handler = (cmd != NULL) ? cmd->func : NULL;
     return 0;
+}
+
+uint8_t shell_get_session_level(void)
+{
+    return fake_session_level;
+}
+
+void mock_set_session_level(uint8_t level)
+{
+    fake_session_level = level;
+}
+
+int mock_run_registered_command(int argc, char *argv[])
+{
+    return (registered_handler != NULL) ? registered_handler(argc, argv) : -1;
 }
 
 /* cp56time2a.c reaches the host build without any CSLOG macro visible

@@ -663,6 +663,24 @@ static int rf_shell_config_abort(int argc, char **argv)
     return 0;
 }
 
+/* Hub durumunu veya sahadaki cihazlari degistiren alt komutlar. */
+static bool rf_shell_needs_admin(const char *subcmd)
+{
+    static const char *const admin_subcmds[] =
+    {
+        "disc", "reset", "epoch", "cfg-apply", "cfg-abort"
+    };
+
+    for (size_t index = 0U; index < (sizeof(admin_subcmds) / sizeof(admin_subcmds[0])); index++)
+    {
+        if (strcmp(subcmd, admin_subcmds[index]) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int rf_shell_command(int argc, char *argv[])
 {
     if (argc < 2)
@@ -684,6 +702,12 @@ static int rf_shell_command(int argc, char *argv[])
                  "  cfg-state: local verified group result\r\n"
                  "  cfg-abort: cancel an active known COMMIT group\r\n"
                  "  log    : log seviyesi (off/on/verbose)\r\n");
+        return -1;
+    }
+
+    if (rf_shell_needs_admin(argv[1]) && (shell_get_session_level() < SHELL_LVL_SUPER_USER))
+    {
+        SHELL_LOG("Permission denied.\r\n");
         return -1;
     }
 

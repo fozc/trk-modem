@@ -692,6 +692,13 @@ void fault_log_clear(void)
 
 static int shell_fltlog_dump(int argc, char *argv[])
 {
+	/* test ve clear kalici ariza gecmisini degistirir; yalniz admin. */
+	if((argc > 1) && ((strcmp(argv[1], "test") == 0) || (strcmp(argv[1], "clear") == 0)) &&
+	   (shell_get_session_level() < SHELL_LVL_SUPER_USER))
+	{
+		SHELL_LOG("Permission denied.\r\n");
+		return -1;
+	}
 	if(argc > 1 && strcmp(argv[1], "test") == 0)
 	{
 		test_fault_log_add_random();

@@ -303,6 +303,13 @@
       test_xmodem_update_scenario:
         - -include
         - support/shell_log_enabled.h
+      # Gercek Contiki surec kodu eski tamsayi donusumlerini korur.
+      test_gsm_shell_access:
+        - -include
+        - support/shell_log_enabled.h
+        - -Wno-conversion
+        - -Wno-sign-conversion
+        - -Wno-unused-parameter
       test_bms_reader_scenario:
         - -flto
         - -O2

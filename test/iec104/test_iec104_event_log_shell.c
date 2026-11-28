@@ -29,6 +29,7 @@ TEST_SOURCE_FILE("utils.c")
 void setUp(void)
 {
     reset_fixture();
+    shell_get_session_level_IgnoreAndReturn(SHELL_LVL_SUPER_USER);
 }
 
 void tearDown(void)
@@ -81,6 +82,25 @@ void test_test_command_rejects_invalid_counts_without_flash_writes(void)
         TEST_ASSERT_EQUAL_UINT32(0U, sync_calls);
     }
     TEST_ASSERT_NOT_NULL(strstr(output, "Kullanim:"));
+}
+
+/**
+ * @brief Kullanici oturumu test kaydi ekleyemez ve gunlugu silemez.
+ */
+void test_test_and_clear_require_admin(void)
+{
+    fault_log_t record = {0};
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+    const uint32_t before = program_calls;
+    register_test_command();
+    shell_get_session_level_StopIgnore();
+    shell_get_session_level_IgnoreAndReturn(SHELL_LVL_USER);
+    char *test_args[] = {"iec104evtlog", "test", "5"};
+    char *clear_args[] = {"iec104evtlog", "clear"};
+    TEST_ASSERT_EQUAL_INT(0, test_command.func(3, test_args));
+    TEST_ASSERT_EQUAL_INT(0, test_command.func(2, clear_args));
+    TEST_ASSERT_EQUAL_UINT32(before, program_calls);
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
 }
 
 void test_test_command_zero_keeps_existing_records(void)

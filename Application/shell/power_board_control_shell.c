@@ -271,6 +271,13 @@ int power_board_control_shell(int argc, char **argv)
         print_raw();
         return 0;
     }
+    /* Ayar yazma ve aku degisimi sayaclari kalici olarak degistirir. */
+    if (((0 == strcmp(argv[1], "cfg-set")) || (0 == strcmp(argv[1], "battery-replaced"))) &&
+        (shell_get_session_level() < SHELL_LVL_SUPER_USER))
+    {
+        SHELL_LOG("Permission denied.\r\n");
+        return -1;
+    }
     if ((4 == argc) && (0 == strcmp(argv[1], "cfg-set")))
     {
         started = write_setting(argv[2], argv[3]);

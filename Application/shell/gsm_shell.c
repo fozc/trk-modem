@@ -183,6 +183,14 @@ static void cmd_at(const char *at_cmd)
         return;
     }
 
+    /* Ham AT komutu APN, SIM PIN ve CFUN gibi modem ayarlarini degistirebilir;
+     * config set apn/sim-pin ile ayni yetki seviyesi istenir. */
+    if (shell_get_session_level() < SHELL_LVL_SUPER_USER)
+    {
+        SHELL_LOG("Permission denied.\r\n");
+        return;
+    }
+
     if (process_is_running(&gsm_shell_send))
     {
         SHELL_LOG("[WARN] AT response pending, command ignored\r\n");
@@ -591,7 +599,7 @@ static void print_help(const char *arg)
 {
     (void)arg;
     SHELL_LOG("GSM shell commands:\r\n");
-    SHELL_LOG("  gsm at <CMD>       Send raw AT command (e.g. gsm at AT+CSQ)\r\n");
+    SHELL_LOG("  gsm at <CMD>       Send raw AT command, admin (e.g. gsm at AT+CSQ)\r\n");
     SHELL_LOG("  gsm status         Show GSM modem state\r\n");
     SHELL_LOG("  gsm log [off|on|verbose]  Set/show GSM log level\r\n");
     SHELL_LOG("  gsm help           Show this help\r\n");
@@ -652,7 +660,7 @@ void gsm_shell_init(void)
     shell_register_command(&(shell_cmd_t){
         .cmd   = "gsm",
         .desc  = "GSM modem commands (details: gsm help)\r\n"
-                 "\tgsm at <CMD>              - send raw AT (gsm at AT+CSQ)\r\n"
+                 "\tgsm at <CMD>              - send raw AT, admin (gsm at AT+CSQ)\r\n"
                  "\tgsm status                - show GSM modem state\r\n"
                  "\tgsm log [off|on|verbose]  - set/show GSM log level\r\n"
                  "\tgsm help                  - show detailed help",

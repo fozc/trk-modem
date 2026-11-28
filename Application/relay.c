@@ -250,6 +250,13 @@ static int relay_shell_handler(int argc, char *argv[])
         return 0;
     }
 
+    /* Role kumandasi sahadaki yuku etkiler; yalniz admin oturumu. */
+    if (shell_get_session_level() < SHELL_LVL_SUPER_USER)
+    {
+        SHELL_LOG("Permission denied.\r\n");
+        return -1;
+    }
+
     if (argc < 3)
     {
         SHELL_LOG("Usage: relay <1..%u> <on|off>\r\n",
