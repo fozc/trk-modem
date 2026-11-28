@@ -323,12 +323,12 @@ void gsm_set_raw_socket_state(uint8_t socket, uint8_t state)
 	{
 	case LISTENER_SOCKET:
 		if(state != '0'){
-			gsm.listener[GSM_LISTENER_WEB].socket_timer = gsm_get_tick() + 17*1000;
+			gsm_timer_set(&gsm.listener[GSM_LISTENER_WEB].socket_timer, 17*1000);
 		}
 		break;
 	case IEC104_LISTENER_SOCKET:
 		if(state != '0'){
-			gsm.listener[GSM_LISTENER_IEC104].socket_timer = gsm_get_tick() + 15*1000;
+			gsm_timer_set(&gsm.listener[GSM_LISTENER_IEC104].socket_timer, 15*1000);
 		}
 		break;
 	default:
@@ -589,7 +589,7 @@ uint32_t gsm_get_tick(void)
 void gsm_set_delay(uint32_t d_time)
 {
 	gsm.delay_flag = 1;
-	gsm.delay_timer = gsm_get_tick() + d_time;
+	gsm_timer_set(&gsm.delay_timer, d_time);
 }
 
 

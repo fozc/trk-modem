@@ -10,6 +10,7 @@
 #define GSM_ENGINE_H_
 
 #include <gsm_types.h>
+#include "gsm_timer.h"
 
 //at_cmd_t at_cmd[] =
 //{
@@ -386,9 +387,9 @@ typedef struct {
     /* Main-context cache; zero means modem configuration is unknown. */
     uint16_t           configured_idle_timeout;
     uint16_t           pending_idle_timeout;
-	uint32_t           socket_timer;
+	gsm_timer_t        socket_timer;
 	uint32_t           tcp_ack_timer;
-	uint32_t           data_check_timer;
+	gsm_timer_t        data_check_timer;
 } gsm_listener_ctx_t;
 
 typedef enum {
@@ -428,7 +429,7 @@ typedef struct
 
 	uint8_t  temp_counter;          /* state lerde gecici degisken olarak kullanilir  */
 	uint8_t  delay_flag;            /* GSM process de gecikme icin  */
-	uint32_t delay_timer;           /* GSM process de gecikme icin  */
+	gsm_timer_t delay_timer;        /* GSM process de gecikme icin  */
 	uint32_t gsm_network_timer;     /* GSM/GPRS sebekesine baglanti zaman asimi icin kullanilir */
 
     /* Periyodik islemler */
@@ -436,14 +437,14 @@ typedef struct
 	uint8_t  periodical_phase;      /* GSM_INIT_PHASE_SEND / GSM_INIT_PHASE_WAIT_RESPONSE */
 	uint8_t  net_check_requested;   /* Listener SM'den gelen GPRS kontrol istegi */
 	uint8_t  net_reconnect_retry;   /* GPRS yeniden baglanti deneme sayaci */
-	uint32_t signal_quality_timer;  /* Periyodik sinyal seviyesi kontrol zamanlayicisi*/
+	gsm_timer_t signal_quality_timer; /* Periyodik sinyal seviyesi kontrol zamanlayicisi*/
 	uint32_t simcard_state_timer;   /* Simcard durumunu sorgulamak icin */
-	uint32_t sms_check_timer;	   /* Yeni sms varmi kontrolu */
-	uint32_t network_type_timer;    /* 2G - 3G mi bagliyiz ?*/
-	uint32_t socket_info_timer;     /* Periyodik AT#SI sorgu zamanlayicisi */
-	uint32_t gprs_check_timer;      /* Periyodik GPRS baglanti kontrol zamanlayicisi (bsp_get_tick bazli) */
+	gsm_timer_t sms_check_timer;    /* Yeni sms varmi kontrolu */
+	gsm_timer_t network_type_timer; /* 2G - 3G mi bagliyiz ?*/
+	gsm_timer_t socket_info_timer;  /* Periyodik AT#SI sorgu zamanlayicisi */
+	gsm_timer_t gprs_check_timer;   /* Periyodik GPRS baglanti kontrol zamanlayicisi */
 
-	uint32_t module_event_timer;
+	gsm_timer_t module_event_timer;
 	uint8_t  modul_event_state;
 	uint8_t  module_event_flag;      /* 0-> Event yok, 1-> Yeni event olustu, 2-> eventler isleniyor */
 

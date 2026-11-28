@@ -15,6 +15,7 @@
 #include "mock_led_driver.h"
 #include "mock_bsp.h"
 #include "mock_gsm_init.h"
+#include "gsm_timer.h"
 #include "gsm_types.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -246,23 +247,29 @@ void test_init_arms_deadlines_relative_to_current_tick(void)
 {
     const uint32_t now = 0x90000000U;
     gsm_get_tick_IgnoreAndReturn(now);
-    bsp_get_tick_IgnoreAndReturn(now);
     gsm_load_common_init_vector_Ignore();
     gsm_set_main_state_Ignore();
 
     gsm_process_init_old();
 
-    TEST_ASSERT_EQUAL_UINT32(now + 60000U, gsm.sms_check_timer);
-    TEST_ASSERT_EQUAL_UINT32(now + 60000U, gsm.signal_quality_timer);
-    TEST_ASSERT_EQUAL_UINT32(now + 90000U, gsm.network_type_timer);
-    TEST_ASSERT_EQUAL_UINT32(now, gsm.socket_info_timer);
-    TEST_ASSERT_EQUAL_UINT32(now + 60000U, gsm.gprs_check_timer);
-    TEST_ASSERT_EQUAL_UINT32(now, gsm.module_event_timer);
-    TEST_ASSERT_EQUAL_UINT32(now, gsm.listener[GSM_LISTENER_WEB].socket_timer);
-    TEST_ASSERT_EQUAL_UINT32(now, gsm.listener[GSM_LISTENER_WEB].data_check_timer);
-    TEST_ASSERT_EQUAL_UINT32(now + GSM_LS_STAGGER_OFFSET_MS,
-                             gsm.listener[GSM_LISTENER_IEC104].socket_timer);
-    TEST_ASSERT_EQUAL_UINT32(now, gsm.listener[GSM_LISTENER_IEC104].data_check_timer);
+    /* Sureli zamanlayicilar simdiki tick'ten baslar ve hemen dolmaz. */
+    TEST_ASSERT_FALSE(gsm_timer_expired(&gsm.sms_check_timer));
+    TEST_ASSERT_FALSE(gsm_timer_expired(&gsm.signal_quality_timer));
+    TEST_ASSERT_FALSE(gsm_timer_expired(&gsm.network_type_timer));
+    TEST_ASSERT_FALSE(gsm_timer_expired(&gsm.gprs_check_timer));
+    TEST_ASSERT_FALSE(gsm_timer_expired(&gsm.listener[GSM_LISTENER_IEC104].socket_timer));
+    TEST_ASSERT_EQUAL_UINT32(now, gsm.sms_check_timer.start);
+    TEST_ASSERT_EQUAL_UINT32(60000U, gsm.sms_check_timer.interval);
+    TEST_ASSERT_EQUAL_UINT32(90000U, gsm.network_type_timer.interval);
+    TEST_ASSERT_EQUAL_UINT32(GSM_LS_STAGGER_OFFSET_MS,
+                             gsm.listener[GSM_LISTENER_IEC104].socket_timer.interval);
+
+    /* Hemen calismasi gerekenler memset sonrasi dolmus sayilir. */
+    TEST_ASSERT_TRUE(gsm_timer_expired(&gsm.socket_info_timer));
+    TEST_ASSERT_TRUE(gsm_timer_expired(&gsm.module_event_timer));
+    TEST_ASSERT_TRUE(gsm_timer_expired(&gsm.listener[GSM_LISTENER_WEB].socket_timer));
+    TEST_ASSERT_TRUE(gsm_timer_expired(&gsm.listener[GSM_LISTENER_WEB].data_check_timer));
+    TEST_ASSERT_TRUE(gsm_timer_expired(&gsm.listener[GSM_LISTENER_IEC104].data_check_timer));
 }
 
 /**
@@ -276,7 +283,8 @@ void test_module_event_wait_set_before_wrap_ends_after_wrap(void)
 {
     gsm.modul_event_state  = GSM_GET_CEERNET;
     gsm.module_event_flag  = 1U;
-    gsm.module_event_timer = 0xFFFFFFF8U;
+    gsm.module_event_timer.start    = 0xFFFFFFF8U - 3000U;
+    gsm.module_event_timer.interval = 3000U;
     gsm_is_busy_IgnoreAndReturn(false);
     gsm_get_tick_IgnoreAndReturn(0x00000010U);
     gsm_engine_send_query_ExpectAndReturn(ATQUERY_CEERNET, true);

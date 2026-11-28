@@ -217,7 +217,7 @@ static void gsm_wtd_soft_recover(void)
 	{
 		gsm.listener[i].state = GSM_LS_IDLE;
 		gsm.listener[i].phase = GSM_INIT_PHASE_SEND;
-		gsm.listener[i].socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+		gsm_timer_set(&gsm.listener[i].socket_timer, GSM_LS_SOCKET_TIMER_MS);
 	}
 
 	/* Periodical -> idle */

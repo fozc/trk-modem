@@ -4,6 +4,7 @@
  *         fatihozcan@gmail.com
  */
 #include "unity.h"
+#include "gsm_timer.h"
 #include "mock_bsp.h"
 #include "mock_gsm_log.h"
 #include "mock_uart.h"

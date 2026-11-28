@@ -182,14 +182,14 @@ static void handle_idle(const gsm_listener_cfg_t *p_cfg,
 	if(gsm_listener_is_close_socket_requested(p_cfg->id))
 	{
 		gsm_listener_request_close_socket_clear(p_cfg->id);
-		ctx->socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+		gsm_timer_set(&ctx->socket_timer, GSM_LS_SOCKET_TIMER_MS);
 		ls_set_state(ctx, GSM_LS_CLOSE_SOCKET);
 	}
     else if (gsm_listener_get_no_carrier(p_cfg->id))
     {
         cancel_listener_tx(p_cfg);
         gsm_listener_request_close_socket_clear(p_cfg->id);
-        ctx->socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+        gsm_timer_set(&ctx->socket_timer, GSM_LS_SOCKET_TIMER_MS);
         gsm_socket_record_disconnect(p_cfg->socket_id, SOCK_DISC_NO_CARRIER);
         ls_set_state(ctx, GSM_LS_CHECK_SOCKET);
     }
@@ -197,13 +197,13 @@ static void handle_idle(const gsm_listener_cfg_t *p_cfg,
 	{
 		gsm_listener_request_close_socket_clear(p_cfg->id);
 		gsm_listener_set_new_conn_req(p_cfg->id, 0);
-		ctx->socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+		gsm_timer_set(&ctx->socket_timer, GSM_LS_SOCKET_TIMER_MS);
 		ls_set_state(ctx, GSM_LS_ACCEPT_CONNECTION);
 	}
 	else if (gsm_listener_get_rx_available(p_cfg->id))
 	{
 		gsm_listener_set_rx_available(p_cfg->id, 0);
-		ctx->socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+		gsm_timer_set(&ctx->socket_timer, GSM_LS_SOCKET_TIMER_MS);
 		ls_set_state(ctx, GSM_LS_READ_SOCKET_DATA);
 	}
 	else if (gsm_get_tx_direction() == p_cfg->tx_direction
@@ -218,14 +218,13 @@ static void handle_idle(const gsm_listener_cfg_t *p_cfg,
 #if 0
 			ls_set_state(ctx, GSM_LS_CHECK_SOCKET_INFO);
 #else
-			/* socket_timer holds (last-activity-tick + GSM_LS_SOCKET_TIMER_MS).
-			 * Recover the elapsed time since the last socket activity and skip
-			 * the AT#SI round-trip when the socket was active within the last
-			 * 3 s. The previous form compared against the raw future deadline,
-			 * so the difference always underflowed and this fast path was dead
-			 * code — every TX paid for an extra AT#SI. */
+			/* Son soket etkinliginden gecen sure 3 s'den kisaysa AT#SI turu
+			 * atlanir. Hesap onceki deadline bicimini birebir korur:
+			 * socket_timer GSM_LS_SOCKET_TIMER_MS disinda bir sureyle
+			 * kurulduysa aradaki fark gecen sureye eklenir. */
 			uint32_t since_activity =
-			    gsm_get_tick() - (ctx->socket_timer - GSM_LS_SOCKET_TIMER_MS);
+			    gsm_timer_elapsed(&ctx->socket_timer)
+			    + (GSM_LS_SOCKET_TIMER_MS - ctx->socket_timer.interval);
 			if (since_activity > 3000U)
 			{
 				ls_set_state(ctx, GSM_LS_CHECK_SOCKET_INFO);
@@ -250,7 +249,7 @@ static void handle_idle(const gsm_listener_cfg_t *p_cfg,
 		}
 	}
 	else if (gsm_get_socket_state(p_cfg->socket_id) == SOCKET_CONNECTED
-	         && gsm_tick_reached(bsp_get_tick(), ctx->data_check_timer + 1U) /* Esitlikte tetiklenmez. */
+	         && (gsm_timer_elapsed(&ctx->data_check_timer) > ctx->data_check_timer.interval) /* Esitlikte tetiklenmez. */
 	         && !gsm_is_busy())
 	{
 		/* Periodic data availability check */
@@ -277,7 +276,7 @@ static void handle_check_socket_info(const gsm_listener_cfg_t *p_cfg,
 		return;
 	}
 
-	ctx->data_check_timer = bsp_get_tick() + GSM_LS_DATA_CHECK_TIMER_MS;
+	gsm_timer_set(&ctx->data_check_timer, GSM_LS_DATA_CHECK_TIMER_MS);
 
 	switch (res)
 	{
@@ -430,7 +429,7 @@ static void handle_data_mode(const gsm_listener_cfg_t *p_cfg,
 
 		case GSM_ERROR:
 			LOG_TRACE(_GSM_, "[LS:%u] DATA_MODE Error", (unsigned)p_cfg->id);
-			ctx->socket_timer = gsm_get_tick() + 2000U;
+			gsm_timer_set(&ctx->socket_timer, 2000U);
 			ls_set_state(ctx, GSM_LS_CHECK_SOCKET);
 			gsm_set_tx_error();
 			gsm_set_tx_state(GSM_TX_READY);
@@ -485,7 +484,7 @@ static void handle_send_data(const gsm_listener_cfg_t *p_cfg,
 	{
         case GSM_RESPONSE_OK:
             gsm_set_delay(50);
-            ctx->socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+            gsm_timer_set(&ctx->socket_timer, GSM_LS_SOCKET_TIMER_MS);
             ctx->had_data_activity = 1U;
             if (gsm_listener_get_no_carrier(p_cfg->id))
             {
@@ -553,7 +552,7 @@ static void handle_check_socket(const gsm_listener_cfg_t *p_cfg,
 	switch (res)
 	{
 		case GSM_RESPONSE_OK:
-			ctx->socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+			gsm_timer_set(&ctx->socket_timer, GSM_LS_SOCKET_TIMER_MS);
             const uint8_t socket_state = gsm_get_raw_socket_state(p_cfg->socket_id);
             if (gsm_listener_get_no_carrier(p_cfg->id) &&
                 ((socket_state == '1') || (socket_state == '2') ||
@@ -751,7 +750,7 @@ static void handle_open_socket(const gsm_listener_cfg_t *p_cfg,
 			gsm_listener_set_no_carrier(p_cfg->id, 0U); /* Clear stale flag */
 			gsm_set_socket_state(p_cfg->socket_id, SOCKET_LISTENING);
 			ls_led_update(p_cfg->id, LED_LISTENER_LISTENING);
-			ctx->socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+			gsm_timer_set(&ctx->socket_timer, GSM_LS_SOCKET_TIMER_MS);
 			ls_set_state(ctx, GSM_LS_IDLE);
 			break;
 
@@ -841,7 +840,7 @@ static void handle_read_socket_data(const gsm_listener_cfg_t *p_cfg,
 	switch (res)
 	{
 		case GSM_RESPONSE_OK:
-			ctx->socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+			gsm_timer_set(&ctx->socket_timer, GSM_LS_SOCKET_TIMER_MS);
 			gsm_set_delay(50);
 			ctx->had_data_activity = 1U;
 			ls_set_state(ctx, GSM_LS_CHECK_SOCKET);
@@ -892,11 +891,11 @@ static void handle_accept_connection(const gsm_listener_cfg_t *p_cfg,
 				gsm_listener_set_new_conn_req(p_cfg->id, 0);
 			}
 			if (p_cfg->on_connected != NULL) { p_cfg->on_connected(); }
-			ctx->socket_timer     = gsm_get_tick() + 750U;
+			gsm_timer_set(&ctx->socket_timer, 750U);
 			gsm_set_socket_state(p_cfg->socket_id, SOCKET_CONNECTED);
 			ls_led_update(p_cfg->id, LED_LISTENER_CONNECTED);
 			gsm_socket_set_state(p_cfg->socket_id, '2'); /* Mark session start */
-			ctx->data_check_timer = bsp_get_tick() + GSM_LS_DATA_CHECK_TIMER_MS;
+			gsm_timer_set(&ctx->data_check_timer, GSM_LS_DATA_CHECK_TIMER_MS);
 			ctx->had_data_activity = 0U;
 			ls_set_state(ctx, GSM_LS_CHECK_SOCKET);
 			gsm_set_delay(50);
@@ -957,7 +956,7 @@ void gsm_listener_socket_process(const gsm_listener_cfg_t *p_cfg)
 
 	/* Timer-triggered periodic socket check */
 	if (!gsm_listener_get_no_carrier(p_cfg->id)
-	    && gsm_tick_reached(gsm_get_tick(), ctx->socket_timer)
+	    && gsm_timer_expired(&ctx->socket_timer)
 	    && gsm_get_main_state() == GSM_NORMAL_MODE
 	    && ctx->state == GSM_LS_IDLE)
 	{

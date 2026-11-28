@@ -8,6 +8,7 @@
  * Verify IEC104 socket configuration in the production GSM init flow.
  */
 #include "unity.h"
+#include "gsm_timer.h"
 #include "gsm_init.h"
 #include "gsm_types.h"
 #include "mock_gsm_engine.h"

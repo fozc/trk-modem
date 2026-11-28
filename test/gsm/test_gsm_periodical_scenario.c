@@ -12,6 +12,7 @@
 #include "mock_bsp.h"
 #include "gsm_types.h"
 #include "gsm_periodical.h"
+#include "gsm_timer.h"
 #include <string.h>
 
 /* gsm_periodical.c owns only an extern reference; the scenario provides
@@ -20,15 +21,32 @@ gsm_t gsm;
 
 static uint32_t fake_tick = 1000U;
 
+/* Zamanlayiciyi verilen hedef aninda dolacak bicimde kurar. */
+static void arm_deadline(gsm_timer_t *timer, uint32_t deadline,
+                         uint32_t interval)
+{
+    timer->start    = deadline - interval;
+    timer->interval = interval;
+}
+
+/* Zamanlayicinin hangi anda ve hangi sureyle kuruldugunu dogrular. */
+static void assert_timer(uint32_t start, uint32_t interval,
+                         const gsm_timer_t *timer)
+{
+    TEST_ASSERT_EQUAL_UINT32(start, timer->start);
+    TEST_ASSERT_EQUAL_UINT32(interval, timer->interval);
+}
+
 /* Park every periodical timer in the future so the scheduler picks only
  * the one the test deliberately expires. */
 static void arm_timers_idle(void)
 {
-    gsm.signal_quality_timer   = fake_tick + 60000U;
-    gsm.sms_check_timer        = fake_tick + 60000U;
-    gsm.network_type_timer     = fake_tick + 60000U;
-    gsm.socket_info_timer      = fake_tick + 60000U;
-    gsm.gprs_check_timer       = fake_tick + 60000U;
+    gsm_timer_t idle = {.start = fake_tick, .interval = 60000U};
+    gsm.signal_quality_timer   = idle;
+    gsm.sms_check_timer        = idle;
+    gsm.network_type_timer     = idle;
+    gsm.socket_info_timer      = idle;
+    gsm.gprs_check_timer       = idle;
     gsm.net_check_requested    = 0U;
     gsm.net_reconnect_retry    = 0U;
     gsm.periodical_event_state = 0U;
@@ -60,7 +78,7 @@ void test_schedule_skipped_when_not_in_normal_mode(void)
 void test_ext_signal_quality_cycle_rearms_timer_and_led(void)
 {
     /* Signal-quality timer due: scheduler picks the CESQ step. */
-    gsm.signal_quality_timer = 0U;
+    gsm.signal_quality_timer = (gsm_timer_t){0};
 
     /* Tick 1: scheduler decision + query send phase. */
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
@@ -83,12 +101,12 @@ void test_ext_signal_quality_cycle_rearms_timer_and_led(void)
 
     TEST_ASSERT_EQUAL_UINT8(0U, gsm.periodical_event_state);
     TEST_ASSERT_EQUAL_UINT8(GSM_INIT_PHASE_SEND, gsm.periodical_phase);
-    TEST_ASSERT_EQUAL_UINT32(fake_tick + 60000U, gsm.signal_quality_timer);
+    assert_timer(fake_tick, 60000U, &gsm.signal_quality_timer);
 }
 
 void test_present_sms_chains_into_delete_step(void)
 {
-    gsm.sms_check_timer = 0U;
+    gsm.sms_check_timer = (gsm_timer_t){0};
 
     /* Tick 1: scheduler passes the signal timer, then selects SMS. */
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
@@ -106,7 +124,7 @@ void test_present_sms_chains_into_delete_step(void)
     gsm_set_free_Expect();
     gsm_periodical_event_process();
     TEST_ASSERT_EQUAL_UINT8(GSM_DELETE_SMS, gsm.periodical_event_state);
-    TEST_ASSERT_EQUAL_UINT32(fake_tick + 180000U, gsm.sms_check_timer);
+    assert_timer(fake_tick, 180000U, &gsm.sms_check_timer);
 
     /* Tick 3: delete query goes out. */
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
@@ -124,7 +142,7 @@ void test_present_sms_chains_into_delete_step(void)
 
 void test_absent_sms_returns_to_idle_without_delete(void)
 {
-    gsm.sms_check_timer = 0U;
+    gsm.sms_check_timer = (gsm_timer_t){0};
 
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
     gsm_get_tick_ExpectAndReturn(fake_tick);
@@ -173,7 +191,7 @@ void test_listener_gprs_request_checked_first_and_cleared_when_up(void)
     /* GPRS is up: clear the request, rearm the 45 s check, go idle. */
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
     gsm_engine_get_query_res_ExpectAndReturn(GSM_RESPONSE_OK);
-    bsp_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_get_gprs_state_ExpectAndReturn(true);
     gsm_set_delay_Expect(50U);
     gsm_set_free_Expect();
@@ -181,8 +199,7 @@ void test_listener_gprs_request_checked_first_and_cleared_when_up(void)
 
     TEST_ASSERT_EQUAL_UINT8(0U, gsm.net_check_requested);
     TEST_ASSERT_EQUAL_UINT8(0U, gsm.periodical_event_state);
-    TEST_ASSERT_EQUAL_UINT32(fake_tick + (45U * 1000U),
-                             gsm.gprs_check_timer);
+    assert_timer(fake_tick, 45U * 1000U, &gsm.gprs_check_timer);
 }
 
 void test_gprs_down_escalates_reconnect_then_process_reset(void)
@@ -196,7 +213,7 @@ void test_gprs_down_escalates_reconnect_then_process_reset(void)
 
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
     gsm_engine_get_query_res_ExpectAndReturn(GSM_RESPONSE_OK);
-    bsp_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_get_gprs_state_ExpectAndReturn(false);
     gsm_internet_connection_faild_cd_Expect();
     gsm_set_delay_Expect(50U);
@@ -242,11 +259,11 @@ void test_gprs_check_error_with_pending_request_resets_process(void)
     gsm_periodical_event_process();
 
     /* Response error while the listener waits: the 45 s timer still
-     * rearms (line: gsm.gprs_check_timer = bsp_get_tick() + ...), then
+     * rearms (gsm_timer_set(&gsm.gprs_check_timer, ...)), then
      * aggressive recovery takes over. */
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
     gsm_engine_get_query_res_ExpectAndReturn(GSM_TIMEOUT);
-    bsp_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_reset_process_old_Expect();
     gsm_periodical_event_process();
 
@@ -256,7 +273,7 @@ void test_gprs_check_error_with_pending_request_resets_process(void)
 
 void test_socket_info_rearms_listener_data_checks(void)
 {
-    gsm.socket_info_timer = 0U;
+    gsm.socket_info_timer = (gsm_timer_t){0};
 
     /* Scheduler walks past signal, SMS and network timers. */
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
@@ -280,11 +297,9 @@ void test_socket_info_rearms_listener_data_checks(void)
     gsm_set_free_Expect();
     gsm_periodical_event_process();
 
-    TEST_ASSERT_EQUAL_UINT32(fake_tick + 30000U, gsm.socket_info_timer);
-    TEST_ASSERT_EQUAL_UINT32(fake_tick + 30000U,
-                             gsm.listener[GSM_LISTENER_WEB].data_check_timer);
-    TEST_ASSERT_EQUAL_UINT32(fake_tick + 30000U,
-                             gsm.listener[GSM_LISTENER_IEC104].data_check_timer);
+    assert_timer(fake_tick, 30000U, &gsm.socket_info_timer);
+    assert_timer(fake_tick, 30000U, &gsm.listener[GSM_LISTENER_WEB].data_check_timer);
+    assert_timer(fake_tick, 30000U, &gsm.listener[GSM_LISTENER_IEC104].data_check_timer);
 }
 
 /**
@@ -298,7 +313,7 @@ void test_deadline_before_wrap_fires_after_wrap(void)
 {
     fake_tick = 0x00000010U;
     arm_timers_idle();
-    gsm.signal_quality_timer = 0xFFFFFFF8U;
+    arm_deadline(&gsm.signal_quality_timer, 0xFFFFFFF8U, 60000U);
 
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
     gsm_get_tick_ExpectAndReturn(fake_tick);
@@ -327,7 +342,7 @@ void test_wrapped_deadline_does_not_fire_early(void)
     gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_get_tick_ExpectAndReturn(fake_tick);
-    bsp_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_periodical_event_process();
 
     TEST_ASSERT_EQUAL_UINT8(0U, gsm.periodical_event_state);
@@ -344,14 +359,14 @@ void test_deadline_fires_exactly_at_target_tick(void)
 {
     fake_tick = 0x80000000U;
     arm_timers_idle();
-    gsm.gprs_check_timer = fake_tick;
+    arm_deadline(&gsm.gprs_check_timer, fake_tick, 60000U);
 
     gsm_get_main_state_ExpectAndReturn(GSM_NORMAL_MODE);
     gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_get_tick_ExpectAndReturn(fake_tick);
-    bsp_get_tick_ExpectAndReturn(fake_tick);
+    gsm_get_tick_ExpectAndReturn(fake_tick);
     gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_GPRS_STATUS, true);
     gsm_periodical_event_process();
 

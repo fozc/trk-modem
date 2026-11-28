@@ -11,8 +11,8 @@ INC := -I$(APP_DIR)/gsm -I$(APP_DIR) -I$(APP_DIR)/bsp \
 .PHONY: run run_all run_coldboot run_restart_loop run_coldboot_hang clean
 $(BUILD_DIR):
 	$(MKDIR_P) $(BUILD_DIR)
-$(TARGET_HANG): test_coldboot_hang.c ../../support/gsm_coldboot_fixture.inc $(APP_DIR)/gsm/gsm_init.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(INC) -o $@ $<
+$(TARGET_HANG): test_coldboot_hang.c ../../support/gsm_coldboot_fixture.inc $(APP_DIR)/gsm/gsm_init.c $(APP_DIR)/gsm/gsm_timer.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(INC) -o $@ $< $(APP_DIR)/gsm/gsm_timer.c
 run_coldboot:
 	$(MAKE) -C ../.. cases TEST_PATTERN=gsm_coldboot
 run_restart_loop:

@@ -7,6 +7,7 @@
  * Exercises production AT callbacks with deterministic modem responses.
  */
 #include "unity.h"
+#include "gsm_timer.h"
 #include "mock_at_engine2.h"
 #include "mock_bsp.h"
 #include "mock_gsm_socket.h"

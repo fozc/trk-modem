@@ -91,30 +91,30 @@ static void gsm_periodical_schedule(void)
 		return;
 	}
 
-	if (gsm_tick_reached(gsm_get_tick(), gsm.signal_quality_timer))
+	if (gsm_timer_expired(&gsm.signal_quality_timer))
 	{
 		gsm.periodical_event_state = GSM_GET_EXT_SIGNAL_QUALITY;
 		return;
 	}
-	if (gsm_tick_reached(gsm_get_tick(), gsm.sms_check_timer))
+	if (gsm_timer_expired(&gsm.sms_check_timer))
 	{
 		gsm.periodical_event_state = GSM_CHECK_SMS;
 		return;
 	}
 
-	if (gsm_tick_reached(gsm_get_tick(), gsm.network_type_timer))
+	if (gsm_timer_expired(&gsm.network_type_timer))
 	{
 		gsm.periodical_event_state = GSM_GET_COPS_STATE;
 		return;
 	}
 
-	if (gsm_tick_reached(gsm_get_tick(), gsm.socket_info_timer))
+	if (gsm_timer_expired(&gsm.socket_info_timer))
 	{
 		gsm.periodical_event_state = GSM_CHECK_ALL_SOCKET_INFO;
 		return;
 	}
 
-	if (gsm_tick_reached(bsp_get_tick(), gsm.gprs_check_timer))
+	if (gsm_timer_expired(&gsm.gprs_check_timer))
 	{
 		gsm.periodical_event_state = GSM_CHECK_GPRS_CONNECTION;
 		return;
@@ -157,7 +157,7 @@ static void gsm_periodical_step_signal_quality(void)
 		}
 	}
 
-	gsm.signal_quality_timer = gsm_get_tick() + (GSM_CSQ_REQ_TIME_S * 1000U);
+	gsm_timer_set(&gsm.signal_quality_timer, (GSM_CSQ_REQ_TIME_S * 1000U));
 	gsm_periodical_finish(0, 50);
 }
 
@@ -179,7 +179,7 @@ static void gsm_periodical_step_ext_signal_quality(void)
 	}
 
 	gsm_signal_led_update();
-	gsm.signal_quality_timer = gsm_get_tick() + (GSM_CSQ_REQ_TIME_S * 1000U);
+	gsm_timer_set(&gsm.signal_quality_timer, (GSM_CSQ_REQ_TIME_S * 1000U));
 	gsm_periodical_finish(0, 50);
 }
 
@@ -205,7 +205,7 @@ static void gsm_periodical_step_check_sms(void)
 	{
 		next = GSM_DELETE_SMS;
 	}
-	gsm.sms_check_timer = gsm_get_tick() + (GSM_CMGR_REQ_TIME_S * 1000U);
+	gsm_timer_set(&gsm.sms_check_timer, (GSM_CMGR_REQ_TIME_S * 1000U));
 	gsm_periodical_finish(next, 50);
 }
 
@@ -250,7 +250,7 @@ static void gsm_periodical_step_cops(void)
 		return;
 	}
 
-	gsm.network_type_timer = gsm_get_tick() + (GSM_COPS_REQ_TIME_S * 1000U);
+	gsm_timer_set(&gsm.network_type_timer, (GSM_COPS_REQ_TIME_S * 1000U));
 	gsm_periodical_finish(0, 50);
 }
 
@@ -271,11 +271,11 @@ static void gsm_periodical_step_socket_info(void)
 		return;
 	}
 
-	gsm.socket_info_timer = gsm_get_tick() + (GSM_SI_REQ_TIME_S * 1000UL);
+	gsm_timer_set(&gsm.socket_info_timer, (GSM_SI_REQ_TIME_S * 1000UL));
 
 	/* Bireysel soket SI sorgularinin tekrarlanmasini onle */
-	gsm.listener[GSM_LISTENER_WEB].data_check_timer    = gsm_get_tick() + (GSM_SI_REQ_TIME_S * 1000UL);
-	gsm.listener[GSM_LISTENER_IEC104].data_check_timer = gsm_get_tick() + (GSM_SI_REQ_TIME_S * 1000UL);
+	gsm_timer_set(&gsm.listener[GSM_LISTENER_WEB].data_check_timer, (GSM_SI_REQ_TIME_S * 1000UL));
+	gsm_timer_set(&gsm.listener[GSM_LISTENER_IEC104].data_check_timer, (GSM_SI_REQ_TIME_S * 1000UL));
 
 	gsm_periodical_finish(0, 50);
 }
@@ -297,7 +297,7 @@ static void gsm_periodical_step_gprs_check(void)
 		return;
 	}
 
-	gsm.gprs_check_timer = bsp_get_tick() + GSM_LS_GPRS_CHECK_TIMER_MS;
+	gsm_timer_set(&gsm.gprs_check_timer, GSM_LS_GPRS_CHECK_TIMER_MS);
 
 	if (res == GSM_RESPONSE_OK)
 	{

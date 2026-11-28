@@ -8,6 +8,7 @@
  * Real init decisions, recovery budget and supervisor restart requests.
  */
 #include "unity.h"
+#include "gsm_timer.h"
 #include "../support/gsm_coldboot_fixture.inc"
 #define TEST_CHECK(condition, message) TEST_ASSERT_TRUE_MESSAGE((condition), (message))
 

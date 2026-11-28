@@ -964,8 +964,8 @@ static void gsm_init_step_open_listener_socket(void)
 			gsm_set_socket_state(LISTENER_SOCKET, SOCKET_LISTENING);
 			led_driver_set_web_mode(LED_LISTENER_LISTENING);
 			gsm_set_delay(50);
-			gsm.signal_quality_timer = gsm_get_tick() + GSM_SIGNAL_QUALITY_PERIOD_MS;
-			gsm.listener[GSM_LISTENER_WEB].socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+			gsm_timer_set(&gsm.signal_quality_timer, GSM_SIGNAL_QUALITY_PERIOD_MS);
+			gsm_timer_set(&gsm.listener[GSM_LISTENER_WEB].socket_timer, GSM_LS_SOCKET_TIMER_MS);
 			gsm.gsm_network_timer = gsm_get_tick() + GSM_NETWORK_CHECK_PERIOD_MS;
 			gsm_set_tx_state(GSM_TX_READY);
 			break;
@@ -1008,7 +1008,7 @@ static void gsm_init_step_open_iec104_listener(void)
 			led_driver_set_iec104_mode(LED_LISTENER_LISTENING);
 			gsm_set_delay(50);
 			LOG_TRACE(_GSM_, "IEC104 Listener Socket Acildi...");
-			gsm.listener[GSM_LISTENER_IEC104].socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+			gsm_timer_set(&gsm.listener[GSM_LISTENER_IEC104].socket_timer, GSM_LS_SOCKET_TIMER_MS);
 			gsm_set_tx_state(GSM_TX_READY);
 			break;
 		case GSM_SOCKET_ERROR_ALREADY_OPEN:
@@ -1070,8 +1070,7 @@ static void gsm_init_step_done(void)
             }
             ctx->phase = GSM_INIT_PHASE_SEND;
         }
-        gsm.signal_quality_timer =
-            gsm_get_tick() + GSM_SIGNAL_QUALITY_PERIOD_MS;
+        gsm_timer_set(&gsm.signal_quality_timer, GSM_SIGNAL_QUALITY_PERIOD_MS);
         gsm.gsm_network_timer = gsm_get_tick() + GSM_NETWORK_CHECK_PERIOD_MS;
         gsm_set_tx_state(GSM_TX_READY);
 		led_driver_set_modem_mode(LED_MODEM_READY);

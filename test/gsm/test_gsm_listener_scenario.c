@@ -14,6 +14,7 @@
 #include "mock_iec104_process.h"
 #include "mock_web_server.h"
 #include "mock_led_driver.h"
+#include "gsm_timer.h"
 #include <string.h>
 
 #pragma GCC diagnostic push
@@ -417,7 +418,8 @@ void test_socket_timer_set_before_wrap_fires_after_wrap(void)
     gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_WEB];
     ctx->state = GSM_LS_IDLE;
     ctx->phase = GSM_INIT_PHASE_SEND;
-    ctx->socket_timer = 0xFFFFFFF8U;
+    ctx->socket_timer.start    = 0xFFFFFFF8U - GSM_LS_SOCKET_TIMER_MS;
+    ctx->socket_timer.interval = GSM_LS_SOCKET_TIMER_MS;
     gsm_get_tick_StopIgnore();
     gsm_get_tick_IgnoreAndReturn(0x00000010U);
     gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_LISTENER_SOCKET_STATUS, 1U);
@@ -440,11 +442,12 @@ void test_data_check_timer_set_before_wrap_fires_after_wrap(void)
     gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_WEB];
     ctx->state = GSM_LS_IDLE;
     ctx->phase = GSM_INIT_PHASE_SEND;
-    ctx->socket_timer = 0x00010010U;
-    ctx->data_check_timer = 0xFFFFFFF8U;
+    ctx->socket_timer.start         = 0x00000010U;
+    ctx->socket_timer.interval      = GSM_LS_SOCKET_TIMER_MS;
+    ctx->data_check_timer.start     = 0xFFFFFFF8U - GSM_LS_DATA_CHECK_TIMER_MS;
+    ctx->data_check_timer.interval  = GSM_LS_DATA_CHECK_TIMER_MS;
     gsm_get_tick_StopIgnore();
     gsm_get_tick_IgnoreAndReturn(0x00000010U);
-    bsp_get_tick_IgnoreAndReturn(0x00000010U);
     gsm_listener_is_close_socket_requested_IgnoreAndReturn(0U);
     gsm_listener_get_new_conn_req_IgnoreAndReturn(0U);
     gsm_listener_get_rx_available_IgnoreAndReturn(0U);

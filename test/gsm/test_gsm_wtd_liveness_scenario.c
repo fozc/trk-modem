@@ -8,6 +8,7 @@
  */
 
 #include "unity.h"
+#include "gsm_timer.h"
 #include "mock_runtime_stats.h"
 
 #include <stdbool.h>

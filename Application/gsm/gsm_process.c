@@ -205,7 +205,7 @@ void gsm_URC_callback(uint8_t *msg, uint16_t len)
 
 		    if(!gsm.modul_event_state)
 		    {
-		    	gsm.module_event_timer = gsm_get_tick() + 3000;
+		    	gsm_timer_set(&gsm.module_event_timer, 3000);
 		    	gsm.modul_event_state  = GSM_GET_CEERNET;
 		    	gsm.module_event_flag  = 1;
 		    }
@@ -392,14 +392,14 @@ void gsm_reset_process_old(void)
 	{
 		gsm.listener[i].state = GSM_LS_IDLE;
 		gsm.listener[i].phase = GSM_INIT_PHASE_SEND;
-		gsm.listener[i].socket_timer = gsm_get_tick() + GSM_LS_SOCKET_TIMER_MS;
+		gsm_timer_set(&gsm.listener[i].socket_timer, GSM_LS_SOCKET_TIMER_MS);
 	}
 
 	gsm.periodical_event_state = 0;
 	gsm.periodical_phase       = GSM_INIT_PHASE_SEND;
 	gsm.net_check_requested    = 0;
-	gsm.sms_check_timer 	 = gsm_get_tick() + 30 * 1000;
-	gsm.signal_quality_timer = gsm_get_tick() + 30 * 1000;
+	gsm_timer_set(&gsm.sms_check_timer, 30 * 1000);
+	gsm_timer_set(&gsm.signal_quality_timer, 30 * 1000);
 	gsm.simcard_state_timer  = gsm_get_tick() + 30 * 1000;
 
 	gsm_internet_connection_faild_cd();
@@ -439,7 +439,7 @@ void gsm_set_tx_state(uint8_t state)
 
 void gsm_webserver_listener_reset_gprs_check_timer(void)
 {
-	gsm.gprs_check_timer = bsp_get_tick() + GSM_LS_GPRS_CHECK_TIMER_MS;
+	gsm_timer_set(&gsm.gprs_check_timer, GSM_LS_GPRS_CHECK_TIMER_MS);
 }
 
 
@@ -514,7 +514,7 @@ int32_t gsm_check_internet_connection(void)
 
 void gsm_module_event_process(void)
 {
-	if(/*get_power_state() == POWER_LOW && */!gsm_is_busy() && !gsm_tick_reached(gsm_get_tick(), gsm.module_event_timer))
+	if(/*get_power_state() == POWER_LOW && */!gsm_is_busy() && !gsm_timer_expired(&gsm.module_event_timer))
 	{
 		return;
 	}
@@ -532,7 +532,7 @@ void gsm_module_event_process(void)
 		if(res)
 		{
 			gsm.modul_event_state = GSM_GET_CEER;
-			gsm.module_event_timer = gsm_get_tick() + 200;
+			gsm_timer_set(&gsm.module_event_timer, 200);
 			gsm_set_free();
 		}
 		break;
@@ -548,7 +548,7 @@ void gsm_module_event_process(void)
 		{
 			gsm.module_event_flag = 0;
 			gsm.modul_event_state = 0;
-			gsm.module_event_timer = gsm_get_tick() + 200;
+			gsm_timer_set(&gsm.module_event_timer, 200);
 			gsm_set_delay(50);
 			gsm_set_free();
 		}
@@ -746,24 +746,16 @@ void gsm_process_init_old(void)
 
 
 	/* Bu fonksiyon her modem kurtarma yeniden baslatmasinda da cagrilir.
-	 * Hedefler fark tabanli karsilastirildigi icin simdiki tick'e gore
-	 * kurulur; memset'ten kalan 0 veya mutlak degerler uzun calisma
-	 * suresinde uzak gelecek sayilirdi. Hemen calismasi gerekenler now olur. */
-	const uint32_t now = gsm_get_tick();
-
-	gsm.sms_check_timer              = now + (60U * 1000U);
-	gsm.signal_quality_timer         = now + (60U * 1000U);
-	gsm.network_type_timer           = now + (90U * 1000U);
-	gsm.socket_info_timer            = now;
-	gsm.gprs_check_timer             = bsp_get_tick() + 60U * 1000U; /* bsp_get_tick bazli */
-	gsm.module_event_timer           = now;
-
-	gsm.listener[GSM_LISTENER_WEB].socket_timer        = now;
-	gsm.listener[GSM_LISTENER_WEB].data_check_timer    = now;
-	gsm.listener[GSM_LISTENER_IEC104].data_check_timer = now;
+	 * Asagida kurulmayan zamanlayicilar memset sonrasi {0, 0} kalir ve
+	 * dolmus sayilir; socket_info, module_event, WEB soket ve veri kontrol
+	 * zamanlayicilari bu yuzden hemen calisir. */
+	gsm_timer_set(&gsm.sms_check_timer, 60U * 1000U);
+	gsm_timer_set(&gsm.signal_quality_timer, 60U * 1000U);
+	gsm_timer_set(&gsm.network_type_timer, 90U * 1000U);
+	gsm_timer_set(&gsm.gprs_check_timer, 60U * 1000U);
 
 	/* Stagger IEC104 socket timer to avoid simultaneous AT command contention */
-	gsm.listener[GSM_LISTENER_IEC104].socket_timer = now + GSM_LS_STAGGER_OFFSET_MS;
+	gsm_timer_set(&gsm.listener[GSM_LISTENER_IEC104].socket_timer, GSM_LS_STAGGER_OFFSET_MS);
 }
 
 void gsm_process_old(void)
@@ -772,7 +764,7 @@ void gsm_process_old(void)
 
 	if (gsm.delay_flag)
 	{
-		if (gsm_tick_reached(gsm_get_tick(), gsm.delay_timer))
+		if (gsm_timer_expired(&gsm.delay_timer))
 		{
 			gsm.delay_flag = 0;
 		}
