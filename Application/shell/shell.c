@@ -16,6 +16,8 @@
 #include "string.h"
 #include "bsp.h"
 
+#include <stdatomic.h>
+
 #ifdef SHELL_USER_CONTIKI_PROCESS
 #include "contiki.h"
 #include "contiki_process.h"
@@ -69,13 +71,24 @@ static uint8_t cmd_list_counter = 0;
 
 static uint8_t rx_buff[SHELL_TEXT_MAXLEN + 1]; /* +1: room for the NUL terminator */
 
+/* RX satir tamponunun (rx_buff, rx_idx) sahipligi rx_state ile devredilir.
+ * rx_state 1 iken tampon RX ISR'ye, 0 iken shell surecine aittir; her
+ * bayragi bir anda yalniz tampon sahibi yazar. ISR tamponu rx_ready = 1 ile
+ * yayimlar; surec tamponu en son rx_state = 1 ile geri verir.
+ *
+ * NOTE: Bu duzen tek cekirdek varsayimina dayanir: ISR surecin ortasinda
+ * calisabilir, surec ISR'nin ortasinda calisamaz ve tampona DMA yazmaz.
+ * Oku-degistir-yaz islemi olmadigi icin atomic degisken gerekmez; volatile
+ * bayraklarin her erisimde bellekten okunmasini, atomic_signal_fence ise
+ * surec tarafindaki erisimlerin derleyici tarafindan yeniden siralanmamasini
+ * saglar. Fence komut uretmez; bu nedenle Cortex-M0/M0+ dahil calisir. */
 static uint32_t rx_idx = 0;
-static uint32_t rx_state = 1;
+static volatile uint8_t rx_state = 1U;
 static bool rx_previous_cr;
 
 static uint8_t special_chr = 0;
-static uint8_t rx_ready = 0;
-static uint8_t rx_special_ready = 0;
+static volatile uint8_t rx_ready = 0U;
+static volatile uint8_t rx_special_ready = 0U;
 static shell_putchar_fn_t shell_putchar_fn = NULL;
 /* Both fields are owned by shell_process/main, never by the RX ISR. */
 static shell_putchar_fn_t console_putchar_fn = NULL;
@@ -149,22 +162,27 @@ static inline void shell_puts(const char *buff)
 
 int shell_rx_special_ready(void)
 {
-	return rx_special_ready;
+	const uint8_t ready = rx_special_ready;
+	atomic_signal_fence(memory_order_acquire);
+	return (int)ready;
 }
 
 void shell_clear_rx_special_ready(void)
 {
-	rx_special_ready = 0;
+	rx_special_ready = 0U;
 }
 
 int shell_rx_ready(void)
 {
-	return rx_ready;
+	/* Tampon okumalari bayrak okumasinin onune alinmaz. */
+	const uint8_t ready = rx_ready;
+	atomic_signal_fence(memory_order_acquire);
+	return (int)ready;
 }
 
 void shell_clear_rx_ready(void)
 {
-	rx_ready = 0;
+	rx_ready = 0U;
 }
 
 
@@ -426,9 +444,13 @@ void shell_execute_remote(const char *command, uint8_t level)
 
 static void shell_reset_rx(void)
 {
+	/* Tampon ISR'ye en son verilir: rx_state yayimlandiktan sonra surec
+	 * rx_ready'ye yazmaz, aksi halde arada gelen Enter'in rx_ready = 1
+	 * bildirimi silinir ve konsol kilitlenir. */
 	rx_idx = 0;
-	rx_state = 1;
-	rx_ready = 0;
+	rx_ready = 0U;
+	atomic_signal_fence(memory_order_release);
+	rx_state = 1U;
 }
 
 
@@ -452,7 +474,7 @@ void shell_on_rx_received(int chr)
         chr = SHELL_BACKSPACE_CODE;
     }
 
-	if(rx_state)
+	if(rx_state != 0U)
 	{
 		if(chr == 0x03) /* ctrl + c, ^C, ETX*/
 		{
@@ -493,7 +515,7 @@ void shell_on_rx_received(int chr)
 				}
 
 				rx_buff[rx_idx] = 0;
-				rx_special_ready = 1;
+				rx_special_ready = 1U;
 
 #if defined(SHELL_USER_CONTIKI_PROCESS)
 				process_poll(&shell_task);
@@ -516,9 +538,11 @@ void shell_on_rx_received(int chr)
 			}
 			if(chr == SHELL_ENTER_CODE) /* enter key, we should receive a full command text. */
 			{
-				rx_state = 0;
-				rx_ready = 1;
+				/* Tampon sonlandirildiktan sonra surece devredilir. ISR'de
+				 * bariyer gerekmez: surec ISR bitmeden calismaz. */
 				rx_buff[rx_idx] = 0;
+				rx_state = 0U;
+				rx_ready = 1U;
 
 #ifdef SHELL_TAB_COMPLETION
 				shell_complete_reset();
@@ -918,7 +942,7 @@ PROCESS_THREAD(shell_task, ev, data)
 
 	while(1)
 	{
-		PROCESS_WAIT_EVENT_UNTIL(rx_ready || rx_special_ready);
+		PROCESS_WAIT_EVENT_UNTIL((shell_rx_ready() != 0) || (shell_rx_special_ready() != 0));
 		shell_process();
 	}
 	PROCESS_END();
