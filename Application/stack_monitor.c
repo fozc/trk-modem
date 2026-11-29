@@ -2,7 +2,7 @@
  * stack_monitor.c
  *
  *  Created on: Mar 11, 2026
- *      Author: Fatih Özcan
+ *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  */
 #include "stack_monitor.h"
@@ -27,12 +27,13 @@ extern uint32_t _Min_Stack_Size;
 
 static inline uint32_t *stack_base(void)
 {
-    return (uint32_t *)((uint32_t)&_estack - (uint32_t)&_Min_Stack_Size);
+    return (uint32_t *)((uintptr_t)&_estack - (uintptr_t)&_Min_Stack_Size);
 }
 
 static inline uint32_t stack_total_bytes(void)
 {
-    return (uint32_t)&_Min_Stack_Size;
+    /* Sembolun adresi stack boyutudur (linker: 0x1000); uint32_t'ye sigar. */
+    return (uint32_t)(uintptr_t)&_Min_Stack_Size;
 }
 
 /* Paint the region [base, current_sp) with the watermark pattern.
@@ -55,20 +56,6 @@ static void stack_paint(void)
     }
 }
 
-/* Scan from cached_end downward to find the new high-water boundary.
- * Uses array indexing (base[i]) — no pointer arithmetic, no OOB risk.
- * i > 0U guard prevents underflow of (i - 1U). */
-static uint32_t scan_downward(const uint32_t *base)
-{
-    uint32_t i = s_cached_free_words;
-
-    while (i > 0U && base[i - 1U] != STACK_WM_PATTERN) {
-        i--;
-    }
-
-    return i;
-}
-
 /* ---- Public API ---- */
 
 void stack_monitor_init(void)
@@ -89,17 +76,19 @@ stack_monitor_stats_t stack_monitor_get_stats(void)
     const uint32_t  total       = stack_total_bytes();
     const uint32_t  total_words = total / 4U;
 
-    if (s_cached_free_words == STACK_WORDS_UNSCANNED) {
-        /* First call: full upward scan — find first non-watermark word */
-        uint32_t i = 0U;
-        while (i < total_words && base[i] == STACK_WM_PATTERN) {
-            i++;
-        }
-        s_cached_free_words = i;
-    } else {
-        /* Subsequent calls: narrow downward scan from cached boundary */
-        s_cached_free_words = scan_downward(base);
+    /* Tabandan ilk bozulmus word'e kadar yukari taranir. Fonksiyonlar
+     * cercevelerini tek komutla ayirip icini kismen yazdigindan (yerel
+     * tamponlar, FPU lazy stacking alani) eski sinirin hemen altindaki word
+     * dokunulmamis kalabilir; yalniz o word'e bakan asagi tarama daha derin
+     * kullanimi kaciriyordu. Sinirin ustu zaten kirli oldugundan tarama eski
+     * sinirda biter. */
+    const uint32_t limit = (s_cached_free_words == STACK_WORDS_UNSCANNED) ?
+                           total_words : s_cached_free_words;
+    uint32_t i = 0U;
+    while ((i < limit) && (base[i] == STACK_WM_PATTERN)) {
+        i++;
     }
+    s_cached_free_words = i;
 
     const uint32_t free_bytes = s_cached_free_words * 4U;
     const uint32_t used_bytes = (free_bytes <= total) ? (total - free_bytes) : total;

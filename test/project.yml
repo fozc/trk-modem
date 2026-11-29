@@ -315,6 +315,8 @@
         - -O2
       test_app_ipc_scenario:
         - -Isupport/app_ipc
+      test_stack_monitor:
+        - -Isupport/stack_monitor
       test_iec104_ack_delivery_scenario:
         - -flto
         - -O2
