@@ -135,6 +135,7 @@ static const char *boot_log_event_name(uint8_t event_id)
         case BOOT_LOG_IPC_APPROVE_BIND_FAIL: return "IPC_APPROVE_BIND_FAIL";
         case BOOT_LOG_FW_VERIFY_REJECT:    return "FW_VERIFY_REJECT";
         case BOOT_LOG_FW_DECODE_FAIL:      return "FW_DECODE_FAIL";
+        case BOOT_LOG_IPC_ERASE_FAIL:      return "IPC_ERASE_FAIL";
         default:                            return "UNKNOWN";
     }
 }
@@ -239,6 +240,13 @@ static void boot_log_event_desc(const boot_log_entry_t *p_e,
             (void)xsnprintf(buf, buf_len,
                             "cozme/on-kontrol basarisiz (neden=%u)",
                             p_e->detail);
+            break;
+        case BOOT_LOG_IPC_ERASE_FAIL:
+            /* Bootloader boot_fw_clear_previous_ipc(): kurulum oncesi IPC
+             * sektoru temizlenemedi, MCU silme baslamadi. */
+            (void)xsnprintf(buf, buf_len,
+                            "kurulum oncesi IPC temizligi basarisiz (%s) - kurulum baslamadi",
+                            (p_e->detail == 0U) ? "silme" : "geri okuma");
             break;
         default:
             (void)xsnprintf(buf, buf_len,
