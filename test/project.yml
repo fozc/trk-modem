@@ -175,6 +175,7 @@
         - -O2
       # Legacy JSON module; range regressions use its public API.
       test_json_config_bounds:
+        - -ftrapv
         - -Wno-array-parameter
         - -Wno-conversion
         - -Wno-sign-conversion

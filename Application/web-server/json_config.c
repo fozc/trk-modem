@@ -150,6 +150,13 @@ static bool validate_ip_address(const char *ip)
         }
         else if (ip[i] >= '0' && ip[i] <= '9')
         {
+            /* Oktet en fazla 3 rakamdir; sinir toplama oncesinde denetlenir,
+             * boylece num 999'u gecemez ve isaretli tasma olusmaz. */
+            if (digit_count >= 3)
+            {
+                CSLOG_ERR("[VALIDATION] ERROR: Invalid IP format\r\n");
+                return false;
+            }
             num = num * 10 + (ip[i] - '0');
             digit_count++;
         }

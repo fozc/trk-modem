@@ -72,6 +72,20 @@ void tearDown(void)
 {
 }
 
+/**
+ * @brief SCADA IP dogrulamasi uzun oktette tasmadan reddeder.
+ *
+ * Kaynak: WS-04. Test -ftrapv ile derlenir; isaretli tasma sureci sonlandirir.
+ */
+void test_scada_ip_rejects_long_octets_without_overflow(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, parse_iec_config("{\"ScadaIPAdresi\":\"999999999999999\"}", &iec));
+    TEST_ASSERT_EQUAL_INT(0, parse_iec_config("{\"ScadaIPAdresi\":\"1234.1.1.1\"}", &iec));
+    TEST_ASSERT_EQUAL_INT(0, parse_iec_config("{\"ScadaIPAdresi\":\"256.1.1.1\"}", &iec));
+    TEST_ASSERT_EQUAL_INT(1, parse_iec_config("{\"ScadaIPAdresi\":\"192.168.1.2\"}", &iec));
+    TEST_ASSERT_EQUAL_STRING("192.168.1.2", iec.scada_ip_address);
+}
+
 void test_modbus_device_id_rejects_zero_and_reserved_addresses(void)
 {
     jmodbus_configs_t config = {0};
