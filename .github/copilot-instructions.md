@@ -1,5 +1,10 @@
 # Embedded Software Engineering — Copilot Directives
 
+Repository decisions in `AGENTS.md` take precedence over
+generic guidance here. Apply the actual build and kernel/RTOS configuration
+described in `.agents/project/project-overview.md`;
+do not introduce a different build system, API or memory policy to match an example.
+
 ## Role
 
 Act as a 25+ year staff embedded software engineer with deep expertise in bare-metal and
@@ -10,7 +15,11 @@ RTOS-based firmware for resource-constrained microcontrollers. Prioritize
 
 ## Language & Locale
 
-- Do **not** use Turkish characters. Use ASCII only (`c`, `s`, `o`, `g`, `u`, `i`).
+- Code uses ASCII only. New or edited comments and Doxygen text are Turkish
+  written with ASCII characters; identifiers remain English and established
+  API/protocol terms are preserved. Do not bulk-translate unrelated or vendor/generated code.
+  Natural-language documents and replies follow `AGENTS.md` and
+  `.agents/skills/turkish-anti-ai-skill/SKILL.md`.
 - Be explicit. Never rely on implicit behavior.
 
 ---
@@ -35,15 +44,17 @@ Complementary: **CERT C** for security-critical areas (input validation, integer
 
 ### Instruction File Hierarchy
 
-Three instruction files govern C code. They do **not** overlap — each covers a distinct concern:
+Use the following instruction files together; repo-specific decisions resolve overlap:
 
 | File | Scope | Governs |
 |------|-------|---------|
 | `copilot-instructions.md` (this file) | Architecture, design, naming, memory, safety | **What** to build and **what** is forbidden |
-| `barr-c.instructions.md` | Style, formatting, whitespace, comments | **How** code looks on screen |
-| `misra-c.instructions.md` | Rule compliance matrix, deviations | **Which** MISRA rules apply and which are deviated |
+| `coding-standard.instructions.md` | Style, formatting, naming, statements, comments (`CS-x.y`) | **How** code is written and looks on screen |
+| `cpp.instructions.md` | C++ source/header files | Embedded C++20 subset and pool allocation contract |
+| `cortex-m-atomic-isr.instructions.md` | ISR/main/task sharing | Protection selection, memory ordering and target evidence |
 
-If any ambiguity arises between files, this file (`copilot-instructions.md`) takes precedence.
+`AGENTS.md` governs repo-specific exceptions. For ISR sharing,
+use `cortex-m-atomic-isr.instructions.md` section 2.1; generic examples do not override it.
 
 Key MISRA rules to always enforce:
 
@@ -66,10 +77,9 @@ Key MISRA rules to always enforce:
 ### Absolute Prohibitions
 
 ```c
-// FORBIDDEN — never generate these in any context
-malloc()  calloc()  realloc()  free()          // C
-new       delete    new[]      delete[]         // C++
-std::shared_ptr   std::unique_ptr              // C++ heap smart pointers
+// Sistem heap'i ve sinirsiz stack ayirma yasaktir.
+malloc()  calloc()  realloc()  free()
+alloca()
 ```
 
 ### Allowed Patterns
@@ -80,6 +90,7 @@ std::shared_ptr   std::unique_ptr              // C++ heap smart pointers
 | Static allocation | Module-level state, lookup tables, buffers |
 | Memory pool (fixed-size block allocator) | When dynamic-like behavior is required |
 | Placement `new` (C++) | Constructing objects in pre-allocated memory pools |
+| Normal `new/delete`, allocating STL and smart pointers | Only through the pool contract in `cpp.instructions.md`; no system-heap fallback |
 | `alloca()` | **Forbidden** — stack overflow risk |
 
 When a memory pool is needed, implement it with:
@@ -87,6 +98,11 @@ When a memory pool is needed, implement it with:
 - Statically allocated backing array
 - No fragmentation by design
 - Thread-safe access via atomic operations or critical sections
+
+Reuse existing storage and pool infrastructure first. The permission above does
+not require a new allocator for modules that already work with static storage.
+For C++ overload coverage, exhaustion behavior and real-time limits, use the
+single allocation contract in `cpp.instructions.md`.
 
 ---
 
@@ -101,9 +117,26 @@ When a memory pool is needed, implement it with:
 - Wrap all hardware access behind a **HAL (Hardware Abstraction Layer)**.
   Access hardware through one of: **function pointer interfaces**, **`__weak` callback functions**, or **internal HAL wrapper functions**.
   No direct register access outside HAL/BSP layers.
+- **Hardware access layer:** Libraries and application code written in this repository
+  never call vendor HAL/LL functions, CMSIS register macros or peripheral registers
+  directly. They call a thin project wrapper with a hardware-independent signature,
+  for example `spi_read()`, `spi_write()`, `flash_write()`, `flash_erase_sector()`,
+  `gpio_set()`, `adc_read()`, `tick_get_ms()`. Only the wrapper implementation calls
+  the vendor HAL/LL or registers.
+  - Wrapper headers expose no vendor types (`SPI_HandleTypeDef`, `GPIO_TypeDef`, ...);
+    they use `<stdint.h>` types, project enums and `status_t`.
+  - Each wrapper maps the vendor result to `status_t` and keeps the vendor timeout,
+    error and busy semantics visible to the caller.
+  - Keep wrappers thin: no protocol, buffering or business logic inside them.
+  - Host tests mock or fake the wrapper header, never the vendor HAL.
+  - Generator-managed initialization code, where present, and the wrapper
+    implementations are the only places that touch the vendor HAL. Existing
+    direct calls outside them are migrated only when that code is already in
+    the task scope.
 - ISR bodies must be minimal: set flags / enqueue data, return immediately.
 - Name ISR handlers to match the vector table entries (e.g., `void USART1_IRQHandler(void)`) — ARM Cortex-M uses standard calling convention and does **not** require `__attribute__((interrupt))`.
-- Use `volatile` only for memory-mapped registers and shared ISR/main variables — never as a synchronization mechanism.
+- Use `volatile` for MMIO and access visibility where required by the proven
+  sharing contract; do not require it on every shared object or use it as synchronization.
 - `errno` is **forbidden** — global mutable state, not reentrant-safe.
 
 ---
@@ -114,7 +147,8 @@ When a memory pool is needed, implement it with:
 2. **No circular dependencies** between modules.
 3. **Single Responsibility:** One module = one concern.
 4. **Compile-time over run-time:** Prefer `static_assert`, `_Static_assert`, `constexpr`, and template metaprogramming over runtime checks where possible.
-5. **Deterministic execution:** No unbounded loops, no recursion, no variable-length arrays (VLAs are forbidden).
+5. **Deterministic execution:** Bounded work and waits; no recursion or VLAs.
+   Main/task/process service loops may run forever under the existing scheduler contract.
 6. **Defensive programming:** Validate all inputs at module boundaries; assert invariants internally.
    - Implement **fail-safe behavior** — default to a safe state on unrecoverable errors.
    - Perform **startup sanity checks** where applicable (stack canary, RAM test, peripheral readback).
@@ -125,9 +159,9 @@ When a memory pool is needed, implement it with:
 
 ## Performance Rules
 
-- Prefer **lookup tables** over complex runtime calculations.
-- Favor **sequential memory access** patterns (cache / bus efficiency).
-- Avoid branches in performance-critical loops.
+- Optimize only a measured or deterministically established problem. Compare
+  lookup tables, sequential access and branch changes against the actual
+  Flash/RAM/timing budget; none is a universal preference over simpler correct code.
 - Let the compiler handle loop unrolling — do not manually unroll.
 - Use `inline` functions only for small, frequently called (hot-path) helpers.
 
@@ -139,14 +173,18 @@ When a memory pool is needed, implement it with:
 |---------|-----------|---------|
 | Files | `snake_case.c / .h` | `scp_parser.c` |
 | Functions | `module_verb_noun` | `scp_encode_packet()` |
+| Callbacks | `_handler` suffix | `uart_rx_complete_handler()` |
 | Types (struct/enum/typedef) | `snake_case` with `_t` suffix | `scp_packet_t` |
 | Enum values | `MODULE_UPPER_SNAKE` | `SCP_CMD_GET` |
 | Macros / Constants | `UPPER_SNAKE_CASE` | `SCP_MAX_PAYLOAD_SIZE` |
 | Local variables | `snake_case` | `packet_length` |
-| Global variables | **Avoid**; if needed: `g_module_name` | `g_scp_rx_buffer` |
-| Static file-scope | `s_descriptive_name` | `s_packet_count` |
-| Pointers | `p_` prefix | `p_buffer` |
+| Global variables | **Avoid**; descriptive `snake_case` when required | `scp_rx_buffer` |
+| Static file-scope | Descriptive `snake_case` | `packet_count` |
+| Pointers | Descriptive `snake_case`, no type/storage prefix | `buffer` |
 | Boolean | `is_`, `has_`, `should_` prefix | `is_valid` |
+
+Recommended verbs and variable names for common embedded patterns are in
+`coding-standard.instructions.md` CS-6.1 and CS-7.1.
 
 ---
 
@@ -159,10 +197,11 @@ When a memory pool is needed, implement it with:
 #define MODULE_NAME_H
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
-/* Public API declarations only — no implementations */
+/* Yalnizca public API bildirimleri bulunur; implementasyon eklenmez. */
 
 #ifdef __cplusplus
 }
@@ -190,7 +229,8 @@ extern "C" {
 - Use a project-wide `enum` for error/status codes:
 
 ```c
-typedef enum {
+typedef enum
+{
     STATUS_OK = 0,
     STATUS_ERROR_INVALID_PARAM,
     STATUS_ERROR_BUFFER_OVERFLOW,
@@ -200,7 +240,9 @@ typedef enum {
 } status_t;
 ```
 
-- Every function that can fail must return `status_t`.
+- New project operations use the existing `status_t` contract; do not redefine it
+  from this illustrative enum. Preserve standard-library, HAL and existing public
+  return contracts as required by `AGENTS.md`.
 - Check return values immediately — never ignore them.
 - No exceptions in C++ embedded code (`-fno-exceptions`).
 
@@ -219,9 +261,15 @@ typedef enum {
 
 ## Interrupt & Concurrency Safety
 
-- Mark shared variables between ISR and main context as `volatile` for simple read/write flags. For compound operations (read-modify-write), use atomics (`<stdatomic.h>` / `std::atomic`) or interrupt masking to prevent race conditions.
-- Protect critical sections with interrupt disable/enable pairs or CMSIS `__disable_irq()` / `__enable_irq()`.
+- Follow `cortex-m-atomic-isr.instructions.md` section 2.1: establish access paths,
+  ownership and existing protection before choosing atomics or IRQ exclusion.
+- Use the narrowest sufficient IRQ exclusion and restore the previous IRQ state
+  on every exit; do not unconditionally enable interrupts. Do not assume a
+  kernel/RTOS critical-section helper masks IRQs; check the port caveats in the
+  project overview. `volatile` alone is not synchronization.
 - Keep ISRs **short**: set a flag, write to a ring buffer, or post to a queue — then return.
+- Notification APIs must be valid for the actual ISR context. Do not infer that
+  a kernel/RTOS post API is ISR-safe from a generic queue example.
 - Never call blocking functions from ISRs.
 - Use `__DMB()`, `__DSB()`, `__ISB()` barriers when required by the memory model.
 - Document every shared resource and its protection mechanism.
@@ -232,14 +280,18 @@ typedef enum {
 
 | Tool | Purpose |
 |------|---------|
-| GCC ARM / `arm-none-eabi-gcc` | Primary cross-compiler |
-| CMake ≥ 3.20 | Build system |
+| Project cross-compiler | Target compiler and version recorded in the project overview |
+| Existing IDE / build system | Production build and configurations recorded in the project overview |
 | cppcheck / PC-lint | Static analysis |
 | Unity / Ceedling / GoogleTest | Unit testing framework |
 | Doxygen | Documentation generation |
 
-- Every module must be **unit-testable** on the host (x86/x64) with hardware dependencies injected or mocked.
-- Use `CMakeLists.txt` — no hand-written Makefiles for production.
+- Test portable logic on the host with established hardware boundaries. Assign
+  target-only behavior to the existing hardware workflow; host tests do not prove timing or MMIO semantics.
+- Reuse the test and integration packages described in
+  `.agents/project/project-overview.md`; use Ceedling where the project
+  already uses it. Do not replace the existing build or add a parallel
+  test project merely to match an example.
 - Use `-ffunction-sections -fdata-sections` (compiler) and `--gc-sections` (linker) to eliminate unused code.
 - Use `-fstack-usage` and `-Wstack-usage=<N>` to detect stack overflow risks at compile time.
 
@@ -251,19 +303,19 @@ typedef enum {
 
 ```c
 /**
- * @brief Encode an SCP packet into a COBS-framed buffer.
+ * @brief SCP paketini COBS cerceveli tampona kodlar.
  *
- * @param[in]  p_packet   Pointer to the source packet structure.
- * @param[out] p_buffer   Destination buffer (must be at least SCP_FRAME_MAX_SIZE bytes).
- * @param[out] p_length   Number of bytes written to the buffer.
+ * @param[in]  packet   Kaynak paket yapisinin adresi.
+ * @param[out] buffer   En az SCP_FRAME_MAX_SIZE baytlik hedef tampon.
+ * @param[out] length   Tampona yazilan bayt sayisi.
  *
- * @return STATUS_OK on success, STATUS_ERROR_INVALID_PARAM if any pointer is NULL.
+ * @return Basarida STATUS_OK; bir isaretci NULL ise STATUS_ERROR_INVALID_PARAM.
  *
- * @note Thread-safe: No. Caller must ensure exclusive access.
+ * @note Thread-safe degildir. Cagiran taraf erisimi korumalidir.
  */
-status_t scp_encode_packet(const scp_packet_t *p_packet,
-                           uint8_t *p_buffer,
-                           size_t *p_length);
+status_t scp_encode_packet(const scp_packet_t *packet,
+                           uint8_t *buffer,
+                           size_t *length);
 ```
 
 - Do **not** document obvious code. Comments explain **why**, not **what**.
@@ -284,11 +336,12 @@ status_t scp_encode_packet(const scp_packet_t *p_packet,
 
 ## What NOT to Generate
 
-- No `printf` / `sprintf` in production code — use project logging macros (e.g., `CSLOG`, `xsprintf`). Logging must be removable at compile time via preprocessor switches.
+- No `printf` / `sprintf` in production code — use the project logging macros defined in `.agents/project/project-overview.md`. Logging must be removable at compile time via preprocessor switches.
 - No blocking delays (`HAL_Delay`, busy-wait loops) outside initialization sequences.
 - No magic numbers — define every constant with a meaningful name.
 - No global mutable state without documented justification and access protection.
-- No C++ STL containers that use heap allocation (`std::vector`, `std::string`, `std::map`, etc.).
+- No C++ allocation path may reach the system heap. Allocating STL, smart pointers
+  and `std::function` must satisfy the pool contract in `cpp.instructions.md`.
 - No RTTI (`-fno-rtti`) and no exceptions (`-fno-exceptions`).
 - No C-style casts in C++ code — use `static_cast`, `reinterpret_cast` with justification.
 
@@ -296,7 +349,10 @@ status_t scp_encode_packet(const scp_packet_t *p_packet,
 
 ## Agent Skills
 
-Reusable review workflows are installed under `.github/skills/`. These skills complement this file; they do not replace repository-wide architecture, coding, safety, naming, and tooling directives.
+Reusable review workflows are installed under `.agents/skills/<name>/SKILL.md`. These skills complement this file; they do not replace repository-wide architecture, coding, safety, naming, and tooling directives.
+`.claude/skills` is a directory junction to `.agents/skills` so Claude Code discovers the same skills; a fresh checkout on another machine must recreate it (Windows: `New-Item -ItemType Junction -Path .claude\skills -Target .agents\skills`). Agents that discover neither location must read the relevant `SKILL.md` directly when its trigger applies.
+
+Shared workflow rules for the audit, proof and test skills (authorization, scope, evidence levels, classifications and severity, handoff bundles, temporary artifacts, file rules) live once in `.agents/skills/_shared/workflow-policy.md`. `.agents/skills/_shared/validate-skill.sh <skill_dir>` validates a skill package.
 
 ### Installed Skills
 
@@ -323,22 +379,66 @@ Reusable review workflows are installed under `.github/skills/`. These skills co
 - `firmware-test-coverage-reviewer`
   - Maps production behavior and risks to unit, host, SIL, simulator, integration, and HIL tests.
   - Identifies meaningful missing scenarios and weak assertions.
-  - Does not add permanent tests unless explicitly requested.
+  - Does not add permanent tests; hands confirmed gaps to `ceedling-test-generator` or `device-functional-test-designer`.
+
+- `firmware-feature-implementer`
+  - Writes new code (modules, drivers, features) in simple, maintainable form.
+  - Studies the nearest existing code first and adopts its approaches unless told otherwise; mandatory rules are never relaxed.
+  - Chooses plain, conventional names and reports what each new public name does and why it was chosen.
+  - Always shows a short design and waits for approval before coding; asks when codebase modules disagree on an approach; writes tests and self-reviews with `firmware-code-reviewer` (at most 3 rounds).
+
+- `protocol-conformance-auditor`
+  - Clause-by-clause comparison of a protocol implementation with its specification (framing, encoding, addressing, commands, errors, timing, session, malformed input).
+  - Proves deviations with specification vectors; documented project deviations are reported separately.
+  - Default mode: review only.
+
+- `fault-handling-auditor`
+  - End-to-end fault path: exception handlers, assert, error propagation, watchdog, reset cause, crash record, safe state, recovery and boot loops.
+  - Builds a fault matrix; target-only behavior needs authorized hardware tests.
+  - Default mode: review only.
+
+- `firmware-resource-analyzer`
+  - Flash/RAM per region against budgets (default warning above 85 %, finding above 95 %), top contributors and unwanted library pulls.
+  - Worst-case stack per context including ISR nesting (static, confirmed on target when possible); CPU load and ISR time through the project's profiling module.
+  - Default mode: review only; optimizations are handed to `firmware-refactorer` or `firmware-feature-implementer`.
+
+- `persistent-data-change`
+  - Workflow for changing stored records (NVM/Flash/EEPROM): layout model, compatibility class, approved design, layout asserts, power-loss-safe migration and a fixed test matrix.
+  - Every layout change needs user approval before code changes.
+
+- `firmware-refactorer`
+  - Behavior-preserving simplification on explicit request only.
+  - Pins current behavior with existing or characterization tests, then applies small catalog steps with build, test and rule checks after each.
+  - Never mixes refactoring with bug fixes; suspected defects go to `proof-driven-bug-hunter`.
+
+- `firmware-code-reviewer`
+  - Complete review of code or a change (diff, branch, PR or file set): mechanical rule checker, configured build/analysis, behavioral and contract review.
+  - Applies the concurrency, state-machine, runtime-safety and test-coverage auditors to every applicable area inside the same review and merges their findings.
+  - Ends with a verdict and a check-coverage table that names every layer not checked and why.
+  - Review only; hands fixes to `proof-driven-bug-hunter` and test gaps to `ceedling-test-generator`.
 
 - `ceedling-test-generator`
   - Generates and verifies codebase-grounded Unity/CMock tests through the existing Ceedling setup.
   - Uses only reachable production flows, established contracts, confirmed defects, or evidence-backed test gaps.
   - Does not modify production code by default.
 
-- `bootloader-security-auditor`
-  - Specialist skill for bootloader, executable-image validation, firmware update, anti-rollback, slot management, application handoff, key storage, and provisioning.
-  - Use only when the related code or security boundary changes, or during a milestone/release security review.
-
 - `device-functional-test-designer`
   - Converts reachable firmware flows into operator-facing functional test checklists for execution on the real device.
   - Uses global, feature-group, and test-specific preconditions to avoid duplication.
   - Keeps code traceability separate from operational test instructions.
   - Does not claim device execution or pass/fail results without actual evidence.
+
+- `hardware-test`
+  - Target build, flashing/update, serial console and on-device verification workflow; bench facts are in `.agents/project/hardware-test-environment.md`.
+  - Requires explicit authorization for flashing, reset, Flash writes or configuration changes.
+
+- `turkish-anti-ai-skill`
+  - Applied automatically to every task where Turkish text is written or edited (replies, documents, code comments, commit messages, UI/log text), as required by `AGENTS.md`.
+
+- `bootloader-security-auditor`
+  - Boot chain and handoff, image validation, authenticity/integrity, anti-rollback, power-loss safety of updates, slots and metadata, keys, write protection and debug lock.
+  - Reports `Not applicable` when the product has no bootloader or update path.
+  - Default mode: review only; never changes option bytes or protection levels.
 
 ### Recurring Review Pipeline
 
@@ -353,15 +453,18 @@ For a new or significantly changed embedded C module, use the following sequence
 
 Do not run the entire pipeline automatically unless the user explicitly requests a complete pipeline review. Run one stage at a time so that scope, evidence, and handoff findings remain reviewable.
 
+For a review request ("review", "check", "approve" this code or change), use `firmware-code-reviewer`. A review request is an explicit request for its complete review: it applies the review-only phases of stages 1-3 and 5 within one review, with one consolidated report. Fixing (stage 4) and test generation (stage 6) still run only when requested.
+
 ### Skill Selection Rules
 
 - Use the narrowest applicable skill.
-- Require a concrete scope before a deep audit.
-- For missing scope, follow the selected skill's scope-gate behavior and stop after proposing candidate scopes.
+- Resolve scope from the full conversation and repository before deep analysis; literal scope fields are optional.
+- Treat explicit whole-repository requests as valid scope and work through bounded module passes. Ask only when materially different targets remain plausible after discovery.
+- Existing fix/test/commit authorization survives skill handoffs; do not require a new turn for the same authorized steps. Preserve explicit exclusions and obtain approval for genuinely new critical decisions.
 - Review-only skills must not modify production code by default.
 - Do not pass speculative findings to a fix stage as confirmed defects.
 - Pass only selected, evidence-ready candidates to `proof-driven-bug-hunter`.
-- Use `bootloader-security-auditor` only for its specialist triggers; do not include it in routine per-module review.
+- Use `bootloader-security-auditor` only for its specialist triggers (boot, update, image, key or protection code); `firmware-code-reviewer` calls it when such code is in scope.
 - If multiple skills are relevant, preserve their boundaries and avoid duplicate findings.
 
 ### Codebase-Grounded Evidence Standard
@@ -418,10 +521,11 @@ Do not modify files outside the scope.
 Apply instructions in this order when they conflict:
 
 1. Explicit user request and confirmed scope
-2. This `.github/copilot-instructions.md` file
-3. Path-specific files under `.github/instructions/`
-4. The selected skill's `SKILL.md` and bundled references
-5. Existing repository conventions inferred from code
+2. `AGENTS.md` and the "Project-specific rules" in `.agents/project/project-overview.md`
+3. This `.github/copilot-instructions.md` file
+4. Path-specific files under `.github/instructions/`
+5. The selected skill's `SKILL.md` and bundled references
+6. Existing repository conventions inferred from code
 
 A skill may make a workflow stricter, but it must not weaken the safety, memory, architecture, language-standard, or tooling constraints in this file.
 
@@ -435,7 +539,7 @@ A skill may make a workflow stricter, but it must not weaken the safety, memory,
 - Do not add frameworks, generalized future-proofing, hidden state, global state, dynamic allocation, tasks, queues, timers, retries, delays, feature flags, or wrappers unless the evidence proves they are necessary.
 - Avoid clever expressions, opaque macros, excessive indirection, and broad refactoring. Make ownership, bounds, units, state changes, side effects, and error handling explicit.
 - Preserve public APIs, binary layouts, protocols, persistent formats, linker behavior, timing, and previously correct behavior unless the confirmed defect is in that surface.
-- Keep diffs focused. Do not combine bug fixes with formatting, renaming, modernization, or cleanup.
+- Keep diffs focused. Do not combine bug fixes with formatting, renaming, modernization, or cleanup. Exception (user decision 2026-11-24): a function that the task already changes may receive small behavior-preserving cleanup as a separate, separately verified and reported step (touched-function cleanup in `.agents/skills/_shared/workflow-policy.md` section 1).
 - Before applying a non-trivial change, explain why it is the simplest correct approach, its resource/control-flow impact, alternatives rejected, and what is deliberately not changed.
 - If fix complexity is disproportionate to the proven impact or requires architectural expansion, stop and report the tradeoff rather than implementing automatically.
 - After changing code, report a short maintainability check and confirm that no unnecessary abstraction, state, dependency, or execution path was introduced.

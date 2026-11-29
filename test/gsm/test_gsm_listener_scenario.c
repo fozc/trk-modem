@@ -460,4 +460,28 @@ void test_data_check_timer_set_before_wrap_fires_after_wrap(void)
     TEST_ASSERT_EQUAL(GSM_LS_CHECK_SOCKET_INFO, ctx->state);
 }
 
+void test_socket_info_errors_release_pending_tx_and_query_socket_status(void)
+{
+    gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_WEB];
+    ctx->state = GSM_LS_CHECK_SOCKET_INFO;
+    ctx->phase = GSM_INIT_PHASE_SEND;
+    tx_direction = GSM_TX_DIR_LISTENER_SOCKET;
+
+    for (uint8_t attempt = 0U; attempt < 11U; attempt++)
+    {
+        gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_LISTENER_SOCKET_INFO, true);
+        gsm_listener_web_process();
+        gsm_engine_get_query_res_ExpectAndReturn(GSM_ERROR);
+        if (attempt == 10U)
+        {
+            gsm_set_tx_error_Expect();
+            gsm_set_tx_state_Expect(GSM_TX_READY);
+        }
+        gsm_listener_web_process();
+    }
+
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_LISTENER_SOCKET_STATUS, true);
+    gsm_listener_web_process();
+}
+
 /*** end of file ***/

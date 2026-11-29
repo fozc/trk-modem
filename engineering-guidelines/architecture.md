@@ -204,10 +204,10 @@ eden ifadenin başlangıcıyla hizalanmalıdır.
 Yeni C++ üye adlarında da açıklayıcı snake_case tercih edilir;
 harici API ve mevcut sınıfların isimleri topluca değiştirilmez.
 
-Fonksiyon hedefi en fazla 100 satır/5 parametre.
-Bu sınırlar emniyet kanıtı değildir; mevcut kodu kapsam dışı yeniden
-düzenlemek için gerekçe yapılmaz. Private fonksiyon static;
-include sırası kendi header'ı, proje, HAL, standart.
+Fonksiyonlar en fazla 8 parametre almalıdır. Bu sınır, görev kapsamı
+dışındaki kodu yeniden düzenlemek için gerekçe yapılmamalıdır.
+Modüle özel fonksiyonlar `static` olmalıdır. Include sırası modülün kendi
+header'ı, proje, HAL ve standart kütüphane header'ları şeklinde olmalıdır.
 Yeni kaynak sonunda /*** end of file ***/ bulunur.
 Header'da gerçek dosya adı, oluşturma tarihi ve kısa sorumluluk
 yazılır. Yeni veya düzenlenen C/C++ dosya header'ında
@@ -239,7 +239,7 @@ modül seçimi ve test kapsamı [test/README.md](../test/README.md) içindedir.
 | ARM Release | Toolchain PATH ayarından sonra make -C Release -j8 main-build |
 
 Testler merkezi test/<modül>/ altında tutulur. Donanım testi, yükleme
-ve debug için [.agents troika-hwtest](../.agents/skills/troika-hwtest/SKILL.md)
+ve debug için [.agents hardware-test](../.agents/skills/hardware-test/SKILL.md)
 ve onun yönlendirdiği rehber okunmalıdır. Yalnız firmware derleme
 talebi, cihaza yükleme/reset yetkisi sayılmamalıdır.
 Host test geçişi hedef warning-free veya fiziksel kabul kanıtı değildir.

@@ -342,13 +342,14 @@ static void handle_check_socket_info(const gsm_listener_cfg_t *p_cfg,
 			break;
 
 		case GSM_ERROR:
-			if (ctx->tcp_ack_timer < 10U)
+			if (ctx->tcp_ack_timer++ < 10U)
 			{
 				gsm_set_delay(1500);
 				ls_set_state(ctx, GSM_LS_CHECK_SOCKET_INFO);
 			}
 			else
 			{
+				cancel_listener_tx(p_cfg);
 				gsm_set_delay(50);
 				ls_set_state(ctx, GSM_LS_CHECK_SOCKET);
 			}

@@ -7,6 +7,7 @@ DebugWithBootloader/
 
 __pycache__
 
+output/
 /web-page/tools/node_modules/
 
 *.pem
@@ -83,6 +84,7 @@ doc/*
 !doc/belge_yazim_rehberi.md
 !doc/HW_TEST_VE_DEBUG_REHBERI.md
 !doc/IEC104_YAPILANDIRMA_VE_ADRES_REHBERI.md
+!doc/USB_KONSOL_KULLANIM_KILAVUZU.md
 
 # simulator derleme ciktilari
 tools/rf-hub-sim/rf_hub_sim.exe

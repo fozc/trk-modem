@@ -1,29 +1,37 @@
-# AGENTS.md — troika-smart-breaker-modem
+# AGENTS.md 
 
-This file is the agent entry point for this repository. It mirrors CLAUDE.md
-and the directives under `.github/`. Full standards live in:
+This file is the agent entry point for this repository. `CLAUDE.md` imports
+it for Claude Code. Full standards live in:
 
-- `CLAUDE.md` — project overview, architecture, toolchain, repo workflow
 - `.github/copilot-instructions.md` — embedded engineering directives
-- `.github/instructions/barr-c.instructions.md` — BARR-C:2018 C style standard
+- `.github/instructions/coding-standard.instructions.md` — project C coding
+  standard (derived from BARR-C:2018; rules cited as `CS-x.y`)
 - `.github/instructions/cpp.instructions.md` — Embedded C++20 subset rules
 - `.github/instructions/cortex-m-atomic-isr.instructions.md` — ISR/main-context
   shared state: synchronization policy (mandatory reference for ISR sharing)
+- `.agents/project/project-overview.md` — product, target, toolchain, source
+  tree, test infrastructure, project decisions (read before any task)
+- `.agents/project/hardware-test-environment.md` — console, probe, flashing
+  and on-device verification facts
 
 Read those files when writing or reviewing C/C++ in this repo. The
 non-negotiable rules are restated here so they are never missed.
 
 ## Project
 
-Smart breaker modem firmware for the **STM32U375VETx** MCU (Cortex-M33,
-TrustZone Non-Secure, 96 MHz). Contiki process kernel; Modbus RTU,
-IEC 60870-5-104, SCP, GSM, RF, power-board bus, battery BMS, on-chip HTTP
-server. STM32CubeIDE project (`.cproject`, `.ioc`) — **not** CMake.
+Embedded firmware project. Project facts (product, MCU, toolchain, source tree)
+and decisions are in `.agents/project/project-overview.md`; read it before any
+task. This is a reusable structure; product, hardware, build system and
+kernel/RTOS facts must be recorded there for each project, not inferred
+from examples.
 
 ## Mandatory coding rules
 
-- **No heap, ever** — no `malloc/calloc/realloc/free`, no `new/delete`,
-  no heap-based STL containers, no `alloca()`.
+- **No system heap** — no `malloc/calloc/realloc/free` or `alloca()`.
+  Normal C++ `new/delete` and allocating STL are allowed only through a
+  statically backed, fixed-capacity memory pool, following the allocation
+  contract in `.github/instructions/cpp.instructions.md`. This permission
+  does not establish that a pool or operator overrides already exist.
 - **C11 / Embedded C++20**, warning-free under
   `-Wall -Wextra -Werror -Wshadow -Wconversion -Wdouble-promotion -Wformat=2`.
 - **Integer type policy:** use `<stdint.h>` fixed-width types
@@ -42,7 +50,7 @@ server. STM32CubeIDE project (`.cproject`, `.ioc`) — **not** CMake.
   **`errno` is forbidden** — use the project `status_t` enum.
 - **MISRA essentials** — every `switch` has a `default`; every
   `if ... else if` ends with an `else`; no VLA, no recursion, no
-  back-jumping `goto`, no commented-out code.
+  `goto` (CS-1.7), no commented-out code.
 - **ISR-shared state & atomics:** follow
   `.github/instructions/cortex-m-atomic-isr.instructions.md` section 2.1:
   prove actual access paths, ownership, protocol role and existing
@@ -61,26 +69,26 @@ server. STM32CubeIDE project (`.cproject`, `.ioc`) — **not** CMake.
   sufficient. Enforce lock-free for
   ISR-path atomics with
   `_Static_assert(__atomic_always_lock_free(sizeof(T), 0), ...)`
-  next to the definition (verified on GCC 14.3.rel1 / Cortex-M33:
-  byte and word RMW inline as LDREXB/STREXB retry loops, no library
-  calls; acquire/release compile to instruction variants, no DMB).
+  next to the definition. Verify generated code with the actual compiler,
+  version, target options and ABI; this template makes no target-specific
+  lock-free or instruction-sequence claim.
   Exact-width atomic
   typedefs (`atomic_uint8_t` etc.) are C11-optional — use `_Atomic T`
   or the mandatory `atomic_uint_leastN_t`/`_fastN_t` family.
-- **BARR-C:2018 style** — Allman braces, 4 spaces, LF line endings,
-  no tabs. Use 120 columns as the wrapping guide; wrap only very long
-  statements and align continuation lines with the first argument or
-  the start of the continued expression, not the statement indentation.
-  Use conventional comparisons
-  (`obj == NULL`, `strcmp(key, "APN") == 0`), `for (;;)` for infinite
-  loops, signed/unsigned never mixed, unsigned constants suffixed (`6U`),
-  `/*** end of file ***/`
-  trailer, new files use the §9.15 header template.
-- **Repo deviation (decided 2026-08-20):** do NOT use the `g_` / `s_`
+- **Coding standard** — `coding-standard.instructions.md` is the single
+  detailed source for style, naming and statement rules. Key points:
+  braces per CS-1.3 (single-line body: `{` at the end of the controlling
+  line; multi-line body: Allman), 4 spaces, LF, no tabs, 120-column guide
+  with continuation lines aligned to the first argument (CS-1.2); C files
+  use only `/* */` comments (CS-2.1); `uint8_t *buffer` pointer style;
+  aligned declarations, struct members, assignments and `#define` groups
+  (CS-3.2); `return value;` without parentheses; conventional comparisons
+  with no Yoda conditions (CS-8.6); `for (;;)` for infinite loops;
+  `break` aligned with its `case` (CS-8.3); `/*** end of file ***/`
+  trailer and the CS-9.15 header in new files.
+- **Naming prefixes (decided 2026-08-20):** do NOT use the `g_` / `s_`
   variable prefixes or the `p_` pointer prefix — use plain descriptive
-  snake_case names for globals, statics, pointers, and parameters.
-  Keep variables/function calls on the left of comparisons; do not use
-  Yoda conditions. This user decision supersedes BARR-C section 8.6.
+  snake_case names for globals, statics, pointers, and parameters (CS-7.1).
 - **Naming discipline:** before introducing a function or variable,
   THINK FIRST and pick the widely accepted, conventional name from
   general programming practice that reads naturally in context
@@ -89,15 +97,18 @@ server. STM32CubeIDE project (`.cproject`, `.ioc`) — **not** CMake.
   common, meaningful term; avoid invented synonyms, cute names, or
   unnecessary abbreviations. Names are written for the next reader,
   not the author.
-- **ASCII only** in code and comments — no Turkish characters.
+- **Code comments:** write new or edited comments and Doxygen text in
+  Turkish using ASCII characters only (e.g. `Tampon doluysa hata dondurur.`).
+  Keep identifiers in English and preserve established API/protocol terms.
+  Do not bulk-translate unrelated code or vendor/generated comments.
+  Code remains ASCII-only; natural-language documents use Turkish characters.
 - **File header author:** every new or edited C/C++ file header must use
-  `Author: Fatih Ozcan` with `fatihozcan@gmail.com` on the next aligned
-  line. No other author name or email is allowed. Use the BARR-C header
-  template above the code; this spelling preserves the ASCII-only rule.
+  the author name and email defined in `.agents/project/project-overview.md`
+  ("Project-specific rules"). Use the CS-9.15 header template; keep it ASCII.
 - Functions <= 100 lines, <= 5 parameters; private functions `static`;
   include order: own header, project, HAL, standard.
-- **Logging:** use cslog (`CSLOG(...)`, `xsprintf`) — no bare
-  `printf`/`sprintf`. Logging compile-time removable.
+- **Logging:** use the project logging module defined in the project
+  overview — no bare `printf`/`sprintf`. Logging compile-time removable.
 
 ## Evidence and simplicity before implementation
 
@@ -132,13 +143,10 @@ server. STM32CubeIDE project (`.cproject`, `.ioc`) — **not** CMake.
 
 ## Repo-specific constraints
 
-- **NVRAM layout changes need discipline:** bump
-  `NVRAM_SCHEMA_VERSION`, add fields only at the tail (before `crc`),
-  update the layout asserts in `types.h` (`sizeof`/`offsetof`, measured
-  on the project toolchain), and — once devices exist in the field —
-  write a migration plus a host test. The image header
-  (magic/version/length/sequence) is self-describing and the dual
-  copies are arbitrated by `sequence`; keep both properties intact.
+- **Project-specific rules:** file header author, logging and shell output
+  channels, linker/VTOR, kernel/RTOS port caveats and persistent-data layout
+  rules are in the "Project-specific rules" section of
+  `.agents/project/project-overview.md`. They are mandatory.
 
 - **Critical decisions require user approval:** never make or commit a
   decision that directly affects the user without asking first. This
@@ -149,69 +157,63 @@ server. STM32CubeIDE project (`.cproject`, `.ioc`) — **not** CMake.
   for explicit approval when the decision is not already authorized.
   Existing user authorization persists; do not ask again for routine work
   within it. Read-only git inspection does not require mutation approval.
-- **Layering:** Application -> Service/Driver -> HAL/HW. No direct register
-  access outside `Core/` or BSP.
-- **Shell command output channel:** shell command handlers must print their
-  response with `SHELL_LOG`/`SHELL_CLOG` (routed to the active terminal,
-  web included). `CSLOG` is for background/process logging only — output
-  printed with `CSLOG` is invisible to the web terminal.
-- **CubeMX:** edit only between `/* USER CODE BEGIN/END */` markers;
+- **Layering:** Application -> Service/Driver -> HAL/HW. Direct register
+  access is restricted to the project's HAL/BSP implementation.
+- **Hardware access layer:** repository libraries and application code reach
+  hardware only through thin project wrappers (`spi_read()`, `flash_write()`, ...);
+  only those wrappers call the vendor HAL/LL or registers. Details are in
+  `.github/copilot-instructions.md` (Platform-Specific Rules).
+- **Generated code:** follow the generator's supported user sections.
+  In CubeMX projects, edit only between `/* USER CODE BEGIN/END */` markers;
   everything else is regenerated.
-- **Linker configs:** Debug `STM32U375VETX_FLASH.ld` (0x08000000),
-  Release `STM32U375VETX_BOOT.ld` (0x08014000, 80 KB BSL). Changing the
-  base address requires updating VTOR too.
-- **Contiki port caveat:** `critical_enter()` is a no-op on ARM
-  (`_PLATFORM_=_WIN32_` build). Never depend on it masking IRQs; use
-  verified IRQ exclusion or appropriate atomics for ISR-shared state;
+- **Interrupt masking helpers:** never depend on a kernel/RTOS critical-section
+  helper masking IRQs until the port is verified (see the project overview);
+  use verified IRQ exclusion or appropriate atomics for ISR-shared state;
   `volatile` alone is not protection.
 - Preserve code disabled with `#if 0`. Do not remove these blocks unless
   the user explicitly requests their removal. This is an exception to
   the commented-out-code cleanup rule.
-- Match surrounding code style where it diverges from BARR-C; follow the
-  standards fully for new files.
-- When changing a module's logic, add/run the relevant Ceedling tests in
-  the central `test/<module>/` infrastructure. Follow `test/README.md`;
-  use existing integration packages for web and cross-module behavior.
+- Match surrounding code style where it diverges from the coding standard;
+  follow the standards fully for new files.
+- When changing a module's logic, add/run the relevant tests using
+  the existing infrastructure and paths described in
+  `.agents/project/project-overview.md`. Use Ceedling where configured;
+  use existing integration packages for applicable cross-module behavior.
   When a commit is requested, include the relevant regression tests.
 - **Never invent hardware details** (registers, timing, clocks) — leave a
   `TODO` and ask.
 
 ## Existing project decisions
 
-The current project decisions and their sources are recorded in
-`engineering-guidelines/architecture.md` sections A08-A11. Review them
-before changing the affected behavior. In particular:
-
-- Preserve dummy producers until real data and infrastructure are available;
-  do not remove or activate subsystems to close an audit finding by appearance.
-- Respect explicit deferrals and scope exclusions. Contiki kernel and the
-  excluded ST/CubeMX warning fixes remain out of scope unless reopened by
-  the user. BMS reader fixes do not authorize enabling the reader.
-- Runtime counters use the approved two-sector SPI Flash log, with a
-  15-minute checkpoint (user decision 2026-10-24). No field devices exist:
-  obsolete NVRAM counter fields and migration code are removed. Schema
-  remains 1 by explicit user decision; the length check sends older layouts
-  to defaults. An empty statistics log starts at zero. Reuse spi_flash_log and account for Flash endurance.
-- Preserve the distinction between the BSP availability random fallback and
-  secure random APIs. HAL startup belongs to main/CubeMX; do not repeat it
-  in `bsp_random_init()`. Reuse existing BSP, reset and retry infrastructure.
-- Development keys are intentionally tracked for now; follow `keys/README.md`.
-  Do not remove, rotate, archive or rewrite their Git history automatically.
-  This decision does not approve them as production keys.
+Current project decisions are recorded in the "Project decisions" section of
+`.agents/project/project-overview.md`. Review them before changing the
+affected behavior.
 
 ## Language & wording directive (docs, comments, commit messages)
+
+- **Automatic Turkish writing skill:** for every task where Turkish text is
+  written or edited — chat replies and progress updates, technical
+  explanations and review reports, documentation, README text, code
+  comments and Doxygen text, commit messages, UI/shell/log text and
+  correspondence — read and apply
+  `.agents/skills/turkish-anti-ai-skill/SKILL.md` without waiting for an
+  explicit skill invocation. Follow its repo adaptation; this file takes
+  precedence over conflicting style advice. This applies to newly written
+  or requested text, not a bulk rewrite of existing files.
 
 - **ASCII-only rule applies to code and code comments.** This section
   governs natural-language text the agent produces (documentation, README,
   explanations, commit messages).
 - **Document creation guide:** for any technical document the agent
   writes or reformats (guides, specs, protocol docs), follow
-  `doc/belge_yazim_rehberi.md` — plain everyday Turkish, English terms
-  kept with parenthetical Turkish on first use, "-malıdır" rule form,
-  fixed heading labels (Amaç/Kullanım yeri/...), one rule in one place
-  with cross-references, and the recommended document skeleton
-  (protocol docs: title page, glossary, roles, common rules, command
-  pages, flows, timing table, examples, changelog).
+  `.agents/skills/turkish-anti-ai-skill/references/teknik-belge-kontrolu.md`
+  (section labels, "-malıdır" rule form, one rule in one place, protocol
+  document skeleton) and
+  `.agents/skills/turkish-anti-ai-skill/references/terminoloji-ve-belge-dili.md`
+  (term choice, first-use form, abbreviations, units). If
+  `.agents/project/project-overview.md` names a project document guide,
+  apply it together with these references; the project guide takes
+  precedence where they conflict.
 - When writing Turkish text, prefer the **most common, widely-used word
   or expression** for a concept — avoid rare, dated, or overly literary
   synonyms. For example prefer "kullanici girisi" over obscure variants.
@@ -223,16 +225,3 @@ before changing the affected behavior. In particular:
 - The goal is **semantic fidelity**: never let word choice obscure or
   change the technical meaning. If a Turkish rendering could be
   misinterpreted, state the English term alongside it.
-
-
-## Bolatex correspondence
-
-- Keep Bolatex questions, brief supplier-answer/status notes, important
-  protocol notes, and dated changes in `doc/BOLATEXE_SORULACAKLAR.md`.
-- Read its status table before adding questions. Reuse stable BQ IDs and
-  update the change history; do not create a separate question list.
-- Keep email drafts and our answers to supplier questions out of this
-  document. Those are separate correspondence, as requested by the user.
-- Our D/T answers are in `doc/BOLATEX_CEVAP_TASLAGI_2026-10-18.md`.
-  Email drafts belong in the conversation unless the user asks for a file.
-- Preserve original supplier documents and raw replies as linked evidence.

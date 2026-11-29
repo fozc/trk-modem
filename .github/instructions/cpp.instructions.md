@@ -1,5 +1,5 @@
 ---
-description: "Use when writing or reviewing C++ source/header files. Covers Embedded C++20 subset, no heap allocation, no RTTI, no exceptions, and safe C++ patterns for firmware."
+description: "Use when writing or reviewing C++ source/header files. Embedded C++20 with pool-backed allocation only, no system heap, RTTI or exceptions, and bounded firmware behavior."
 applyTo: "**/*.{cpp,hpp,cxx,hxx}"
 ---
 
@@ -14,6 +14,8 @@ applyTo: "**/*.{cpp,hpp,cxx,hxx}"
 
 **Note on `-fno-threadsafe-statics`:** Disables C++ local static thread-safe initialization (Meyers' singleton guard). Safe only in single-threaded contexts or when all static locals are initialized before the RTOS scheduler starts.
 
+**Formatting:** Brace placement follows `coding-standard.instructions.md` CS-1.3 (single-line body: `{` at the end of the controlling line; multi-line body: Allman). It also applies to class, namespace and member function bodies.
+
 ## Allowed C++ Features
 
 | Feature | Status | Notes |
@@ -27,7 +29,11 @@ applyTo: "**/*.{cpp,hpp,cxx,hxx}"
 | `std::string_view` | **Use** | Non-owning string reference. **Warning**: Not guaranteed to be null-terminated. Do not pass `.data()` directly to C-APIs expecting a null-terminated string. |
 | Lambdas | **Use** | Non-capturing or with known capture set |
 | References | **Use** | Prefer over raw pointers for non-nullable params |
-| Placement `new` | **Use** | Only in pre-allocated memory pools. Note: May require overriding global inline `operator new` if `-nostdlib` is used without `<new>` header. |
+| Placement `new` | **Use** | Constructs in caller-provided storage; include `<new>` and satisfy size/alignment/lifetime requirements. It does not allocate storage or establish pool routing. |
+| Normal `new/delete`, including arrays | **Conditional** | All allocating forms route to the fixed-capacity pool; see allocation contract below |
+| Allocating STL containers | **Conditional** | Pool-backed only; capacity and growth costs are bounded |
+| `std::unique_ptr`, `std::shared_ptr`, `std::make_shared` | **Conditional** | Object, control-block and deleter allocation paths obey the pool contract |
+| `std::function` | **Conditional** | Any allocation uses the pool; do not assume a particular small-object optimization |
 | Namespaces | **Use** | Module isolation |
 | `auto` | **Limited** | Only when type is obvious from initializer |
 | `inline` variables | **Use** | For header-defined constants |
@@ -49,22 +55,54 @@ applyTo: "**/*.{cpp,hpp,cxx,hxx}"
 
 | Feature | Reason |
 |---------|--------|
-| `new` / `delete` | Heap allocation forbidden |
-| `std::vector`, `std::string`, `std::map` | Heap-based STL containers |
-| `std::shared_ptr`, `std::unique_ptr` | Heap smart pointers |
-| `std::function` | May allocate heap for large captures |
+| System-heap allocation, directly or through C++ libraries | Only fixed-capacity, statically backed pools are allowed |
 | Exceptions (`throw`, `try/catch`) | Non-deterministic, code bloat |
 | RTTI (`dynamic_cast`, `typeid`) | Runtime overhead |
 | Virtual functions | **Avoid unless justified** — prefer CRTP for compile-time polymorphism. Cost: vptr (4 bytes/object in RAM) + vtable (in Flash) per class |
 | `std::iostream` | Code size explosion |
 | Multiple inheritance | Complexity, diamond problem |
 
+## Pool-Backed Allocation Contract
+
+- Stack/static storage remains the default. Normal `new/delete` and allocating STL
+  are permitted when needed, during initialization or runtime, only after their
+  reachable allocation paths are proven to use a statically backed pool with
+  compile-time capacity and fixed block-size classes. No system-heap fallback.
+- Reuse existing pool infrastructure before adding an allocator. This policy is
+  permission, not evidence that the repository already provides the required
+  global operators or a suitable pool. Do not activate an unverified allocation path.
+- Before using normal `new`, implement and verify the global scalar/array,
+  nothrow and aligned allocation overloads and their matching ordinary, sized,
+  aligned and constructor-failure deallocation forms supported by the toolchain.
+  Record the selected C++ standard/library and alignment requirements; missing
+  overloads must not silently route to the default runtime allocator.
+- Pool storage must satisfy the requested size/alignment. Allocation/deallocation
+  must have bounded work and protect actual competing contexts using the simplest
+  adequate mechanism. Do not allocate or deallocate from ISR/fault context.
+- A normal allocating `new` must not return null on exhaustion. With exceptions
+  disabled, use the existing approved non-returning fault path. Where exhaustion
+  is a recoverable condition, use `new (std::nothrow)` or a checked pool API and
+  handle null without changing valid state or hiding failure. Do not add a new
+  reset mechanism merely to support allocation.
+- Allocating STL requires a bounded capacity/use model, including temporary
+  growth buffers, node allocations and smart-pointer control blocks. Reserve or
+  otherwise establish needed capacity before a time-critical path; do not grow
+  or reallocate there. Pool backing does not make container operations constant-time.
+- Exceptions and RTTI remain disabled. Check library preconditions and exhaustion
+  paths; a container operation that cannot report failure must not be treated as
+  recoverable merely because its allocator uses a pool.
+- Verify routing through the real toolchain/library using applicable tests and
+  map/symbol inspection, including any custom allocator or library C-allocation
+  paths. Account for peak live blocks and exhaustion. A source-level operator
+  override alone does not prove the absence of system-heap calls.
+
 ## Class Pattern
 
 ```cpp
 namespace scp {
 
-class PacketEncoder final {
+class PacketEncoder final
+{
 public:
     explicit PacketEncoder(uint8_t device_address) noexcept;
     ~PacketEncoder() = default;
@@ -73,14 +111,14 @@ public:
                                   std::array<uint8_t, SCP_FRAME_MAX_SIZE>& buffer,
                                   size_t& out_length) const noexcept;
 
-    /* Delete copy and move — non-copyable, non-movable */
+    /* Kopyalama ve tasima islemlerini kapat. */
     PacketEncoder(const PacketEncoder&) = delete;
     PacketEncoder& operator=(const PacketEncoder&) = delete;
     PacketEncoder(PacketEncoder&&) = delete;
     PacketEncoder& operator=(PacketEncoder&&) = delete;
 
 private:
-    uint8_t m_device_address;
+    uint8_t device_address;
 };
 
 }  /* namespace scp */
@@ -102,42 +140,53 @@ private:
 ## CRTP — Zero-Cost Polymorphism
 
 ```cpp
-/* Use instead of virtual functions when polymorphism is compile-time resolvable */
+/* Cok bicimlilik derleme aninda cozulebiliyorsa virtual yerine kullan. */
 template <typename Derived>
-class DriverBase {
+class DriverBase
+{
 public:
     status_t init() noexcept {
         return static_cast<Derived*>(this)->do_init();
     }
 };
 
-class UartDriver final : public DriverBase<UartDriver> {
+class UartDriver final : public DriverBase<UartDriver>
+{
     friend class DriverBase<UartDriver>;
-    status_t do_init() noexcept { /* ... */ return STATUS_OK; }
+    status_t do_init() noexcept
+    {
+        /* Surucuyu burada baslat. */
+        return STATUS_OK;
+    }
 };
 ```
 
 ## Alignment
 
 ```cpp
-/* DMA buffers must be aligned to cache line or DMA requirement */
-alignas(32) static std::array<uint8_t, 256> s_dma_buffer{};
+/* Ornek hizalama; hedefin/cevrebirimin gercek gereksinimini kullan. */
+struct alignas(32) DmaBuffer
+{
+    std::array<uint8_t, 256> bytes{};
+};
 
-/* Verify alignment at compile time */
-static_assert(alignof(decltype(s_dma_buffer)) >= 32U, "DMA buffer alignment");
+/* Hizalanmis tipi kontrol et; std::array tipi bu hizalamayi tasimaz. */
+static_assert(alignof(DmaBuffer) >= 32U, "DMA buffer alignment");
+static DmaBuffer dma_buffer{};
 ```
 
 ## Template Constraints
 
 ```cpp
-/* Use static_assert to bound template parameters */
+/* Template parametrelerini static_assert ile sinirla. */
 template <size_t BufferSize>
-class RingBuffer final {
+class RingBuffer final
+{
     static_assert(BufferSize > 0U, "BufferSize must be > 0");
     static_assert((BufferSize & (BufferSize - 1U)) == 0U,
                   "BufferSize must be a power of 2");
 
-    std::array<uint8_t, BufferSize> m_data{};
+    std::array<uint8_t, BufferSize> data{};
     /* ... */
 };
 ```
