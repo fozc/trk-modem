@@ -949,6 +949,23 @@ void test_common_address_mismatch_is_rejected(void)
                "unknown common address is answered negatively");
 }
 
+void test_global_interrogation_replies_with_station_address(void)
+{
+    uint8_t frame[16];
+    setup(64U, 32U);
+    start_link();
+    build_interrogation(frame, 0U, 1U, UINT16_MAX, QOI_STATION_REQ);
+    iec104_data_received(frame, sizeof(frame));
+    libiec104_poll();
+
+    TEST_ASSERT_GREATER_THAN_UINT16(0U, tx_count);
+    TEST_ASSERT_EQUAL_UINT8(C_IC_NA_1, frame_asdu_type(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(COT_ACTIVATION_CON, frame_asdu_cot(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(TEST_COMMON_ADDRESS, tx_log[0][10]);
+    TEST_ASSERT_EQUAL_UINT8(0U, tx_log[0][11]);
+}
+
 void test_i_frame_before_startdt_is_dropped(void)
 {
     uint8_t frame[16];
@@ -1215,6 +1232,24 @@ void test_reset_process_general_reset_is_confirmed(void)
                "the confirmation carries our own N(S), not the master's");
     TEST_CHECK(IEC104_EVT_REBOOT_REQUESTED == last_event,
                "a general reset asks the application to reboot");
+}
+
+void test_global_reset_process_replies_with_station_address(void)
+{
+    uint8_t frame[16];
+    setup(64U, 32U);
+    start_link();
+    build_reset_process(frame, 0U, 1U, UINT16_MAX, 0U, IEC104_QRP_GENERAL_RESET);
+    iec104_data_received(frame, sizeof(frame));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT16(1U, tx_count);
+    TEST_ASSERT_EQUAL_UINT8(C_RP_NA_1, frame_asdu_type(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(COT_ACTIVATION_CON, frame_asdu_cot(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(TEST_COMMON_ADDRESS, tx_log[0][10]);
+    TEST_ASSERT_EQUAL_UINT8(0U, tx_log[0][11]);
+    TEST_ASSERT_EQUAL(IEC104_EVT_REBOOT_REQUESTED, last_event);
 }
 
 void test_reset_process_with_unknown_qrp_is_rejected(void)
@@ -1612,6 +1647,29 @@ void test_unknown_asdu_returns_negative_type_response_with_own_sequences(void)
     TEST_ASSERT_EQUAL_MEMORY(&frame[10], &tx_log[0][10], 6U);
 }
 
+void test_monitoring_asdus_in_control_direction_return_unknown_type(void)
+{
+    const uint8_t types[] = {M_SP_TB_1, M_DP_TB_1, M_ME_TF_1, M_EI_NA_1};
+    const uint8_t lengths[] = {8U, 8U, 12U, 1U};
+    for (size_t index = 0U; index < sizeof(types); index++)
+    {
+        uint8_t frame[27] = {0};
+        setup(64U, 32U);
+        start_link();
+        build_interrogation(frame, 0U, 1U, TEST_COMMON_ADDRESS, QOI_STATION_REQ);
+        frame[1] = (uint8_t)(13U + lengths[index]);
+        frame[6] = types[index];
+        frame[8] = COT_SPONTANEOUS;
+        iec104_data_received(frame, (uint16_t)(frame[1] + 2U));
+        libiec104_poll();
+
+        TEST_ASSERT_EQUAL_UINT16(1U, tx_count);
+        TEST_ASSERT_EQUAL_UINT8(types[index], frame_asdu_type(tx_log[0]));
+        TEST_ASSERT_EQUAL_UINT8(UkTypeId, frame_asdu_cot(tx_log[0]));
+        TEST_ASSERT_EQUAL_UINT8(1U, frame_asdu_pn(tx_log[0]));
+    }
+}
+
 static void assert_control_command_returns_unsupported_type(uint8_t type_id)
 {
     uint8_t frame[16];
@@ -1689,12 +1747,11 @@ void test_truncated_reset_command_is_rejected_without_reboot(void)
     TEST_ASSERT_TRUE(iec104_is_link_active());
 }
 
-/* Receive-only data does not generate an I-frame response or piggyback ACK. */
-static void send_initialization(uint16_t send_seq)
+/* Grup 3 onayi uygulamanin arsiv islemi baslayana kadar bekler. */
+static void send_group3_interrogation(uint16_t send_seq)
 {
     uint8_t frame[16];
-    build_reset_process(frame, send_seq, 1U, TEST_COMMON_ADDRESS, 0U, 0U);
-    frame[6] = M_EI_NA_1;
+    build_interrogation(frame, send_seq, 1U, TEST_COMMON_ADDRESS, QOI_GROUP_3);
     iec104_data_received(frame, (uint16_t)sizeof(frame));
     libiec104_poll();
 }
@@ -1704,14 +1761,15 @@ void test_receive_window_sends_exact_s_ack_at_threshold(void)
     const uint8_t expected[6] = {0x68U, 4U, 1U, 0U, 4U, 0U};
     setup(64U, 2U);
     start_link();
-    send_initialization(0U);
+    send_group3_interrogation(0U);
     TEST_ASSERT_EQUAL_UINT16(0U, tx_count);
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_get_w());
-    send_initialization(1U);
-    TEST_ASSERT_EQUAL_UINT16(1U, tx_count);
+    send_pending_reset(1U, 1U);
+    TEST_ASSERT_EQUAL_UINT16(2U, tx_count);
     TEST_ASSERT_EQUAL_MEMORY(expected, tx_log[0], sizeof(expected));
+    TEST_ASSERT_EQUAL_UINT8(C_RP_NA_1, frame_asdu_type(tx_log[1]));
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_get_w());
-    TEST_ASSERT_EQUAL_UINT16(1U, iec104_get_send_sn());
+    TEST_ASSERT_EQUAL_UINT16(2U, iec104_get_send_sn());
 }
 
 void test_t2_sends_ack_at_deadline_and_clears_pending_count(void)
@@ -1719,7 +1777,7 @@ void test_t2_sends_ack_at_deadline_and_clears_pending_count(void)
     const uint8_t expected[6] = {0x68U, 4U, 1U, 0U, 2U, 0U};
     setup(64U, 32U);
     start_link();
-    send_initialization(0U);
+    send_group3_interrogation(0U);
     advance_ticks(9U);
     TEST_ASSERT_EQUAL_UINT16(0U, tx_count);
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_get_w());
@@ -1736,7 +1794,7 @@ void test_rejected_s_ack_keeps_pending_count_until_transport_recovers(void)
     setup(64U, 1U);
     start_link();
     transport_budget = 0;
-    send_initialization(0U);
+    send_group3_interrogation(0U);
     TEST_ASSERT_EQUAL_UINT16(0U, tx_count);
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_get_w());
     transport_budget = -1;
@@ -1787,6 +1845,25 @@ void test_clock_command_confirms_wire_fields_and_updates_all_rtc_fields(void)
     TEST_ASSERT_EQUAL_UINT8(26U, actual.year);
     const cp56time2a_t saved = iec104_get_last_clock_sync_time();
     TEST_ASSERT_EQUAL_MEMORY(&frame[15], &saved, 7U);
+}
+
+void test_global_clock_command_replies_with_station_address(void)
+{
+    uint8_t frame[22];
+    setup(64U, 32U);
+    start_link();
+    build_clock_command(frame);
+    frame[10] = 0xFFU;
+    frame[11] = 0xFFU;
+    iec104_data_received(frame, sizeof(frame));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT32(1U, mock_rtc_sync_count());
+    TEST_ASSERT_EQUAL_UINT16(1U, tx_count);
+    TEST_ASSERT_EQUAL_UINT8(COT_ACTIVATION_CON, frame_asdu_cot(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(TEST_COMMON_ADDRESS, tx_log[0][10]);
+    TEST_ASSERT_EQUAL_UINT8(0U, tx_log[0][11]);
 }
 
 void test_clock_command_invalid_bit_rejects_without_changing_rtc(void)
@@ -2745,7 +2822,7 @@ void test_stopdt_accepts_pending_ack_before_confirming_stop(void)
     setup(64U, 32U);
     start_link();
     send_pending_reset(0U, 1U);
-    send_initialization(1U);
+    send_group3_interrogation(1U);
     const uint16_t next_sn = iec104_get_send_sn();
     tx_clear();
     feed_u_frame(IEC104_STOPDT_ACT);
@@ -3690,6 +3767,23 @@ void test_application_test_validates_cause_address_ioa_and_flags(void)
         TEST_ASSERT_EQUAL_UINT32(0U, mock_rtc_sync_count());
         TEST_ASSERT_NOT_EQUAL(IEC104_EVT_REBOOT_REQUESTED, last_event);
     }
+}
+
+void test_application_test_rejects_global_address(void)
+{
+    uint8_t frame[24];
+    setup(64U, 32U);
+    start_link();
+    build_application_test(frame);
+    frame[10] = 0xFFU;
+    frame[11] = 0xFFU;
+    iec104_data_received(frame, sizeof(frame));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT16(1U, tx_count);
+    TEST_ASSERT_EQUAL_UINT8(C_TS_TA_1, frame_asdu_type(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(UkComAdrASDU, frame_asdu_cot(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(1U, frame_asdu_pn(tx_log[0]));
 }
 
 void test_application_test_rejects_wrong_count_sequence_and_packet_extent(void)

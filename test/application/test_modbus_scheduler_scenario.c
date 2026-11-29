@@ -208,3 +208,27 @@ void test_frame_behind_unconsumed_frame_is_dropped_then_retry_works(void)
     pump();
     TEST_ASSERT_EQUAL_UINT32(1U, relay_on_calls);
 }
+
+void test_foreign_traffic_then_local_request_is_handled_without_retry(void)
+{
+    /* FC06 yaniti istekle ayni baytlari tasir. Yabanci istek ve yanit
+     * arasinda 4 ms, yanit ve yerel istek arasinda da 4 ms vardir. */
+    for (uint8_t frame = 0U; frame < 2U; frame++)
+    {
+        isr_feed_command(5U);
+        pump();
+        fake_tick += 3U;
+        etimer_request_poll();
+        pump();
+        fake_tick++;
+    }
+    TEST_ASSERT_EQUAL_UINT32(0U, relay_on_calls);
+
+    isr_feed_command(1U);
+    pump();
+    fake_tick += 3U;
+    etimer_request_poll();
+    pump();
+
+    TEST_ASSERT_EQUAL_UINT32(1U, relay_on_calls);
+}

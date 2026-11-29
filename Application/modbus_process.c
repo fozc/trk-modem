@@ -644,7 +644,12 @@ PROCESS_THREAD(modbus_process, ev, data)
 #endif
                )
             {
-                etimer_set(&rx_timer, MODBUS_RX_GAP_TICKS);
+                clock_time_t poll_ticks = MODBUS_RX_GAP_TICKS;
+                /* RX beklerken aktif baud hizinin cerceve araligini kullan. */
+                if ((result == MODBUS_POLL_RECEIVING) && (s_modbus.frame_silence_ms < poll_ticks)) {
+                    poll_ticks = s_modbus.frame_silence_ms;
+                }
+                etimer_set(&rx_timer, poll_ticks);
             }
 		}
 	}

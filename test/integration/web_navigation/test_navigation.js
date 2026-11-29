@@ -582,7 +582,9 @@ async function checkPage(html, label) {
         'iec-T1': 45, 'iec-T2': 30, 'iec-T3': 30, 'iec-K': 64,
         'iec-W': 24, 'iec-OriginatorAddr': 1, 'iec-CommonAddr': 1,
         'iec-SBOTimeout': 30, 'iec-AkuUyarisi': 10000,
-        'iec-ModemReset': 10001, 'mod-CihazID': 1, 'mod-BaudRate': 115200
+        'iec-ModemReset': 10001, 'iec-Relay1IOA': 10002, 'iec-Relay2IOA': 10003,
+        'iec-DIN1IOA': 10004, 'iec-DIN2IOA': 10005, 'iec-DIN3IOA': 10006,
+        'iec-DIN4IOA': 10007, 'mod-CihazID': 1, 'mod-BaudRate': 115200
     };
     for (const [id, value] of Object.entries(configFields)) {
         const input = document.getElementById(id);

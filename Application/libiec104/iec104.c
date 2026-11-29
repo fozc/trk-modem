@@ -17,13 +17,8 @@
 #include "fault_log.h"
 #include "iec104_config.h"
 
-static const uint8_t supported_asdu_types[] = {
-    M_DP_TB_1, // 31, Double Point Information
-    M_SP_TB_1, // 30, Single Point Information
-    M_ME_TF_1, // 36, Measured Value, Normalized Value
+static const uint8_t supported_command_types[] = {
     C_SC_NA_1,
-    // C_DC_NA_1, // 46, Double Command (no handler)
-    M_EI_NA_1, // 70, End of Initialization
     C_IC_NA_1, // 100, Interrogation Command
 	C_CS_NA_1, // 103, clock synchronization command
 	C_RP_NA_1, // 105, reset process command
@@ -1362,15 +1357,16 @@ void iec104_process_i_frame(const i_format_control_t *iframe)
 
     // ASDU Tip Destegi
     bool is_supported = false;
-    for (size_t i = 0; i < sizeof(supported_asdu_types) / sizeof(supported_asdu_types[0]); i++)
+    const uint8_t type_id = package.frame.asdu_header.type_id;
+    for (size_t i = 0; i < sizeof(supported_command_types) / sizeof(supported_command_types[0]); i++)
     {
-        if(supported_asdu_types[i] == package.frame.asdu_header.type_id) {
+        if (supported_command_types[i] == type_id) {
             is_supported = true;
             break;
         }
     }
 
-    if (!is_supported || ((package.frame.asdu_header.type_id == C_SC_NA_1) && (iec_io.set_relay == NULL)))
+    if (!is_supported || ((type_id == C_SC_NA_1) && (iec_io.set_relay == NULL)))
     {
         CSLOG_WARN("Unsupported ASDU type: %d\r\n", package.frame.asdu_header.type_id);
 
@@ -1385,7 +1381,14 @@ void iec104_process_i_frame(const i_format_control_t *iframe)
         return;
     }
 
-    if(package.frame.asdu_header.common_asdu_address != config.common_address)
+    if ((package.frame.asdu_header.common_asdu_address == UINT16_MAX) &&
+        ((type_id == C_IC_NA_1) || (type_id == C_CS_NA_1) || (type_id == C_RP_NA_1)))
+    {
+        /* Genel adrese gelen komutun yanitinda istasyon adresi kullanilir. */
+        package.frame.asdu_header.common_asdu_address = config.common_address;
+    }
+    else if ((package.frame.asdu_header.common_asdu_address == UINT16_MAX) ||
+             (package.frame.asdu_header.common_asdu_address != config.common_address))
     {
         CSLOG_WARN("Common ASDU Address mismatch: expected %d, got %d\r\n", config.common_address, package.frame.asdu_header.common_asdu_address);
 
@@ -1399,6 +1402,10 @@ void iec104_process_i_frame(const i_format_control_t *iframe)
 
         (void)send_command_reply(package.data, frame_length, false);
         return;
+    }
+    else
+    {
+        /* Komut dogrudan bu istasyona adreslendi. */
     }
 
     /* Bu noktadan sonraki tum cevaplar (onay, sorgulama verisi) bu komutu
@@ -1458,7 +1465,6 @@ void iec104_process_i_frame(const i_format_control_t *iframe)
         return;
     }
 
-    const uint8_t type_id = package.frame.asdu_header.type_id;
     if (((C_IC_NA_1 == type_id) || (C_CS_NA_1 == type_id) || (type_id == C_TS_TA_1)) &&
         (0U != iec104_ioa_3byte_to_uint32(
             package.frame.c_ic_na_1_command.ioa)))
