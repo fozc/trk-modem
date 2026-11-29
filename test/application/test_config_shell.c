@@ -120,6 +120,32 @@ void tearDown(void)
 {
 }
 
+/**
+ * @brief Tam 127 baytlik komutun son argumani dusmez.
+ *
+ * Kaynak: SBI-01. Arguman dusseydi "config set apn" degersiz calisir ve
+ * mevcut APN temizlenip kaydedilirdi; uzun deger reddedilmelidir.
+ */
+void test_127_byte_command_keeps_last_argument(void)
+{
+    char line[128];
+    static const char prefix[] = "config set apn ";
+    const size_t value_length = 127U - (sizeof(prefix) - 1U);
+
+    strcpy(current_config.apn.apn, "internet");
+    stored_config = current_config;
+    save_calls = 0U;
+    memcpy(line, prefix, sizeof(prefix) - 1U);
+    memset(line + sizeof(prefix) - 1U, 'a', value_length);
+    line[127] = '\0';
+    TEST_ASSERT_EQUAL_size_t(127U, strlen(line));
+
+    shell_execute_remote(line, SHELL_LVL_SUPER_USER);
+
+    TEST_ASSERT_EQUAL_STRING("internet", current_config.apn.apn);
+    TEST_ASSERT_EQUAL_UINT32(0U, save_calls);
+}
+
 void test_terminal_accepts_del_backspace_and_lf_enter(void)
 {
     const size_t start = output_used;

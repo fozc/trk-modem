@@ -406,7 +406,9 @@ void shell_on_command_received(const char *str)
     {
         int len;
         argvp[i] = get_text(str, i, p, SHELL_TEXT_MAXLEN - total, &len);
-        if (total + len + 1 < SHELL_TEXT_MAXLEN)
+        /* Kelime ve NUL tamponun son baytina kadar sigabilir; "<" tam
+         * 127 baytlik komutun son argumanini dusuruyordu. */
+        if (total + len + 1 <= SHELL_TEXT_MAXLEN)
         {
             p += len + 1;
             total += len + 1;
