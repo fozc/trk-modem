@@ -2030,10 +2030,7 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    const uint32_t allowed[2] = {0U, 1U};
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint_set(temp_uint[i], allowed, 2,
-                                              "Trip_Mode"))
+                    if (!validate_rf_uint(temp_uint[i], 0U, 1U, "Trip_Mode"))
                     {
                         return false;
                     }
