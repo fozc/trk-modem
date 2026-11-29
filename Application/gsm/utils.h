@@ -2,7 +2,8 @@
  * utils.h
  *
  *  Created on: 29 Mar 2018
- *      Author: fozcan
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
  */
 
 #ifndef UTILS_H_
@@ -86,7 +87,7 @@
 ///* 120  x   121  y   122  z   123  {   124  |   125  }   126  ~   127 del */
 //       'x',     'y',     'z',      0,      '|',      0,      '~',       0 };
 
-char *str_substr(const char *str, char *buff, char *delim_f, char *delim_l, uint16_t max_len);
+char *str_substr(const char *str, char *buff, const char *delim_f, const char *delim_l, uint16_t max_len);
 int32_t  str_index_of_s	(const char *source, const char *sub, uint32_t len);
 int32_t  str_index_of	(const char *source, const char *sub);
 int32_t  str_index_of_th (const char *source, const char *cr, uint32_t th);
@@ -96,16 +97,16 @@ void str_toupper	(char *source, uint32_t len);
 void str_tolower	(char *source, uint32_t len);
 int32_t  str_count		(const char *str, uint32_t str_len, char token);
 int32_t  str_len		(const char * str, uint32_t max_len);
-int32_t  str_cpy		(char *target, char *source, uint32_t max_len);
+int32_t  str_cpy		(char *target, const char *source, uint32_t max_len);
 uint32_t  is_digit		(uint8_t c);
 uint32_t  is_character	(uint8_t c);
 uint32_t  is_alnum		(uint8_t c);
 uint32_t  str_is_alphanum(const uint8_t *str, uint32_t len);
-uint8_t   calculate_bcc	(uint8_t *buff, uint16_t len);
+uint8_t   calculate_bcc	(const uint8_t *buff, uint16_t len);
 void hex_to_ascii	(uint8_t hex, uint8_t *buff);
 uint32_t  num_of_digit	(uint32_t num);
 uint32_t  str_to_int		(const uint8_t *buff, uint8_t len, void *dec, uint8_t type, uint8_t is_hexstr);
-uint32_t  my_strlen		(uint8_t *buff, uint32_t max_len);
+uint32_t  my_strlen		(const uint8_t *buff, uint32_t max_len);
 void my_itoa		(uint32_t num, uint8_t *str);
 void dec_to_str		(uint32_t num, uint8_t *str, uint32_t len);
 uint32_t  ipv4_to_int	(const char *ip_str, uint32_t *ip_int);

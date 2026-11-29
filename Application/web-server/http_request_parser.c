@@ -300,7 +300,7 @@ int http_parse_request(char *buffer,
     }
 
     /* Parse headers */
-    char *headers_start = request_line_end + 2;  /* Skip \r\n */
+    const char *headers_start = request_line_end + 2;  /* Skip \r\n */
     int headers_length = header_end - (int)(headers_start - buffer) - 2;  /* Son basligin CRLF'si dahil. */
 
     request->content_length = http_parse_content_length(headers_start, headers_length);

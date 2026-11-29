@@ -127,6 +127,8 @@ bool adc_init(void)
     return true;
 }
 
+/* HAL callback imzasi uretici basligiyla ayni kalir. */
+/* cppcheck-suppress constParameterPointer */
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *handle)
 {
     if ((&hadc1 == handle) &&
@@ -138,6 +140,8 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *handle)
     }
 }
 
+/* HAL callback imzasi uretici basligiyla ayni kalir. */
+/* cppcheck-suppress constParameterPointer */
 void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *handle)
 {
     if (&hadc1 == handle)

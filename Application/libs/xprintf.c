@@ -259,7 +259,8 @@ unsigned int xvfprintf (
 	unsigned int r, i, w, f;
 	size_t j;
 	int n, prec;
-	char str[SZB_OUTPUT], c, d, *p, pad;
+	char str[SZB_OUTPUT], c, d, pad;
+	const char *p;
 #if XF_USE_LLI
 	long long v;
 	unsigned long long uv;
@@ -380,7 +381,8 @@ unsigned int xvfprintf (
 		case 'f':					/* Float (decimal) */
 		case 'e':					/* Float (e) */
 		case 'E':					/* Float (E) */
-			ftoa(p = str, va_arg(arp, double), prec, c);	/* Make fp string */
+			ftoa(str, va_arg(arp, double), prec, c);	/* Sayiyi metne cevir. */
+			p = str;
 			for (j = strlen(p); !(f & 2) && j < w; j++){
 				xfputc(func, pad);	/* Left pads */
 				count++;

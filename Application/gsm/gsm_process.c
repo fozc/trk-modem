@@ -243,7 +243,7 @@ void gsm_URC_callback(uint8_t *msg, uint16_t len)
 		/* Find second comma (after status_code), then parse content_len backwards from \r\n */
 		uint32_t c_len = 0, mul = 1;
 
-		char *crlf = strstr((char *)(comma1 + 3), "\r\n");
+		const char *crlf = strstr(comma1 + 3, "\r\n");
 		if(crlf == NULL) { 
 			CSLOG_WARN("URC: HTTPRING format error !\r\n");
 			return; 

@@ -35,6 +35,8 @@ static const char *rtc_source_name(rtc_source_t source)
     }
 }
 
+/* Shell callback imzasi. */
+/* cppcheck-suppress constParameterCallback */
 static int stats_shell(int argc, char *argv[])
 {
     runtime_stats_t record;

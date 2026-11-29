@@ -726,7 +726,7 @@ rf_fault_class_t rf_faults_classify(const rf_scp_event_t *event)
     fault_sequence_t *sequence =
         &sequences[event->feeder - 1U][event->phase - 1U];
     bool previously_opened = false;
-    fault_participant_t *saved = find_record(event, &previously_opened);
+    const fault_participant_t *saved = find_record(event, &previously_opened);
     if ((saved != NULL) && saved->phase_saved)
     {
         return RF_FAULT_NONE; /* Includes sequence-dependent R1 event 3. */
@@ -744,7 +744,8 @@ rf_fault_class_t rf_faults_classify(const rf_scp_event_t *event)
         return RF_FAULT_NONE;
     }
     cp56time2a_t time;
-    (void)memcpy(&time, event->timestamp, sizeof(time));
+    _Static_assert(sizeof(time) == sizeof(event->timestamp), "RF timestamp size mismatch");
+    (void)memcpy(&time, event->timestamp, sizeof(event->timestamp));
     rf_fault_class_t type = classify_sequence(sequence, event);
     evidence_version++;
     revoke_closure(event->feeder);

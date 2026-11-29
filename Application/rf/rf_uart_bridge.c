@@ -36,6 +36,8 @@ _Static_assert(__atomic_always_lock_free(sizeof(bridge_enabled), 0),
  *
  * Sadece "on" alt komutu vardir; durum sorgusu varsayilan ciktidir.
  */
+/* Shell callback imzasi. */
+/* cppcheck-suppress constParameterCallback */
 static int rf_uart_bridge_shell_handler(int argc, char *argv[])
 {
     if ((argc >= 2) && (0 == strcmp(argv[1], "on")))

@@ -2,7 +2,8 @@
  * console_logger.c
  *
  *  Created on: Dec 22, 2025
- *      Author: fatih
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
  *
  * Konsol loglarinin tek merkezi: on/off durumu, modul seviye tablosu,
  * "cslog" ve "log" shell komutlari. Seviyeler NVRAM'de kalici;
@@ -120,6 +121,8 @@ bool console_logger_level_enabled(log_mod_t module, log_lvl_t min_level)
 /* "cslog" komutu: konsol cikisi on/off                                */
 /* ================================================================== */
 
+/* Shell callback imzasi. */
+/* cppcheck-suppress constParameterCallback */
 static int console_logger_shell_cmd_handler(int argc, char *argv[])
 {
 	if (argc != 2)

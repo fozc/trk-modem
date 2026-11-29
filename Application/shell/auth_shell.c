@@ -78,6 +78,8 @@ static void check_current_password(const char *password, size_t length)
     }
 }
 
+/* Shell callback imzasi. */
+/* cppcheck-suppress constParameterCallback */
 static int change_password(int argc, char *argv[])
 {
     if ((argc != 2) ||

@@ -268,6 +268,8 @@ void modbus_process_tx_complete_callback(void)
  * paths reach this callback WITHOUT the DMA bit and must not drop a valid
  * transmission. Only UART4 is routed.
  */
+/* HAL callback imzasi uretici basligiyla ayni kalir. */
+/* cppcheck-suppress constParameterPointer */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     if ((huart == &huart4) && s_modbus_tx_busy &&

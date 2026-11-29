@@ -267,7 +267,7 @@ static int get_count(const char *str)
 {
     int cnt = 0;
     int wc = 0;
-    char *p = (char *)str;
+    const char *p = str;
     while (*p)
     {
         if (!is_delimiter(*p))
@@ -301,7 +301,7 @@ static char *get_text(const char *str, const int n, char *buf, int siz, int *len
 {
     int cnt = 0;
     int wc = 0;
-    char *p = (char *)str;
+    const char *p = str;
     *len = 0;
 
     while (*p)
@@ -665,6 +665,8 @@ static void shell_login_secret(const char *password, size_t length)
     shell_puts(prompt_buff);
 }
 
+/* Shell callback imzasi. */
+/* cppcheck-suppress constParameterCallback */
 static int shell_su(int argc, char *argv[])
 {
     if (remote_level != UINT8_MAX)
@@ -797,6 +799,8 @@ static int shell_usrcmd_info(int argc, char *argv[])
     return 0;
 }
 
+/* Shell callback imzasi. */
+/* cppcheck-suppress constParameterCallback */
 static int shell_terminal_char_set_test(int argc, char *argv[])
 {
 	(void)argc;
@@ -848,6 +852,8 @@ static int shell_ps(int argc, char *argv[])
 	return 0;
 }
 
+/* Shell callback imzasi. */
+/* cppcheck-suppress constParameterCallback */
 static int shell_exec(int argc, char *argv[])
 {
 	(void)argc;
@@ -907,6 +913,8 @@ static int shell_killall(int argc, char *argv[])
 	return 0;
 }
 
+/* Shell callback imzasi. */
+/* cppcheck-suppress constParameterCallback */
 static int shell_kill(int argc, char *argv[])
 {
 	(void) argc;

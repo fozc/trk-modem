@@ -660,7 +660,7 @@ int32_t gsm_ss_dialer_cb(void)
 	int32_t response = gsm_at_response_ready();
 	if(response == GSM_RESPONSE_OK)
 	{
-		char *ptr = strstr((char *)rx.buff, "#SS: ");
+		const char *ptr = strstr((const char *)rx.buff, "#SS: ");
 		if(ptr == NULL)
 		{
 			return GSM_ERROR;
@@ -796,7 +796,7 @@ int32_t gsm_ss_listener_cb(void)
 	int32_t response = gsm_at_response_ready();
 	if(response == GSM_RESPONSE_OK) 				/* \r\nSRECV: 1,25\r\n\r\n...data 25 byte....\r\n*/
 	{                                               /* "\r\n#SS: 1,2,188.59.76.58,5000,85.98.16.1,56609\r\n\r\nOK\r\n" */
-		char *ptr = strstr((char *)rx.buff, "#SS: ");
+		const char *ptr = strstr((const char *)rx.buff, "#SS: ");
 		if(ptr == NULL)
 		{
 			response = GSM_ERROR;
@@ -872,7 +872,7 @@ int32_t gsm_ss_iec104_listener_cb(void)
 	int32_t response = gsm_at_response_ready();
 	if(response == GSM_RESPONSE_OK) 				/* \r\nSRECV: 1,25\r\n\r\n...data 25 byte....\r\n*/
 	{                                               /* "\r\n#SS: 1,2,188.59.76.58,5000,85.98.16.1,56609\r\n\r\nOK\r\n" */
-		char *ptr = strstr((char *)rx.buff, "#SS: ");
+		const char *ptr = strstr((const char *)rx.buff, "#SS: ");
 		if(ptr == NULL)
 		{
 			response = GSM_ERROR;
@@ -1092,7 +1092,7 @@ int32_t gsm_ss_trace_cb(void)
 	int32_t response = gsm_at_response_ready();
 	if(response == GSM_RESPONSE_OK) 				/* \r\nSRECV: 1,25\r\n\r\n...data 25 byte....\r\n*/
 	{
-		char *ptr = strstr((char *)rx.buff, "#SS: ");
+		const char *ptr = strstr((const char *)rx.buff, "#SS: ");
 		if(ptr == NULL)
 		{
 			response = GSM_ERROR;
@@ -1315,7 +1315,7 @@ int32_t gsm_csq_cb(void)
 	int32_t at_res = gsm_at_response_ready();
 	if(at_res == GSM_RESPONSE_OK)
 	{
-		char *ptr = strstr((char *)rx.buff, "+CSQ: ");
+		const char *ptr = strstr((const char *)rx.buff, "+CSQ: ");
 		if(ptr != NULL)
 		{
 			char buff[4] = {};
@@ -1342,7 +1342,7 @@ int32_t gsm_cesq_cb(void)
 		return at_res;
 	}
 
-	char *cesq = strstr((char *)rx.buff, "+CESQ: ");
+	const char *cesq = strstr((const char *)rx.buff, "+CESQ: ");
 	if (cesq == NULL)
 	{
 		return at_res;
@@ -1396,7 +1396,7 @@ int32_t gsm_sgact_set_cb(void)
 	switch (at_res) {
 		case GSM_RESPONSE_OK:
 		{
-			char *rx_ptr = strstr((char *)rx.buff, "#SGACT: ");
+			const char *rx_ptr = strstr((const char *)rx.buff, "#SGACT: ");
 			if(rx_ptr != NULL)	 /* Get Local IP addr */
 			{
 				char ip_str[16];
@@ -1518,7 +1518,7 @@ int32_t gsm_cusd_cb(void)
 	}
 	else
 	{
-		char *ptr = strstr((const char *)rx.buff, "+CUSD: 4");
+		const char *ptr = strstr((const char *)rx.buff, "+CUSD: 4");
 		if(ptr != NULL)
 		{
 			LOG(_GSM_, "Sebeke mesgul / komut desteklenmiyor!");
@@ -1804,7 +1804,7 @@ int32_t gsm_get_module_fw_verison(void)
 		case GSM_RESPONSE_OK:
 		{
 			/* \r\n16.01.173\r\n\r\nOK\r\n */
-			char *ptr = str_substr((char *)rx.buff, (char *)gsm_info.module_version, "\r\n", "\r\n\r\nOK", 11);
+			const char *ptr = str_substr((const char *)rx.buff, (char *)gsm_info.module_version, "\r\n", "\r\n\r\nOK", 11);
  			if(ptr != NULL)
 			{
 				gsm_info_set_fw_version((const char *)gsm_info.module_version);
@@ -1893,10 +1893,10 @@ int32_t gsm_httprcv_cb(void)
 				return at_res;
 			}
 
-			char *hash_ptr = strstr((char *)rx.buff, "<<<");
+			const char *hash_ptr = strstr((const char *)rx.buff, "<<<");
 			/* Guard against underflow: rx.len is uint16_t, (rx.len - 6) wraps
 			 * to a huge value if rx.len < 6, causing out-of-bounds access. */
-			char *ok_ptr = NULL;
+			const char *ok_ptr = NULL;
 			if(rx.len >= 6U)
 			{
 				ok_ptr = strstr((char *)&rx.buff[rx.len - 6U], "\r\nOK\r\n");
@@ -2474,7 +2474,7 @@ int32_t gsm_CIMI_cb(void)
 			 *
 			 */
 			char imsi[17] = {}; /* mcc + mnc + msin = 15 hane */
-			char *ptr = str_substr((char *)rx.buff, imsi, "\r\n", "\r\n\r\n", 16);
+			const char *ptr = str_substr((const char *)rx.buff, imsi, "\r\n", "\r\n\r\n", 16);
 			if(NULL != ptr)
 			{
 				imsi[15] = 0;
@@ -2524,7 +2524,7 @@ int32_t gsm_CGSN_cb(void)
 		case GSM_RESPONSE_OK:
 		{
 			char imei[17] = {};
-			char *ptr = str_substr((char *)rx.buff, imei, "\r\n", "\r\n\r\n", 16);
+			const char *ptr = str_substr((const char *)rx.buff, imei, "\r\n", "\r\n\r\n", 16);
 			if(NULL != ptr)
 			{
 				imei[15] = 0;
@@ -2551,7 +2551,7 @@ int32_t gsm_CGMM_cb(void)
 		case GSM_RESPONSE_OK:
 		{
 			char model[17] = {};
-			char *ptr = str_substr((char *)rx.buff, model, "\r\n", "\r\n\r\n", 16);
+			const char *ptr = str_substr((const char *)rx.buff, model, "\r\n", "\r\n\r\n", 16);
 			if(NULL != ptr)
 			{
 				model[15] = 0;
@@ -2583,7 +2583,7 @@ int32_t gsm_MONI_cb(void)
 		case GSM_RESPONSE_OK:
 		{
 			uint8_t temp[8] = {};
-			char *ptr = str_substr((char *)rx.buff, (char *)temp, "LAC:", " ", 6);
+			const char *ptr = str_substr((const char *)rx.buff, (char *)temp, "LAC:", " ", 6);
 			if(NULL != ptr)
 			{
 				str_to_int(temp, (uint8_t)str_len((const char *)temp, 6), &gsm_info.cell_info.location_area_code, 1, 1);
@@ -2612,7 +2612,7 @@ int32_t gsm_CEER_cb(void)
 		case GSM_RESPONSE_OK:
 		{
 			char temp[16] = {0};
-			char *ptr = str_substr((char *)rx.buff, temp, "#CEER:", "\r\n", sizeof(temp)-1);
+			const char *ptr = str_substr((const char *)rx.buff, temp, "#CEER:", "\r\n", sizeof(temp)-1);
 			if(NULL != ptr)
 			{
 				LOG(_GSM_, "Call End Reason: %s", temp);
@@ -2700,7 +2700,7 @@ int32_t gsm_CCID_cb(void)
 		case GSM_RESPONSE_OK:
 		{
 			char current_ccid[21] = {0};
-			char *ptr = str_substr((char *)rx.buff, current_ccid, "+CCID: ", "\r\n", 20);
+			const char *ptr = str_substr((const char *)rx.buff, current_ccid, "+CCID: ", "\r\n", 20);
 			if(NULL != ptr)
 			{
 				const char *prev_iccid = gsm_info_get_iccid();
@@ -2771,7 +2771,8 @@ int32_t gsm_cgdcont_cb(void)
 	return at_res;
 }
 
-uint32_t gsm_engine_send_at_cmd(uint8_t *cmd, uint16_t cmd_len, uint8_t *res, uint8_t res_len, uint8_t try, uint32_t timeout, int32_t  (*res_callback)())
+uint32_t gsm_engine_send_at_cmd(const uint8_t *cmd, uint16_t cmd_len, const uint8_t *res,
+                                uint8_t res_len, uint8_t try, uint32_t timeout, int32_t (*res_callback)())
 {
 	if(at_engine_is_busy() || gsm_is_busy()){
 		return 0;

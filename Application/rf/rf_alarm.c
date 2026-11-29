@@ -261,7 +261,8 @@ bool rf_alarm_record(const rf_scp_event_t *event)
         return true;
     }
     cp56time2a_t time;
-    (void)memcpy(&time, event->timestamp, sizeof(time));
+    _Static_assert(sizeof(time) == sizeof(event->timestamp), "RF timestamp size mismatch");
+    (void)memcpy(&time, event->timestamp, sizeof(event->timestamp));
     if (0U == event->clock_quality)
     {
         time = cp56time2a_now();

@@ -1671,7 +1671,7 @@ static void prepare_escape(json_writer_t *writer, uint8_t byte)
     }
 }
 
-static json_status_t output_wait(json_writer_t *writer)
+static json_status_t output_wait(const json_writer_t *writer)
 {
     return writer->error == JSON_ERROR_NONE ? JSON_NEED_OUTPUT : JSON_ERROR;
 }

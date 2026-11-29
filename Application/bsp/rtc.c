@@ -175,7 +175,7 @@ void rtc_bkpr_write(uint32_t dr, uint32_t value)
 
 uint32_t rtc_bkpr_read(uint32_t dr)
 {
-	volatile uint32_t *reg = rtc_bkpr_reg(dr);
+	const volatile uint32_t *reg = rtc_bkpr_reg(dr);
 
 	return (reg != NULL) ? *reg : 0U;
 }

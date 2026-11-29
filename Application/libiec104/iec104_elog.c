@@ -568,7 +568,9 @@ static void iec104_elog_shell_dump(int argc, char **argv)
 }
 
 /** @brief Read a bounded newest-first page without buffering the whole log. */
-static void iec104_elog_shell_read(int argc, char *argv[])
+/* Shell arguman dizisi donusturulmeden kullanilir. */
+/* cppcheck-suppress constParameter */
+static void iec104_elog_shell_read(int argc, char *const argv[])
 {
     uint32_t values[2] = {20U, 0U};
     if (argc > 4)

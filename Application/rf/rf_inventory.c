@@ -1618,6 +1618,8 @@ void rf_inventory_move_status(rf_move_status_t *out)
     }
 }
 
+/* Cagiran, donen isaretciyle fider kaydini gunceller. */
+/* cppcheck-suppress constParameterPointer */
 static uint8_t *move_member(rf_feeder_t *feeder, uint8_t phase)
 {
     switch (phase)

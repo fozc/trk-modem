@@ -498,7 +498,8 @@ void gsm_get_rxtx_counters			(uint32_t *tx, uint32_t *rx);
 
 
 
-uint32_t  gsm_engine_send_at_cmd			(uint8_t *cmd, uint16_t cmd_len, uint8_t *res, uint8_t res_len, uint8_t try, uint32_t timeout, int32_t  (*res_callback)());
+uint32_t  gsm_engine_send_at_cmd(const uint8_t *cmd, uint16_t cmd_len, const uint8_t *res,
+                                 uint8_t res_len, uint8_t try, uint32_t timeout, int32_t (*res_callback)());
 uint32_t  gsm_engine_send_query			(uint8_t query);
 void gsm_engine_trace_socket_set_len(uint16_t len);
 uint32_t  gsm_engine_trace_socket_send	(uint8_t socket, const uint8_t *buff, uint16_t len);

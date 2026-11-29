@@ -22,7 +22,7 @@ typedef struct
 
 
 
-void web_server_init(web_server_io_t *io_);
+void web_server_init(const web_server_io_t *io_);
 void webserver_on_received(const uint8_t *data, int len);
 void webserver_on_connection_closed(void);
 

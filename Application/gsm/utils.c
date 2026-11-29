@@ -24,8 +24,8 @@
  * str_substr(buff1, buff2, "+CSQ: ", "," , 2), max_len -> string len + '\0' olmali
  *
  * */
-char *str_substr(const char *str, char *buff, char *delim_f,
-                 char *delim_l, uint16_t max_len)
+char *str_substr(const char *str, char *buff, const char *delim_f,
+                 const char *delim_l, uint16_t max_len)
 {
     const int32_t first = str_index_of(str, delim_f);
     if (0 > first)
@@ -82,7 +82,7 @@ int32_t str_index_of_s(const char *source, const char *sub, uint32_t len)
 int32_t str_index_of(const char *source, const char *sub)
 {
 	int32_t pos;
-	char *ptr = strstr(source, sub);
+	const char *ptr = strstr(source, sub);
 	if(ptr)
 		pos = ptr - source;
 	else
@@ -181,7 +181,7 @@ int32_t str_len(const char * str, uint32_t max_len)
 	return len;
 }
 
-int32_t str_cpy(char *target, char *source, uint32_t max_len)
+int32_t str_cpy(char *target, const char *source, uint32_t max_len)
 {
 	int32_t len = str_len(source, max_len);
 	memcpy(target, source, (size_t)len);
@@ -226,7 +226,7 @@ uint32_t is_alnum(uint8_t c)
 	return (is_character(c) || is_digit(c));
 }
 
-uint8_t calculate_bcc(uint8_t *buff, uint16_t len)
+uint8_t calculate_bcc(const uint8_t *buff, uint16_t len)
 {
 	uint8_t bcc = 0;
 	while(len--)
@@ -254,7 +254,7 @@ uint32_t num_of_digit(uint32_t x)
     return 1;
 }
 
-uint32_t my_strlen(uint8_t *buff, uint32_t max_len)
+uint32_t my_strlen(const uint8_t *buff, uint32_t max_len)
 {
 	uint32_t len = 0;
 	while(*buff++)

@@ -118,7 +118,7 @@ void webserver_on_connection_closed(void)
 }
 
 
-void web_server_init(web_server_io_t *io_)
+void web_server_init(const web_server_io_t *io_)
 {
 	if(io_){
 		io = *io_;

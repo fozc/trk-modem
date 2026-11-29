@@ -195,7 +195,7 @@ bool gsm_socket_first_data_expired(uint8_t socket, uint32_t timeout_ms)
         return false;
     }
 
-    gsm_socket_entry_t *p = &s_sockets[socket];
+    const gsm_socket_entry_t *p = &s_sockets[socket];
 
     if (!is_connected_state(p->state) || p->session_has_rx)
     {
@@ -212,7 +212,7 @@ bool gsm_socket_idle_expired(uint8_t socket, uint32_t timeout_ms)
         return false;
     }
 
-    gsm_socket_entry_t *p = &s_sockets[socket];
+    const gsm_socket_entry_t *p = &s_sockets[socket];
 
     if (!is_connected_state(p->state) || !p->session_has_rx)
     {
