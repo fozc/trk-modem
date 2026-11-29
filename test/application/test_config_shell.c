@@ -11,7 +11,9 @@
 #undef NO_SHELL_LOG
 #undef DISABLE_SHELL_LOG
 #include "mock_bsp.h"
+#include "mock_boot.h"
 #include "mock_device_auth.h"
+#include "mock_gsm_info.h"
 #include "mock_modem_config.h"
 #include "mock_nvram.h"
 #include "mock_rtc.h"
@@ -118,6 +120,62 @@ void setUp(void)
 
 void tearDown(void)
 {
+}
+
+void test_device_help_is_available_to_regular_users(void)
+{
+    const size_t start = output_used;
+    shell_execute_remote("help", SHELL_LVL_USER);
+    TEST_ASSERT_NOT_NULL(strstr(&output[start], "device"));
+    const size_t named_start = output_used;
+    shell_execute_remote("help device", SHELL_LVL_USER);
+    TEST_ASSERT_NOT_NULL(strstr(&output[named_start], "Cihaz kimligini ve firmware bilgilerini goster"));
+}
+
+void test_device_displays_installed_identity_and_gsm_version(void)
+{
+    const fw_info_t image = {
+        .size = 250000U, .fw_crc = 0xD234ABCDU, .short_commit_hash = "a123bcd",
+        .year = 2026U, .month = 11U, .day = 29U, .hour = 15U, .minute = 8U, .second = 3U,
+        .installation_date = 1795968000U
+    };
+    boot_get_installed_fw_info_ExpectAndReturn(&image);
+    gsm_info_get_fw_version_ExpectAndReturn("30.00.006");
+    bsp_get_run_time_ExpectAndReturn(42000U);
+    const size_t start = output_used;
+    shell_execute_remote("device", SHELL_LVL_USER);
+    const char *report = &output[start];
+    TEST_ASSERT_NOT_NULL(strstr(report, PRODUCT_TYPE));
+    TEST_ASSERT_NOT_NULL(strstr(report, "Seri numarasi: 99999999\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(report, "RTU firmware: v"));
+    const char *git_line = strstr(report, "RTU Git: ");
+    TEST_ASSERT_NOT_NULL(git_line);
+    TEST_ASSERT_EQUAL_STRING_LEN(GIT_COMMIT_HASH, git_line + sizeof("RTU Git: ") - 1U,
+                                 sizeof(GIT_COMMIT_HASH) - 1U);
+    TEST_ASSERT_NOT_NULL(strstr(report, "Kurulu imaj: Git a123bcd, CRC 0xD234ABCD, 250000 bayt\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(report, "Imaj derleme tarihi: 2026-11-29 15:08:03\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(report, "Kurulum tarihi: 2026-11-29 16:00:00 UTC\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(report, "GSM firmware: 30.00.006\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(report, "Calisma suresi: 42 sn\r\n"));
+}
+
+void test_device_handles_missing_identity_and_rejects_extra_arguments(void)
+{
+    const fw_info_t image = {0};
+    const size_t start = output_used;
+    shell_execute_remote("device extra", SHELL_LVL_USER);
+    TEST_ASSERT_NOT_NULL(strstr(&output[start], "Kullanim: device\r\n"));
+
+    boot_get_installed_fw_info_ExpectAndReturn(&image);
+    gsm_info_get_fw_version_ExpectAndReturn("");
+    bsp_get_run_time_ExpectAndReturn(0U);
+    const size_t report_start = output_used;
+    shell_execute_remote("device", SHELL_LVL_USER);
+    const char *report = &output[report_start];
+    TEST_ASSERT_NOT_NULL(strstr(report, "Kurulu imaj bilgisi: yok\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(report, "RTU derleme tarihi: "));
+    TEST_ASSERT_NOT_NULL(strstr(report, "GSM firmware: bilinmiyor\r\n"));
+    TEST_ASSERT_NULL(strstr(report, "CRC "));
 }
 
 /**

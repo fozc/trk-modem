@@ -8,11 +8,15 @@
  * Production and service configuration through the shell.
  */
 #include "config_shell.h"
+#include "boot.h"
+#include "bsp.h"
 #include "datetime.h"
+#include "gsm_info.h"
 #include "modem_config.h"
 #include "nvram.h"
 #include "rtc.h"
 #include "shell.h"
+#include "version.h"
 #include "xscanf.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -148,6 +152,58 @@ static void show_config(void)
               config->apn.apn, config->apn.user_name, config->apn.user_pass[0] == '\0' ? "unset" : "****");
     SHELL_LOG("ntp-server: %s\r\nntp-port: %u\r\ntimezone: %ld\r\n",
               config->ntp_server, (unsigned)config->ntp_server_port, (long)config->time_zone);
+}
+
+static int device_command(int argc, char *argv[])
+{
+    (void)argv;
+    if (argc != 1) {
+        SHELL_LOG("Kullanim: device\r\n");
+        return -1;
+    }
+
+#ifndef DISABLE_SHELL_LOG
+    const modem_config_t *config = modem_config_get();
+    const fw_info_t *image = boot_get_installed_fw_info();
+    const char *gsm_version = gsm_info_get_fw_version();
+
+    SHELL_LOG("Cihaz: %s (tip %u, model %u)\r\n", PRODUCT_TYPE,
+              (unsigned)DEVICE_TYPE, (unsigned)DEVICE_MODEL);
+    SHELL_LOG("Seri numarasi: %lu\r\n", (unsigned long)config->serial_number);
+    show_epoch("Uretim tarihi", config->production_date);
+    SHELL_LOG("RTU firmware: v%u.%u.%u.%u\r\n", (unsigned)VERSION_MAJOR,
+              (unsigned)VERSION_MINOR, (unsigned)VERSION_PATCH, (unsigned)VERSION_EXTRA);
+    SHELL_LOG("RTU Git: %s\r\n", GIT_COMMIT_HASH);
+    if ((image != NULL) && (image->size != 0U))
+    {
+        const char *image_hash = (const char *)image->short_commit_hash;
+        SHELL_LOG("Kurulu imaj: Git %s, CRC 0x%08lX, %lu bayt\r\n",
+                  image_hash[0] != '\0' ? image_hash : "bilinmiyor",
+                  (unsigned long)image->fw_crc, (unsigned long)image->size);
+        if (image->year != 0U)
+        {
+            SHELL_LOG("Imaj derleme tarihi: %04u-%02u-%02u %02u:%02u:%02u\r\n",
+                      (unsigned)image->year, (unsigned)image->month, (unsigned)image->day,
+                      (unsigned)image->hour, (unsigned)image->minute, (unsigned)image->second);
+        }
+        else {
+            SHELL_LOG("Imaj derleme tarihi: bilinmiyor\r\n");
+        }
+        if (image->installation_date != 0U) {
+            show_epoch("Kurulum tarihi", image->installation_date);
+        }
+        else {
+            SHELL_LOG("Kurulum tarihi: bilinmiyor\r\n");
+        }
+    }
+    else {
+        SHELL_LOG("Kurulu imaj bilgisi: yok\r\n");
+        SHELL_LOG("RTU derleme tarihi: %s %s\r\n", __COMPILE_DATE__, __COMPILE_TIME__);
+    }
+    SHELL_LOG("GSM firmware: %s\r\n", gsm_version[0] != '\0' ? gsm_version : "bilinmiyor");
+    SHELL_LOG("Calisma suresi: %lu sn\r\n", (unsigned long)(bsp_get_run_time() / 1000U));
+#endif
+    return 0;
 }
 
 static bool set_number(modem_config_t *config, const char *key, const char *value)
@@ -331,6 +387,13 @@ void config_shell_init(void)
         .extra_help = config_factory_help
     };
     (void)shell_register_command(&command);
+    (void)shell_register_command(&(shell_cmd_t){
+        .cmd = "device",
+        .desc = "Cihaz kimligini ve firmware bilgilerini goster\r\n"
+                "\tdevice",
+        .level = SHELL_LVL_USER,
+        .func = device_command
+    });
 }
 
 /*** end of file ***/
