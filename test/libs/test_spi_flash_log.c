@@ -463,6 +463,42 @@ void test_erase_deferred_until_needed(void)
  * keep every record and continue the numbering - the boot scan must not
  * eagerly erase the oldest sector either.
  */
+/*
+ * L-01: Halka sardiktan sonra head dolu S sektorunun sonundayken S+1
+ * silinir ve ilk yazma tamamlanmadan guc kesilir. Acilistan sonra yeni
+ * kayit yazilmadan log_read_all kalan tum kayitlari birer kez, en eskiden
+ * en yeniye dondurmelidir.
+ */
+void test_power_loss_after_erase_keeps_oldest_sectors(void)
+{
+    sim_reset();
+    ctx_setup(SIM_SECTORS);
+
+    /* 6 sektorluk kayit: s2=292.., s3=438.., s0=584.., s1=730..875. */
+    for (uint32_t i = 0U; i < (6U * EPS); i++)
+    {
+        (void)write_one(i);
+    }
+    check(log_get_write_sector_index(&ctx) == 1U, "L01: head waits at full s1");
+    check(read_all_collect() == (4U * EPS), "L01: full ring before power loss");
+
+    /* head_transition silmeyi yapti, ilk program olmadan guc kesildi. */
+    check(sim_erase_sector(2U * LOG_SECTOR_SIZE) == 0, "L01: s2 erased");
+    reboot_ctx();
+
+    const uint32_t visited = read_all_collect();
+    check(visited == (3U * EPS), "L01: every surviving record is visited");
+    for (uint32_t i = 0U; i < visited; i++)
+    {
+        if (recs[i].seq != ((3U * EPS) + i))
+        {
+            check(false, "L01: records are ordered oldest to newest, once each");
+            return;
+        }
+    }
+    check(payload_matches(recs[0].payload, 3U * EPS), "L01: oldest payload intact");
+}
+
 void test_boot_full_ring_preserves_all(void)
 {
     sim_reset();

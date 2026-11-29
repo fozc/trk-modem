@@ -463,19 +463,12 @@ log_status_t log_read_all(log_ctx_t *ctx, log_visit_fn visit, void *user_ctx) {
         return LOG_ERR_INVALID_PARAM;
     }
 
-    uint32_t next_after_active = (ctx->write_sector_index + 1u) % ctx->sector_count;
-    uint32_t probe_first_empty = 0, probe_off = 0, probe_seq = 0;
-    bool probe_full = false;
-
-    log_status_t st = scan_sector(ctx, next_after_active,
-                                  &probe_first_empty, &probe_off, &probe_seq, &probe_full);
-    if (st != LOG_OK) {
-        return st;
-    }
-
-    bool wrapped = (probe_off != UINT32_MAX);
-    uint32_t start_sector = wrapped ? next_after_active : 0;
-    uint32_t s = start_sector;
+    /* Okuma her zaman aktif sektorden sonraki sektorde baslar ve aktif
+     * sektore kadar bir tur doner. Bos veya yeni silinmis sektorler kayit
+     * uretmez; sirali en eski kayit bu turun icinde dogal olarak once gelir.
+     * Yalniz S+1'e bakan onceki sarma tespiti, S+1 silinip yazilmadan guc
+     * kesildiginde S+2..N-1 sektorlerindeki gecerli kayitlari atliyordu. */
+    uint32_t s = (ctx->write_sector_index + 1u) % ctx->sector_count;
     uint8_t  buf[LOG_MAX_ENTRY_SIZE];
 
     bsp_kick_wdt();
