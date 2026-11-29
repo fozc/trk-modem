@@ -73,6 +73,29 @@ void test_web_accepts_r1_didt_boundaries(void)
     TEST_ASSERT_EQUAL_FLOAT(2200.0F, rf_store_get(0U)->config.di_dt_threshold);
 }
 
+void test_web_rejects_working_mode_before_narrowing_and_preserves_store(void)
+{
+    TEST_ASSERT_TRUE(parse_staged("{\"CalismaModu\":[1]}"));
+    const rf_feeder_t before = *rf_store_get(0U);
+    TEST_ASSERT_EQUAL_UINT8(1U, before.config.operating_mode);
+    TEST_ASSERT_FALSE(parse_staged("{\"CalismaModu\":[256]}"));
+    TEST_ASSERT_EQUAL_MEMORY(&before, rf_store_get(0U), sizeof(before));
+    TEST_ASSERT_TRUE(parse_staged("{\"CalismaModu\":[0]}"));
+    TEST_ASSERT_EQUAL_UINT8(0U, rf_store_get(0U)->config.operating_mode);
+}
+
+void test_web_rejects_invalid_working_mode_on_inactive_feeder(void)
+{
+    rf_feeder_t feeder = *rf_store_get(0U);
+    feeder.in_use = false;
+    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_FALSE(parse_staged("{\"CalismaModu\":[256],\"inUse\":[true]}"));
+    TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
+    TEST_ASSERT_TRUE(parse_staged("{\"CalismaModu\":[1]}"));
+    TEST_ASSERT_FALSE(rf_store_get(0U)->in_use);
+    TEST_ASSERT_EQUAL_UINT8(1U, rf_store_get(0U)->config.operating_mode);
+}
+
 void test_web_rejects_didt_outside_r1_and_preserves_store(void)
 {
     const rf_feeder_t before = *rf_store_get(0U);

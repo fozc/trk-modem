@@ -278,19 +278,6 @@ static bool validate_common_address(uint16_t common_address)
     return true;
 }
 
-/* Validate RF working mode - Operating_Mode (spec R2 section 4.3: {0,1}) */
-static bool validate_working_mode(uint8_t mode)
-{
-    if (mode > 1)
-    {
-        CSLOG_ERR("[VALIDATION] ERROR: Working mode %u invalid (0=threshold, "
-                  "1=di/dt)\r\n",
-                  mode);
-        return false;
-    }
-    return true;
-}
-
 /* Validate RF line frequency - HatFrekansi (spec R2 section 4.2: {50,60}) */
 static bool validate_rf_frequency(uint32_t freq_hz)
 {
@@ -1659,8 +1646,7 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_working_mode((uint8_t)temp_uint[i]))
+                    if (!validate_rf_uint(temp_uint[i], 0U, 1U, "Operating_Mode"))
                     {
                         return false;
                     }
