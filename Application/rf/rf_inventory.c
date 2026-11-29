@@ -120,6 +120,7 @@ static bool persist_move_target(void);
 static void on_move_update_done(scp_cmd_result_t result, const scp_packet_t *response);
 
 static void begin_upload(void);
+static void continue_upload_or_retry(void);
 static bool send_update(void);
 static bool complete_inventory_save(void);
 
@@ -622,7 +623,8 @@ static void begin_upload(void)
     upload_timer_started = false;
 
     CSLOG_WARN("[RF-INV] envanter push basliyor\r\n");
-    rf_inventory_continue();
+    continue_move();
+    continue_upload_or_retry();
 }
 
 bool rf_inventory_is_loaded(void)
@@ -971,14 +973,8 @@ static void continue_epoch_retry(void)
     }
 }
 
-void rf_inventory_continue(void)
+static void continue_upload_or_retry(void)
 {
-    continue_move();
-    if (RF_INVENTORY_DRAINING == inventory_status)
-    {
-        continue_drain();
-        return;
-    }
     if (rf_inventory_is_active() && upload_timer_started &&
         timer_expired(&upload_timer))
     {
@@ -1000,6 +996,17 @@ void rf_inventory_continue(void)
     {
         /* The accepted inventory/command must finish first. */
     }
+}
+
+void rf_inventory_continue(void)
+{
+    continue_move();
+    if (RF_INVENTORY_DRAINING == inventory_status)
+    {
+        continue_drain();
+        return;
+    }
+    continue_upload_or_retry();
 }
 
 void rf_inventory_reset(void)
