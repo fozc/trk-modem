@@ -51,6 +51,16 @@ const rf_feeder_t *rf_store_get(feeder_id_t line_id)
     return NULL;
 }
 static uint32_t relay_on_calls;
+static uint32_t crc_error_count;
+
+static void count_crc_errors(runtime_counter_t id, uint32_t value, int call_count)
+{
+    (void)call_count;
+    if (RUNTIME_MODBUS_CRC_ERRORS == id)
+    {
+        crc_error_count += value;
+    }
+}
 static modbus_configs_t modbus_cfg =
 {
     .device_addr = 1U,
@@ -147,6 +157,32 @@ void setUp(void)
 
 void tearDown(void)
 {
+}
+
+/**
+ * @brief CRC hatasi son Modbus hata kaydini degistirmez, CRC sayacini arttirir.
+ *
+ * Kaynak: PMB-02. modbus_config sikidir; beklenmeyen bir son hata kaydi
+ * (0xF0) testi basarisiz yapar.
+ */
+void test_crc_error_is_counted_but_not_reported_as_last_exception(void)
+{
+    uint8_t frame[8] = {1U, MODBUS_FC_WRITE_SINGLE_REGISTER, 0x27U, 0x12U,
+                        0x00U, 0x01U, 0x00U, 0x00U};
+
+    runtime_stats_add_StopIgnore();
+    runtime_stats_add_StubWithCallback(count_crc_errors);
+    crc_error_count = 0U;
+
+    for (size_t index = 0U; 8U > index; index++)
+    {
+        modbus_process_isr_rx_byte(frame[index]);
+    }
+    fake_tick += 4U;
+    pump();
+
+    TEST_ASSERT_EQUAL_UINT32(1U, crc_error_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, relay_on_calls);
 }
 
 void test_frame_behind_unconsumed_frame_is_dropped_then_retry_works(void)

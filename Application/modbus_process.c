@@ -600,7 +600,11 @@ PROCESS_THREAD(modbus_process, ev, data)
 				uint8_t exc =
 				    libmodbusrtu_modbus_get_last_exception(&s_modbus);
 
-				if (exc != 0U)
+				/* Yalniz cihazin gonderdigi istisnalar kaydedilir. CRC
+				 * isareti (0xF0) yanit gonderilmeyen, baska slave'lere ait
+				 * olabilen bozuk cerceveyi belirtir; hat kalitesi
+				 * RUNTIME_MODBUS_CRC_ERRORS sayacinda izlenir. */
+				if ((exc != 0U) && (exc != MODBUS_EXCEPTION_CRC_ERROR))
 				{
 					modbus_config_set_last_error_code(exc);
 					modbus_config_set_last_error_time(rtc_get_unix_epoch());
