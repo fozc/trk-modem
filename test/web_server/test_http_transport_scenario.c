@@ -84,10 +84,14 @@ void rfwu_on_receive(const uint8_t *data, int length)
 void rfwu_on_disconnect(void)
 {
 }
+/* Sunucunun TX tamponu; RX tamponunun hemen ardindaki alan. */
+static char *server_tx_buffer;
+static int server_tx_buffer_size;
+
 void http_handlers_init(char *buffer, int length)
 {
-    (void)buffer;
-    (void)length;
+    server_tx_buffer = buffer;
+    server_tx_buffer_size = length;
     authenticated = false;
 }
 void http_handlers_reset(void)
@@ -115,9 +119,17 @@ char *http_handlers_get_tx_buffer(int *length)
     *length = (int)sizeof(handler_buffer);
     return handler_buffer;
 }
+/* Isleyicinin gordugu govde: JSON isleyicileri strlen kullanir. */
+static size_t login_body_length;
+static char login_body_head[8];
+
 void handle_post_login(const char *body)
 {
-    (void)body;
+    login_body_length = strlen(body);
+    memset(login_body_head, 0, sizeof(login_body_head));
+    memcpy(login_body_head, body,
+           (login_body_length < (sizeof(login_body_head) - 1U)) ?
+           login_body_length : (sizeof(login_body_head) - 1U));
     http_send_json("{}", 2);
 }
 void handle_post_password(const char *body)
@@ -772,6 +784,54 @@ void handle_get_index_package(void)
 {
     http_send_gzip_package(get_index_html());
 }
+/**
+ * @brief POST govdesi Content-Length'te biter; fazla baytlar karismaz.
+ *
+ * Kaynak: WS-02; isleyiciler govdeyi strlen ile okur.
+ */
+void test_post_body_is_terminated_at_content_length(void)
+{
+    static const char request[] =
+        "POST /auth/login HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}EXTRA";
+
+    reset_test();
+    login_body_length = 0U;
+    http_server_on_receive((const uint8_t *)request, (int)(sizeof(request) - 1U));
+
+    TEST_ASSERT_EQUAL_UINT32(2U, login_body_length);
+    TEST_ASSERT_EQUAL_STRING("{}", login_body_head);
+}
+
+/**
+ * @brief RX tamponunu tam dolduran istekte govde okumasi tampon disina tasmaz.
+ */
+void test_full_rx_buffer_body_stays_within_content_length(void)
+{
+    static char request[HTTP_RX_BUFFER_SIZE];
+    const size_t body_length = 4608U;
+    const size_t header_length = HTTP_RX_BUFFER_SIZE - body_length;
+    static const char start[] =
+        "POST /auth/login HTTP/1.1\r\nContent-Length: 4608\r\nX-Pad: ";
+    static const char header_end[] = "\r\n\r\n";
+    const size_t pad_length = header_length - (sizeof(start) - 1U) - (sizeof(header_end) - 1U);
+
+    memcpy(request, start, sizeof(start) - 1U);
+    memset(request + sizeof(start) - 1U, 'p', pad_length);
+    memcpy(request + sizeof(start) - 1U + pad_length, header_end, sizeof(header_end) - 1U);
+    memset(request + header_length, 'b', body_length);
+
+    reset_test();
+    web_server_init(&transport);
+    /* RX tamponundan sonraki bellek sifir olmayan veri tasir; sonlandirici
+     * olmadan strlen bu alana tasar. */
+    TEST_ASSERT_NOT_NULL(server_tx_buffer);
+    memset(server_tx_buffer, 'T', (size_t)server_tx_buffer_size);
+    login_body_length = 0U;
+    http_server_on_receive((const uint8_t *)request, (int)sizeof(request));
+
+    TEST_ASSERT_EQUAL_UINT32(body_length, login_body_length);
+}
+
 void setUp(void)
 {
 }

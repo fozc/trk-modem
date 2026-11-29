@@ -30,7 +30,7 @@
 
 static struct {
     /* Buffers */
-    char rx_buffer[HTTP_RX_BUFFER_SIZE];
+    char rx_buffer[HTTP_RX_BUFFER_SIZE + 1]; /* +1: govde sonlandiricisi */
     char tx_buffer[HTTP_TX_BUFFER_SIZE];
     int rx_length;
     
@@ -568,6 +568,13 @@ void http_server_on_receive(const uint8_t *data, int length)
         return;
     }
     
+    /* Govde Content-Length'te sonlandirilir: JSON isleyicileri strlen
+     * kullanir. Tamamlanmis istekte header_end + content_length <= rx_length
+     * <= HTTP_RX_BUFFER_SIZE oldugundan indeks tampon icinde kalir; fazla
+     * baytlar govdeye karismaz ve tam dolu tamponda okuma disari tasmaz. */
+    server_state.rx_buffer[server_state.cached_request.header_end_offset +
+                           server_state.cached_request.content_length] = '\0';
+
     /* Update body_length now that all data is received */
     if (server_state.cached_request.content_length > 0) {
         server_state.cached_request.body = server_state.rx_buffer + 
