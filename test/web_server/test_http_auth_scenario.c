@@ -233,6 +233,39 @@ void setUp(void)
     HAL_RNG_GenerateRandomNumber_Stub(hardware_random);
 }
 
+/**
+ * @brief Web idle istisnasi yalniz dogrulanmis baglantiya ve oturum suresine baglidir.
+ *
+ * Kaynak: WS-01; gsm_engine.c web T2 kapatmasini bu fonksiyonla atlar.
+ */
+void test_session_active_follows_authenticated_connection_and_timeout(void)
+{
+    handle_post_login("{\"username\":\"admin\",\"password\":\"admin\"}");
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+    snprintf(query, sizeof(query), "t=%s", handler_state.session_token);
+
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_TRUE(http_handlers_session_active());
+
+    /* Oturum acikken token'siz gelen istek muafiyet almaz. */
+    http_handlers_set_auth_from_token(NULL);
+    TEST_ASSERT_FALSE(http_handlers_session_active());
+    TEST_ASSERT_TRUE(handler_state.session_token[0] != '\0');
+
+    /* Baglanti kapaninca muafiyet biter, oturum korunur. */
+    http_handlers_set_auth_from_token(query);
+    http_handlers_reset();
+    TEST_ASSERT_FALSE(http_handlers_session_active());
+
+    /* Istek gelmeden oturum suresi dolunca muafiyet kendiliginden biter. */
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_TRUE(http_handlers_session_active());
+    test_tick += HTTP_SESSION_TIMEOUT_MS;
+    TEST_ASSERT_TRUE(http_handlers_session_active());
+    test_tick += 1U;
+    TEST_ASSERT_FALSE(http_handlers_session_active());
+}
+
 void test_legacy_admin_password_is_rejected_and_default_password_logs_in(void)
 {
     handle_post_login("{\"username\":\"admin\",\"password\":\"admin60\"}");

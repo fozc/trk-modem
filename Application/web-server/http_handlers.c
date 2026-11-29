@@ -149,7 +149,12 @@ const char *http_handlers_get_query_string(void)
 
 bool http_handlers_session_active(void)
 {
-    return '\0' != handler_state.session_token[0];
+    /* Web idle (T2) istisnasi yalniz son istegi dogrulanmis bu baglantiya
+     * ve oturum suresi icinde verilir. Global token tek basina yeterli
+     * degildir: suresi dolmus oturum veya dogrulanmamis baska bir istemci
+     * tek web soketini suresiz tutabilirdi. */
+    return handler_state.is_authenticated &&
+           ((bsp_get_tick() - handler_state.last_activity_tick) <= HTTP_SESSION_TIMEOUT_MS);
 }
 
 bool http_handlers_is_authenticated(void)
