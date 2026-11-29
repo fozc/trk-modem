@@ -18,6 +18,7 @@ TEST_SOURCE_FILE("json.c")
 #include "mock_modbus_config.h"
 #include "mock_modbus_process.h"
 #include "mock_modem_config.h"
+#include "xprintf.h"
 #include <string.h>
 
 TEST_SOURCE_FILE("json_config.c")
@@ -110,6 +111,79 @@ void test_web_rejects_invalid_trip_mode_regardless_of_activation_order(void)
     TEST_ASSERT_EQUAL_UINT8(1U, rf_store_get(0U)->config.trip_mode);
     TEST_ASSERT_TRUE(parse_staged("{\"inUse\":[true],\"TripMode\":[0]}"));
     TEST_ASSERT_EQUAL_UINT8(0U, rf_store_get(0U)->config.trip_mode);
+}
+
+void test_web_rejects_invalid_clp_enabled_on_inactive_feeder(void)
+{
+    rf_feeder_t feeder = *rf_store_get(0U);
+    feeder.in_use = false;
+    feeder.config.clp_enabled = 1U;
+    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+
+    TEST_ASSERT_FALSE(parse_staged("{\"ClpEnabled\":[256]}"));
+    TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
+    TEST_ASSERT_FALSE(parse_staged("{\"ClpEnabled\":[256],\"inUse\":[true]}"));
+    TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
+
+    TEST_ASSERT_TRUE(parse_staged("{\"ClpEnabled\":[0]}"));
+    TEST_ASSERT_EQUAL_UINT8(0U, rf_store_get(0U)->config.clp_enabled);
+    TEST_ASSERT_TRUE(parse_staged("{\"inUse\":[true],\"ClpEnabled\":[1]}"));
+    TEST_ASSERT_TRUE(rf_store_get(0U)->in_use);
+    TEST_ASSERT_EQUAL_UINT8(1U, rf_store_get(0U)->config.clp_enabled);
+}
+
+void test_web_rejects_values_that_do_not_fit_in_inactive_rf_fields(void)
+{
+    static const struct
+    {
+        const char *field;
+        uint32_t value;
+    } cases[] = {
+        {"SetEdilebilirAcmaArizaSayisi", 259U},
+        {"OluHatAkimiDogrulamaSuresi", 65636U},
+        {"YenilenmeSifirlamaSuresi", 65596U},
+        {"HatFrekansi", 306U},
+        {"ThresholdMs", 65636U},
+        {"TMemDeadSec", 65636U},
+        {"InrushTimerMs", 65586U},
+        {"SyncTripDelayMs", 65536U},
+        {"TripPulseDurationMs", 65586U},
+        {"Inrush100HzRatio", 286U},
+        {"ClpDurationMs", 70536U},
+    };
+    rf_feeder_t feeder = *rf_store_get(0U);
+    feeder.in_use = false;
+    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+
+    for (size_t index = 0U; index < sizeof(cases) / sizeof(cases[0]); index++)
+    {
+        char json[96];
+        const char *field = cases[index].field;
+        const uint32_t value = cases[index].value;
+        (void)xsnprintf(json, sizeof(json), "{\"%s\":[%lu]}", field, (unsigned long)value);
+        TEST_ASSERT_FALSE_MESSAGE(parse_staged(json), field);
+        TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
+        (void)xsnprintf(json, sizeof(json), "{\"%s\":[%lu],\"inUse\":[true]}", field, (unsigned long)value);
+        TEST_ASSERT_FALSE_MESSAGE(parse_staged(json), field);
+        TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
+        (void)xsnprintf(json, sizeof(json), "{\"inUse\":[true],\"%s\":[%lu]}", field, (unsigned long)value);
+        TEST_ASSERT_FALSE_MESSAGE(parse_staged(json), field);
+        TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
+    }
+}
+
+void test_web_preserves_inactive_rf_values_that_fit_the_storage_type(void)
+{
+    rf_feeder_t feeder = *rf_store_get(0U);
+    feeder.in_use = false;
+    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(parse_staged("{\"HatFrekansi\":[0],\"ThresholdMs\":[0]}"));
+    TEST_ASSERT_EQUAL_UINT8(0U, rf_store_get(0U)->config.line_frequency);
+    TEST_ASSERT_EQUAL_UINT16(0U, rf_store_get(0U)->config.threshold_ms);
+    TEST_ASSERT_FALSE(parse_staged("{\"inUse\":[true]}"));
+    TEST_ASSERT_FALSE(rf_store_get(0U)->in_use);
+    TEST_ASSERT_TRUE(parse_staged("{\"HatFrekansi\":[50],\"ThresholdMs\":[100],\"inUse\":[true]}"));
+    TEST_ASSERT_TRUE(rf_store_get(0U)->in_use);
 }
 
 void test_web_rejects_didt_outside_r1_and_preserves_store(void)

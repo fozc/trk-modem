@@ -317,22 +317,6 @@ static bool validate_rf_uint(uint32_t value, uint32_t min, uint32_t max,
     return true;
 }
 
-/* Validate discrete RF uint set (e.g. Trip_Mode {0,1}, CLP {0,1}) */
-static bool validate_rf_uint_set(uint32_t value, const uint32_t *allowed,
-                                 int count, const char *name)
-{
-    for (int i = 0; i < count; i++)
-    {
-        if (value == allowed[i])
-        {
-            return true;
-        }
-    }
-    CSLOG_ERR("[VALIDATION] ERROR: %s %u not one of allowed values\r\n", name,
-              value);
-    return false;
-}
-
 /* Validate timeout values (general) */
 static bool validate_timeout(uint32_t timeout_sec, uint32_t min_sec,
                              uint32_t max_sec, const char *name)
@@ -1718,8 +1702,9 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 1U, 4U, "Set_Count"))
+                    if ((temp_uint[i] > UINT8_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 1U, 4U, "Set_Count")))
                     {
                         return false;
                     }
@@ -1790,9 +1775,10 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 80U, 200U,
-                                          "Dead_Line_Verify_ms"))
+                    if ((temp_uint[i] > UINT16_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 80U, 200U,
+                                           "Dead_Line_Verify_ms")))
                     {
                         return false;
                     }
@@ -1815,9 +1801,10 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 10U, 300U,
-                                          "T_Reclaim_Sec"))
+                    if ((temp_uint[i] > UINT16_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 10U, 300U,
+                                           "T_Reclaim_Sec")))
                     {
                         return false;
                     }
@@ -1839,8 +1826,9 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_frequency(temp_uint[i]))
+                    if ((temp_uint[i] > UINT8_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_frequency(temp_uint[i])))
                     {
                         return false;
                     }
@@ -1885,9 +1873,10 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 20U, 140U,
-                                          "Threshold_ms"))
+                    if ((temp_uint[i] > UINT16_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 20U, 140U,
+                                           "Threshold_ms")))
                     {
                         return false;
                     }
@@ -1909,9 +1898,10 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 30U, 600U,
-                                          "T_Mem_Dead_Sec"))
+                    if ((temp_uint[i] > UINT16_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 30U, 600U,
+                                           "T_Mem_Dead_Sec")))
                     {
                         return false;
                     }
@@ -1933,9 +1923,10 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 20U, 80U,
-                                          "Inrush_Timer_ms"))
+                    if ((temp_uint[i] > UINT16_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 20U, 80U,
+                                           "Inrush_Timer_ms")))
                     {
                         return false;
                     }
@@ -1981,9 +1972,10 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 0U, 100U,
-                                          "Sync_Trip_Delay_ms"))
+                    if ((temp_uint[i] > UINT16_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 0U, 100U,
+                                           "Sync_Trip_Delay_ms")))
                     {
                         return false;
                     }
@@ -2006,9 +1998,10 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 20U, 120U,
-                                          "Trip_Pulse_Duration_ms"))
+                    if ((temp_uint[i] > UINT16_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 20U, 120U,
+                                           "Trip_Pulse_Duration_ms")))
                     {
                         return false;
                     }
@@ -2052,9 +2045,10 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 10U, 40U,
-                                          "Inrush_100Hz_Ratio"))
+                    if ((temp_uint[i] > UINT8_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 10U, 40U,
+                                           "Inrush_100Hz_Ratio")))
                     {
                         return false;
                     }
@@ -2076,10 +2070,7 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    const uint32_t allowed[2] = {0U, 1U};
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint_set(temp_uint[i], allowed, 2,
-                                              "CLP_Enabled"))
+                    if (!validate_rf_uint(temp_uint[i], 0U, 1U, "CLP_Enabled"))
                     {
                         return false;
                     }
@@ -2125,9 +2116,10 @@ static bool parse_rf_config_internal(config_reader_t *str,
             {
                 if (configs[i])
                 {
-                    if (configs[i]->in_use &&
-                        !validate_rf_uint(temp_uint[i], 100U, 12000U,
-                                          "CLP_Duration_MS"))
+                    if ((temp_uint[i] > UINT16_MAX) ||
+                        (configs[i]->in_use &&
+                         !validate_rf_uint(temp_uint[i], 100U, 12000U,
+                                           "CLP_Duration_MS")))
                     {
                         return false;
                     }
