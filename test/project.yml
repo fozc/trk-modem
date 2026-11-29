@@ -316,6 +316,8 @@
         - -O2
       test_app_ipc_scenario:
         - -Isupport/app_ipc
+        - -include
+        - support/shell_log_enabled.h
       test_stack_monitor:
         - -Isupport/stack_monitor
       test_iec104_ack_delivery_scenario:

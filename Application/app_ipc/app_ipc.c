@@ -5,7 +5,8 @@
  * bootloader via a dedicated SPI flash sector.
  *
  *  Created on: Apr 30, 2026
- *      Author: fatih.ozcan
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
  */
 
 #include "app_ipc.h"
@@ -216,47 +217,49 @@ int app_ipc_request_stay_in_bootloader(bool do_reset)
 /*  Shell command                                                     */
 /* ------------------------------------------------------------------ */
 
+/* Komut yanitlari SHELL_LOG ile yazilir: konsol logu kapaliyken de USB ve
+ * web terminalinde gorunur. */
 static int boot_shell_handler(int argc, char *argv[])
 {
     if (argc < 2)
     {
-        CSLOG("Usage: boot <stay|update|status>\r\n");
+        SHELL_LOG("Usage: boot <stay|update|status>\r\n");
         return -1;
     }
 
     if (strcmp(argv[1], "stay") == 0)
     {
-        CSLOG("[BOOT] Requesting stay in bootloader...\r\n");
+        SHELL_LOG("[BOOT] Requesting stay in bootloader...\r\n");
         int ret = app_ipc_request_stay_in_bootloader(true);
         if (ret != APP_IPC_OK)
         {
-            CSLOG_ERR("[BOOT] IPC write failed! err=%d\r\n", ret);
+            SHELL_CLOG(XCOLOR_RED, "[BOOT] IPC write failed! err=%d\r\n", ret);
         }
         return ret;
     }
 
     if (strcmp(argv[1], "update") == 0)
     {
-        CSLOG("[BOOT] Requesting firmware update...\r\n");
+        SHELL_LOG("[BOOT] Requesting firmware update...\r\n");
         elog_log_fw_update(ELOG_FW_SRC_BOOT_CMD, ELOG_FW_RESULT_START, 0U);
         /* Deliberately unbound (0/0): the operator's intent is "install
          * whatever is in the download section" (BL-21 legacy semantics). */
         int ret = app_ipc_request_update(0U, 0U, true);
         if (ret != APP_IPC_OK)
         {
-            CSLOG_ERR("[BOOT] IPC write failed! err=%d\r\n", ret);
+            SHELL_CLOG(XCOLOR_RED, "[BOOT] IPC write failed! err=%d\r\n", ret);
         }
         return ret;
     }
 
     if (strcmp(argv[1], "status") == 0)
     {
-        CSLOG("[BOOT] Firmware approved: %s\r\n",
-              app_ipc_is_firmware_approved() ? "YES" : "NO");
+        SHELL_LOG("[BOOT] Firmware approved: %s\r\n",
+                  app_ipc_is_firmware_approved() ? "YES" : "NO");
         return 0;
     }
 
-    CSLOG("Unknown argument: %s\r\n", argv[1]);
+    SHELL_LOG("Unknown argument: %s\r\n", argv[1]);
     return -1;
 }
 

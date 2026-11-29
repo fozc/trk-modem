@@ -22,6 +22,7 @@
 
 TEST_SOURCE_FILE("efw.c")
 TEST_SOURCE_FILE("crc32.c")
+TEST_SOURCE_FILE("xprintf.c")
 
 static boot_ipc_t stored;
 static efw_header_t image;
@@ -116,6 +117,7 @@ void setUp(void)
     (void)memset(&stored, 0, sizeof(stored));
     (void)memset(&image, 0, sizeof(image));
     (void)memset(&installed, 0, sizeof(installed));
+    shell_putchr_Ignore();
     reset_count = 0U;
     barrier_count = 0U;
     flash_stage = 0U;
@@ -287,6 +289,45 @@ void test_shell_registration_status_and_bad_input_never_write_or_reset(void)
     TEST_ASSERT_EQUAL_INT(0, command.func(2, status_args));
     TEST_ASSERT_EQUAL_UINT8(0U, flash_stage);
     TEST_ASSERT_EQUAL_UINT32(0U, reset_count);
+}
+
+/* Shell yanitlarini yakalar; SHELL_LOG bu yazici uzerinden gider. */
+static char shell_output[256];
+static size_t shell_output_length;
+
+static void capture_shell(int chr, int call_count)
+{
+    (void)call_count;
+    if (shell_output_length + 1U < sizeof(shell_output))
+    {
+        shell_output[shell_output_length++] = (char)chr;
+        shell_output[shell_output_length] = '\0';
+    }
+}
+
+/**
+ * @brief boot yanitlari ve IPC hatasi shell terminaline yazilir.
+ *
+ * Kaynak: SBI-05; CSLOG ciktisi konsol logu kapaliyken gorunmuyordu.
+ */
+void test_shell_responses_reach_terminal(void)
+{
+    shell_register_command_StubWithCallback(register_command);
+    shell_putchr_StubWithCallback(capture_shell);
+    app_ipc_init();
+    char *status_args[] = {"boot", "status"};
+    char *stay_args[] = {"boot", "stay"};
+
+    shell_output_length = 0U;
+    shell_output[0] = '\0';
+    TEST_ASSERT_EQUAL_INT(0, command.func(2, status_args));
+    TEST_ASSERT_NOT_NULL(strstr(shell_output, "Firmware approved"));
+
+    shell_output_length = 0U;
+    shell_output[0] = '\0';
+    erase_result = -1;
+    TEST_ASSERT_EQUAL_INT(APP_IPC_ERR_ERASE, command.func(2, stay_args));
+    TEST_ASSERT_NOT_NULL(strstr(shell_output, "IPC write failed"));
 }
 
 void test_shell_update_and_stay_propagate_flash_failure_without_reset(void)
