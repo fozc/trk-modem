@@ -832,6 +832,49 @@ void test_full_rx_buffer_body_stays_within_content_length(void)
     TEST_ASSERT_EQUAL_UINT32(body_length, login_body_length);
 }
 
+/**
+ * @brief RX tamponunu asan istek 413 alir, baglanti kapanir ve kalan veri atilir.
+ *
+ * Kaynak: WS-03; onceden istek yanitsiz atiliyor ve baglanti acik kaliyordu.
+ */
+void test_oversized_request_gets_413_and_connection_closes(void)
+{
+    static char first[4000];
+    static char second[2000];
+    static const char start[] =
+        "POST /auth/login HTTP/1.1\r\nContent-Length: 4608\r\nX-Pad: ";
+    static const char later[] =
+        "POST /auth/login HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}";
+
+    memset(first, 'p', sizeof(first));
+    memcpy(first, start, sizeof(start) - 1U);
+    memset(second, 'b', sizeof(second));
+
+    reset_test();
+    login_body_length = 0U;
+    http_server_on_receive((const uint8_t *)first, (int)sizeof(first));
+    http_server_on_receive((const uint8_t *)second, (int)sizeof(second));
+
+    /* Ayni baglantida gelen sonraki veri yeni istek sayilmaz. */
+    http_server_on_receive((const uint8_t *)later, (int)(sizeof(later) - 1U));
+    TEST_ASSERT_EQUAL_UINT32(0U, login_body_length);
+
+    /* Yanit modem kuyruguna iner, gonderilir ve baglanti kapanir. */
+    for (size_t step = 0U; (step < 4U) && (0U == tx_pending); step++)
+    {
+        gsm_http_server_process();
+    }
+    TEST_ASSERT_TRUE(0U != tx_pending);
+    complete_tx();
+    for (size_t step = 0U; (step < 4U) && (0U == close_count); step++)
+    {
+        gsm_http_server_process();
+    }
+
+    TEST_ASSERT_NOT_NULL(strstr(wire, "413"));
+    TEST_ASSERT_EQUAL_UINT32(1U, close_count);
+}
+
 void setUp(void)
 {
 }

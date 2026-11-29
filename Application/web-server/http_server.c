@@ -41,6 +41,10 @@ static struct {
     /* Cached parsed request (to avoid re-parsing modified buffer) */
     http_request_t cached_request;
     bool request_parsed;
+
+    /* Tampona sigmayan istekten sonra baglanti kapanana kadar gelen veri
+     * atilir; istegin kalan parcalari yeni istek sayilmaz. */
+    bool discard_until_close;
 } server_state;
 
 
@@ -482,6 +486,7 @@ static void reset_server_state(void)
     /* Clear cached request */
     memset(&server_state.cached_request, 0, sizeof(server_state.cached_request));
     server_state.request_parsed = false;
+    server_state.discard_until_close = false;
 }
 
 void http_server_reset(void)
@@ -511,10 +516,20 @@ void http_server_on_receive(const uint8_t *data, int length)
         return;  /* Invalid input */
     }
     
+    if (server_state.discard_until_close) {
+        return;  /* 413 sent; drop the rest until the connection closes */
+    }
+
     /* Check for buffer overflow */
     if (server_state.rx_length + length > HTTP_RX_BUFFER_SIZE) {
-        /* Buffer would overflow - reset and discard */
+        /* Istek tampona sigmiyor: istemciye 413 bildirilir ve yanittan sonra
+         * baglanti kapatilir. Aksi halde istemci zaman asimina kadar bekler
+         * ve kalan parcalar yeni istek gibi islenirdi. */
+        CCSLOG(XCOLOR_RED, "[HTTP] Request exceeds RX buffer - 413 and close\r\n");
         reset_server_state();
+        server_state.discard_until_close = true;
+        http_send_error(413, "Payload Too Large");
+        gsm_http_server_close_after_response();
         return;
     }
     
