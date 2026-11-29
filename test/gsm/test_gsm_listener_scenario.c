@@ -460,28 +460,132 @@ void test_data_check_timer_set_before_wrap_fires_after_wrap(void)
     TEST_ASSERT_EQUAL(GSM_LS_CHECK_SOCKET_INFO, ctx->state);
 }
 
-void test_socket_info_errors_release_pending_tx_and_query_socket_status(void)
+void test_iec104_socket_info_errors_close_socket_before_releasing_pending_tx(void)
+{
+    gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_IEC104];
+    ctx->state = GSM_LS_CHECK_SOCKET_INFO;
+    ctx->phase = GSM_INIT_PHASE_SEND;
+    tx_direction = GSM_TX_DIR_IEC104_SOCKET;
+    gsm_get_tx_state_IgnoreAndReturn(GSM_TX_FIRED);
+
+    for (uint8_t attempt = 0U; attempt < 11U; attempt++)
+    {
+        gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_IEC104_LISTENER_SOCKET_INFO, true);
+        gsm_listener_iec104_process();
+        gsm_engine_get_query_res_ExpectAndReturn(GSM_ERROR);
+        gsm_listener_iec104_process();
+    }
+
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_CLOSE_IEC104_LISTENER_SOCKET, true);
+    gsm_listener_iec104_process();
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_RESPONSE_OK);
+    gsm_set_tx_error_Expect();
+    gsm_set_tx_state_Expect(GSM_TX_READY);
+    gsm_listener_set_no_carrier_Expect(GSM_LISTENER_IEC104, 0U);
+    gsm_listener_set_rx_available_Expect(GSM_LISTENER_IEC104, 0U);
+    gsm_listener_request_close_socket_clear_Expect(GSM_LISTENER_IEC104);
+    iec104_process_socket_closed_cb_Expect();
+    gsm_reset_iec104_session_info_Expect();
+    led_driver_set_iec104_mode_Expect(LED_LISTENER_OFF);
+    gsm_listener_iec104_process();
+    TEST_ASSERT_EQUAL_UINT8(GSM_LS_CHECK_NET, ctx->state);
+}
+
+void test_socket_info_failure_preserves_another_listeners_pending_tx(void)
+{
+    gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_WEB];
+    ctx->state = GSM_LS_CHECK_SOCKET_INFO;
+    ctx->phase = GSM_INIT_PHASE_WAIT_RESPONSE;
+    ctx->tcp_ack_timer = 10U;
+    tx_direction = GSM_TX_DIR_IEC104_SOCKET;
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_ERROR);
+    gsm_listener_web_process();
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_LISTENER_SOCKET_STATUS, true);
+    gsm_listener_web_process();
+}
+
+void test_tcp_ack_retry_limit_closes_socket_with_pending_tx(void)
 {
     gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_WEB];
     ctx->state = GSM_LS_CHECK_SOCKET_INFO;
     ctx->phase = GSM_INIT_PHASE_SEND;
+    ctx->ack_waiting = GSM_LS_ACK_THRESHOLD_BYTES + 1U;
     tx_direction = GSM_TX_DIR_LISTENER_SOCKET;
+    gsm_get_tx_state_IgnoreAndReturn(GSM_TX_FIRED);
 
-    for (uint8_t attempt = 0U; attempt < 11U; attempt++)
+    for (uint8_t attempt = 0U; attempt < 31U; attempt++)
     {
         gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_LISTENER_SOCKET_INFO, true);
         gsm_listener_web_process();
-        gsm_engine_get_query_res_ExpectAndReturn(GSM_ERROR);
-        if (attempt == 10U)
-        {
-            gsm_set_tx_error_Expect();
-            gsm_set_tx_state_Expect(GSM_TX_READY);
-        }
+        gsm_engine_get_query_res_ExpectAndReturn(GSM_RESPONSE_OK);
         gsm_listener_web_process();
     }
 
-    gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_LISTENER_SOCKET_STATUS, true);
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_CLOSE_LISTENER_SOCKET, true);
     gsm_listener_web_process();
+}
+
+/**
+ * @brief Istem ERROR donerse bekleyen IEC104 cercevesi birakilmadan soket kapatilir.
+ *
+ * Kaynak: cihaz testi 2026-11-29; #SSENDEXT=3 ERROR sonrasi oturum surdu,
+ * master N(S)=6 beklerken N(S)=10 aldi.
+ */
+void test_prompt_error_closes_socket_before_releasing_pending_tx(void)
+{
+    gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_IEC104];
+    ctx->state = GSM_LS_DATA_MODE;
+    ctx->phase = GSM_INIT_PHASE_WAIT_RESPONSE;
+    tx_direction = GSM_TX_DIR_IEC104_SOCKET;
+    gsm_get_tx_state_IgnoreAndReturn(GSM_TX_FIRED);
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_ERROR);
+    gsm_listener_iec104_process();
+    TEST_ASSERT_EQUAL_UINT8(GSM_LS_CLOSE_SOCKET, ctx->state);
+
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_CLOSE_IEC104_LISTENER_SOCKET, true);
+    gsm_listener_iec104_process();
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_RESPONSE_OK);
+    gsm_set_tx_error_Expect();
+    gsm_set_tx_state_Expect(GSM_TX_READY);
+    gsm_listener_set_no_carrier_Expect(GSM_LISTENER_IEC104, 0U);
+    gsm_listener_set_rx_available_Expect(GSM_LISTENER_IEC104, 0U);
+    gsm_listener_request_close_socket_clear_Expect(GSM_LISTENER_IEC104);
+    iec104_process_socket_closed_cb_Expect();
+    gsm_reset_iec104_session_info_Expect();
+    led_driver_set_iec104_mode_Expect(LED_LISTENER_OFF);
+    gsm_listener_iec104_process();
+    TEST_ASSERT_EQUAL_UINT8(GSM_LS_CHECK_NET, ctx->state);
+}
+
+/**
+ * @brief Karsi taraf kapattiktan sonra #SH ERROR modemi resetlemez.
+ *
+ * Kaynak: cihaz testi 2026-11-29; NO CARRIER:3,1 sonrasi AT#SH=3 ERROR
+ * dondu, ardindan #SS: 3,0 kapanisi dogruladi.
+ */
+void test_sh_error_after_peer_close_with_pending_tx_confirms_close_without_reset(void)
+{
+    gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_IEC104];
+    ctx->state = GSM_LS_CLOSE_SOCKET;
+    ctx->phase = GSM_INIT_PHASE_WAIT_RESPONSE;
+    carrier_lost = 1U;
+    tx_direction = GSM_TX_DIR_IEC104_SOCKET;
+    gsm_get_tx_state_IgnoreAndReturn(GSM_TX_FIRED);
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_ERROR);
+    gsm_listener_iec104_process();
+    TEST_ASSERT_EQUAL_UINT8(GSM_LS_CHECK_SOCKET, ctx->state);
+}
+
+void test_close_timeout_with_pending_tx_recovers_modem(void)
+{
+    gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_IEC104];
+    ctx->state = GSM_LS_CLOSE_SOCKET;
+    ctx->phase = GSM_INIT_PHASE_WAIT_RESPONSE;
+    tx_direction = GSM_TX_DIR_IEC104_SOCKET;
+    gsm_get_tx_state_IgnoreAndReturn(GSM_TX_FIRED);
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_TIMEOUT);
+    gsm_reset_process_old_Expect();
+    gsm_listener_iec104_process();
 }
 
 /*** end of file ***/

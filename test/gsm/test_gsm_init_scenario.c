@@ -162,6 +162,28 @@ void test_enhrst_timeout_probes_modem_after_boot_before_another_reset(void)
     TEST_ASSERT_EQUAL_UINT8(GSM_SOFT_INIT, gsm_get_init_state());
 }
 
+/**
+ * @brief #ENHRST sonrasi soft init akis kontrolunu kapatarak baslar.
+ *
+ * Kaynak: cihaz testi 2026-11-29; GSM reseti sonrasi +IFC: 2,2 kaldi ve
+ * #SSENDEXT istemi gelmedi. Soft init AT&K0 adimini atliyordu.
+ */
+void test_soft_init_after_enhrst_disables_flow_control_first(void)
+{
+    gsm_load_common_init_vector();
+    gsm_set_init_state(GSM_SOFT_INIT);
+    led_driver_set_gsm_mode_Expect(LED_GSM_OFF);
+    gsm_info_init_Expect();
+    gsm_listener_set_no_carrier_Expect(GSM_LISTENER_WEB, 0U);
+    at_engine_clear_buff_Expect();
+    gsm_get_main_state_IgnoreAndReturn(GSM_COMMON_INIT_MODE);
+    gsm_init_old();
+    TEST_ASSERT_EQUAL_UINT8(GSM_DISABLE_FLOW_CNTRL, gsm_get_init_state());
+
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_SET_FLOW_CONTROL, 1U);
+    gsm_init_old();
+}
+
 void test_reset_ladder_waits_for_modem_nvm_before_enhrst(void)
 {
     gsm.reboot_counter = 0U;

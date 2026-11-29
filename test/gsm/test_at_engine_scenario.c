@@ -312,7 +312,7 @@ void test_at_data_mode_preserves_binary_bytes(void)
     TEST_ASSERT_EQUAL_UINT16(sizeof(payload), transmitted_len);
 }
 
-void test_payload_timeout_sends_binary_payload_twice_and_ignores_late_ok(void)
+void test_payload_timeout_does_not_send_again_and_ignores_late_ok(void)
 {
     const uint8_t payload[] = {0U, 0x1AU, 0xFFU};
     TEST_ASSERT_TRUE(at_engine_send_data(payload, sizeof(payload), 1000U));
@@ -321,16 +321,30 @@ void test_payload_timeout_sends_binary_payload_twice_and_ignores_late_ok(void)
     now += 1000U;
     (void)at_engine_process();
     (void)at_engine_process();
-    TEST_ASSERT_EQUAL_UINT32(2U, dma_calls);
-    TEST_ASSERT_EQUAL_MEMORY(payload, transmitted, sizeof(payload));
-    at_engine_dma_tx_complete_callback();
-    now += 1000U;
-    (void)at_engine_process();
-    (void)at_engine_process();
     TEST_ASSERT_EQUAL(AT_ENGINE_RESULT_TIMEOUT, at_engine_get_result());
     receive_bytes("\r\nOK\r\n", 6U);
     TEST_ASSERT_EQUAL(AT_ENGINE_RESULT_TIMEOUT, at_engine_get_result());
+    TEST_ASSERT_EQUAL_UINT32(1U, dma_calls);
+}
+
+void test_payload_dma_start_rejection_allows_one_retry(void)
+{
+    const uint8_t payload[] = {1U, 2U, 3U};
+    dma_result = HAL_BUSY;
+    TEST_ASSERT_TRUE(at_engine_send_data(payload, sizeof(payload), 1000U));
+    (void)at_engine_process();
+    TEST_ASSERT_TRUE(at_engine_is_tx_done());
+    TEST_ASSERT_EQUAL_UINT32(1U, dma_calls);
+
+    dma_result = HAL_OK;
+    now += 1000U;
+    (void)at_engine_process();
+    (void)at_engine_process();
     TEST_ASSERT_EQUAL_UINT32(2U, dma_calls);
+    TEST_ASSERT_EQUAL_MEMORY(payload, transmitted, sizeof(payload));
+    at_engine_dma_tx_complete_callback();
+    receive_bytes("\r\nOK\r\n", 6U);
+    TEST_ASSERT_EQUAL(AT_ENGINE_RESULT_OK, at_engine_get_result());
 }
 
 void test_complete_buffered_response_wins_over_timeout_boundary(void)
@@ -821,7 +835,7 @@ void test_data_diagnostics_report_completion_time_and_preserve_payload_redaction
     TEST_ASSERT_NULL(strstr(diagnostic_log, "PRIVATE_DATA"));
 }
 
-void test_data_timeout_reports_second_attempt_after_uart_completion(void)
+void test_data_timeout_reports_single_attempt_after_uart_completion(void)
 {
     const uint8_t payload[] = {1U, 2U, 3U};
     diagnostic_log_level = GSM_LOG_VERBOSE;
@@ -831,18 +845,13 @@ void test_data_timeout_reports_second_attempt_after_uart_completion(void)
     now = 1100U;
     (void)at_engine_process();
     (void)at_engine_process();
-    TEST_ASSERT_EQUAL_UINT32(2U, dma_calls);
-    TEST_ASSERT_EQUAL_MEMORY(payload, transmitted, sizeof(payload));
-    at_engine_dma_tx_complete_callback();
-    now = 2100U;
-    (void)at_engine_process();
-    (void)at_engine_process();
+    TEST_ASSERT_EQUAL_UINT32(1U, dma_calls);
     TEST_ASSERT_EQUAL(AT_ENGINE_RESULT_TIMEOUT, at_engine_get_result());
-    TEST_ASSERT_NOT_NULL(strstr(diagnostic_log, "TIMEOUT id=1 attempt=2"));
-    TEST_ASSERT_NOT_NULL(strstr(diagnostic_log, "tc=2 tc_tick=1100 busy=0"));
+    TEST_ASSERT_NOT_NULL(strstr(diagnostic_log, "TIMEOUT id=1 attempt=1"));
+    TEST_ASSERT_NOT_NULL(strstr(diagnostic_log, "tc=1 tc_tick=100 busy=0"));
 }
 
-void test_data_retry_waits_for_previous_dma_abort_before_starting_second_dma(void)
+void test_payload_timeout_with_missing_dma_completion_is_aborted_on_reset(void)
 {
     const uint8_t payload[] = {1U, 2U, 3U};
     TEST_ASSERT_TRUE(at_engine_send_data(payload, sizeof(payload), 1000U));
@@ -852,17 +861,10 @@ void test_data_retry_waits_for_previous_dma_abort_before_starting_second_dma(voi
     (void)at_engine_process();
     TEST_ASSERT_EQUAL_UINT32(1U, dma_calls);
     TEST_ASSERT_FALSE(at_engine_is_tx_done());
-    now = 100U + AT_ENGINE_TX_TIMEOUT_MS;
-    (void)at_engine_process();
-    TEST_ASSERT_EQUAL_UINT32(2U, dma_calls);
-    TEST_ASSERT_EQUAL_UINT32(1U, abort_calls);
-    now += 1000U;
-    (void)at_engine_process();
-    (void)at_engine_process();
     TEST_ASSERT_EQUAL(AT_ENGINE_RESULT_TIMEOUT, at_engine_get_result());
     at_engine_reset();
     TEST_ASSERT_TRUE(at_engine_is_tx_done());
-    TEST_ASSERT_EQUAL_UINT32(2U, abort_calls);
+    TEST_ASSERT_EQUAL_UINT32(1U, abort_calls);
 }
 /*** end of file ***/
 

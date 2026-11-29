@@ -147,7 +147,7 @@ void at_engine_uart_rx_error(uint32_t errors)
     }
 }
 
-void at_engine_send_with_dma(const uint8_t *p_data, uint16_t len)
+static bool at_engine_send_with_dma(const uint8_t *p_data, uint16_t len)
 {
 	extern UART_HandleTypeDef huart1;
 	/* Set flag BEFORE starting DMA to avoid race with the TC interrupt:
@@ -165,6 +165,7 @@ void at_engine_send_with_dma(const uint8_t *p_data, uint16_t len)
     {
         log_uart_diagnostics((res == HAL_OK) ? "TX_ACCEPTED" : "TX_REJECTED");
     }
+    return res == HAL_OK;
 }
 
 void at_engine_init(void)
@@ -319,24 +320,26 @@ static void at_engine_send_process(void)
 		}
 	}
 
+	at_engine.retry_count--;
 	if(at_engine.is_data_mode)
 	{
         /* Record metadata only; never log payload bytes. */
         data_tx_attempt++;
-		at_engine_send_with_dma(at_engine.data_ptr, at_engine.data_len);
-		//send_at_command(at_engine.cmd, at_engine.cmd_len);
+        if (at_engine_send_with_dma(at_engine.data_ptr, at_engine.data_len)) {
+            /* #SSENDEXT istemi bir payload kabul eder. Onay kaybolursa veri tekrar gonderilmez. */
+            at_engine.retry_count = 0U;
+        }
 	}
 	else
 	{
 		CCSLOG(XCOLOR_GREEN, "AT TX> %.*s\r\n",
 		       (int)at_engine.cmd_len, at_engine.cmd);
 
-		at_engine_send_with_dma(at_engine.cmd, at_engine.cmd_len);
+		(void)at_engine_send_with_dma(at_engine.cmd, at_engine.cmd_len);
 		//send_at_command(at_engine.cmd, at_engine.cmd_len);
 	}
 
 	at_engine.send_time = bsp_get_tick();
-	at_engine.retry_count--;
 	at_engine.response_buffer_len = 0U; /* Clear buffer for fresh response */
 	at_engine.binary_bytes_remaining = 0U; /* Exit any residual binary SRECV mode */
 	at_engine.srecv_payload_start = 0U;

@@ -149,6 +149,11 @@ static inline void ls_set_state(gsm_listener_ctx_t *ctx, uint8_t new_state)
 	ctx->phase = GSM_INIT_PHASE_SEND;
 }
 
+static bool listener_has_pending_tx(const gsm_listener_cfg_t *cfg)
+{
+    return (gsm_get_tx_direction() == cfg->tx_direction) && (gsm_get_tx_state() == GSM_TX_FIRED);
+}
+
 /* The shared TX slot may belong to the other listener. */
 static void cancel_listener_tx(const gsm_listener_cfg_t *cfg)
 {
@@ -305,8 +310,7 @@ static void handle_check_socket_info(const gsm_listener_cfg_t *p_cfg,
 				break;
 			}
 #endif
-			if (gsm_get_tx_state()    == GSM_TX_FIRED
-			    && gsm_get_tx_direction() == p_cfg->tx_direction)
+			if (listener_has_pending_tx(p_cfg))
 			{
 				if (ctx->ack_waiting <= GSM_LS_ACK_THRESHOLD_BYTES)
 				{
@@ -321,8 +325,7 @@ static void handle_check_socket_info(const gsm_listener_cfg_t *p_cfg,
 				{
 					LOG_TRACE(_GSM_, "[LS:%u] TCP ACK FAIL", (unsigned)p_cfg->id);
 					ctx->tcp_ack_timer = 0;
-					gsm_set_tx_error();
-					ls_set_state(ctx, GSM_LS_IDLE);
+					ls_set_state(ctx, GSM_LS_CLOSE_SOCKET);
 				}
 			}
 			else
@@ -349,9 +352,9 @@ static void handle_check_socket_info(const gsm_listener_cfg_t *p_cfg,
 			}
 			else
 			{
-				cancel_listener_tx(p_cfg);
 				gsm_set_delay(50);
-				ls_set_state(ctx, GSM_LS_CHECK_SOCKET);
+                /* Bekleyen cerceve birakilmadan once TCP oturumu kapatilir. */
+				ls_set_state(ctx, listener_has_pending_tx(p_cfg) ? GSM_LS_CLOSE_SOCKET : GSM_LS_CHECK_SOCKET);
 			}
 			break;
 
@@ -430,10 +433,9 @@ static void handle_data_mode(const gsm_listener_cfg_t *p_cfg,
 
 		case GSM_ERROR:
 			LOG_TRACE(_GSM_, "[LS:%u] DATA_MODE Error", (unsigned)p_cfg->id);
-			gsm_timer_set(&ctx->socket_timer, 2000U);
-			ls_set_state(ctx, GSM_LS_CHECK_SOCKET);
-			gsm_set_tx_error();
-			gsm_set_tx_state(GSM_TX_READY);
+			/* Istem alinmadi, cerceve gonderilmedi. Soket acik kalirsa oturum
+			 * sira bosluguyla surer; cerceve soket kapaninca birakilir. */
+			ls_set_state(ctx, GSM_LS_CLOSE_SOCKET);
 			gsm_set_delay(500);
 			gsm_set_free();
 			break;
@@ -672,6 +674,16 @@ static void handle_close_socket(const gsm_listener_cfg_t *p_cfg,
 	if (res == 0U) {
 		return;
 	}
+
+    /* Karsi taraf kapattiginda #SH ERROR doner; bu durumda asagidaki mevcut
+     * dal kapanisi #SS ile dogrular ve bekleyen cerceveyi orada birakir. */
+    const bool is_peer_closed = (res == GSM_ERROR) && (gsm_listener_get_no_carrier(p_cfg->id) != 0U);
+    if ((res != GSM_RESPONSE_OK) && !is_peer_closed && listener_has_pending_tx(p_cfg))
+    {
+        /* Kapanis dogrulanamazsa bekleyen cerceve eski oturuma birakilamaz. */
+        gsm_reset_process_old();
+        return;
+    }
 
 	switch (res)
 	{
