@@ -364,53 +364,33 @@ void dec_to_str(uint32_t num, uint8_t *str, uint32_t len)
 	}
 }
 
-// 255.255.255.255, 10.235.1.123, 010.255.007.052
-uint32_t ipv4_to_int(const char *ip_str, uint32_t *ip_int) //__attribute__((optimize("-O3")))
+uint32_t ipv4_to_int(const char *ip_str, uint32_t *ip_int)
 {
-	uint32_t res = 0;
-	uint32_t temp, digit_count = 0;
-	uint32_t ip_addr = 0;
-
-	for(int i = 0; i < 4; i++)
-	{
-		digit_count = 0;
-		for(uint32_t j = 0U; j < 4U; j++)
-		{
-			if(ip_str[j] == '.' || ip_str[j] == '\0')
-			{
-				digit_count = j;
-				break;
-			}
-		}
-
-		if(digit_count)
-		{
-			temp = 0;
-			while(digit_count--)
-			{
-				if(is_digit(*ip_str))
-				{
-					temp = (temp * 10) + (*ip_str++ - '0');
-				}
-				else
-				{
-					i = 10;
-					res = 1;
-					break;
-				}
-			}
-			ip_addr = (ip_addr << 8) | temp;
-			ip_str++; //noktayi atladik
-		}
-		else
-		{
-			res = 1;
-			break;
-		}
-	}
-	if(!res)
-		*ip_int = ip_addr;
-	return res;
+    uint32_t address = 0U;
+    for (uint32_t octet = 0U; octet < 4U; octet++)
+    {
+        uint32_t value = 0U;
+        uint32_t digits = 0U;
+        while ((*ip_str >= '0') && (*ip_str <= '9'))
+        {
+            if (digits == 3U) {
+                return 1U;
+            }
+            value = value * 10U + (uint32_t)(*ip_str - '0');
+            digits++;
+            ip_str++;
+        }
+        const char separator = (octet == 3U) ? '\0' : '.';
+        if ((digits == 0U) || (value > UINT8_MAX) || (*ip_str != separator)) {
+            return 1U;
+        }
+        address = (address << 8U) | value;
+        if (separator == '.') {
+            ip_str++;
+        }
+    }
+    *ip_int = address;
+    return 0U;
 }
 
 uint32_t ipv4_to_str(uint32_t ip_int, uint8_t *ip_str)

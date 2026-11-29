@@ -188,16 +188,22 @@ int http_parse_content_length(const char *headers_start, int headers_length)
     /* Search for "Content-Length:" header (case-insensitive) */
     const char *line_start = headers_start;
     const char *headers_end = headers_start + headers_length;
+    int32_t previous_length = -1;
 
     while (line_start < headers_end) {
-        /* Find end of current line */
-        const char *line_end = strstr(line_start, "\r\n");
-        if (!line_end) {
+        const char *line_end = line_start;
+        while (((headers_end - line_end) >= 2) &&
+               ((line_end[0] != '\r') || (line_end[1] != '\n')))
+        {
+            line_end++;
+        }
+        if (((headers_end - line_end) < 2) || (line_end == line_start)) {
             break;
         }
 
         /* Check if this line is Content-Length header */
-        if (http_string_starts_with_ignore_case(line_start, "Content-Length:")) {
+        if (((line_end - line_start) >= 15) &&
+            http_string_starts_with_ignore_case(line_start, "Content-Length:")) {
             /* Parse the value */
             const char *value_start = line_start + 15;  /* Skip "Content-Length:" */
 
@@ -211,9 +217,9 @@ int http_parse_content_length(const char *headers_start, int headers_length)
             {
                 return -1;
             }
-            int content_length = 0;
+            int32_t content_length = 0;
             while (value_start < line_end && *value_start >= '0' && *value_start <= '9') {
-                int digit = *value_start - '0';
+                int32_t digit = *value_start - '0';
                 if (content_length > ((MAX_CONTENT_LENGTH - digit) / 10)) {
                     return -1;
                 }
@@ -229,21 +235,17 @@ int http_parse_content_length(const char *headers_start, int headers_length)
                 return -1;
             }
             
-            /* Validate Content-Length limit */
-            if (content_length > MAX_CONTENT_LENGTH) {
-                CSLOG_ERR("[HTTP] ERROR: Content-Length too large: %d bytes (max: %d)\r\n",
-                       content_length, MAX_CONTENT_LENGTH);
-                return -1;  /* Signal error */
+            if ((previous_length >= 0) && (previous_length != content_length)) {
+                return -1;
             }
-
-            return content_length;
+            previous_length = content_length;
         }
 
         /* Move to next line */
         line_start = line_end + 2;  /* Skip \r\n */
     }
 
-    return 0;  /* Header not found */
+    return (previous_length < 0) ? 0 : previous_length;
 }
 
 
@@ -299,7 +301,7 @@ int http_parse_request(char *buffer,
 
     /* Parse headers */
     char *headers_start = request_line_end + 2;  /* Skip \r\n */
-    int headers_length = header_end - (int)(headers_start - buffer) - 4;  /* Exclude final \r\n\r\n */
+    int headers_length = header_end - (int)(headers_start - buffer) - 2;  /* Son basligin CRLF'si dahil. */
 
     request->content_length = http_parse_content_length(headers_start, headers_length);
     

@@ -555,9 +555,11 @@ void http_server_on_receive(const uint8_t *data, int length)
                                                  server_state.rx_length);
             if (header_end > 0) {
                 /* Headers are complete but parsing failed - bad request */
-            	CCSLOG(XCOLOR_RED, "[HTTP] ERROR: Headers complete but parse failed - Bad Request\r\n");
-                http_send_bad_request();
+                CCSLOG(XCOLOR_RED, "[HTTP] ERROR: Headers complete but parse failed - Bad Request\r\n");
                 reset_server_state();
+                server_state.discard_until_close = true;
+                http_send_bad_request();
+                gsm_http_server_close_after_response();
                 return;
             }
             

@@ -347,6 +347,56 @@ static void check_rfwu_copy_transport(void)
     puts("PASS: production RFWU demultiplexer retains copied response transport");
 }
 
+void test_rfwu_disconnect_discards_queued_reply_before_new_http_connection(void)
+{
+    static const uint8_t request[] = {0x52U, 0x46U, 0x57U, 0x55U};
+    static const uint8_t http_request[] = "GET /index.html HTTP/1.1\r\n\r\n";
+    reset_test();
+    rfwu_received = 0U;
+    gsm_http_server_client_data_received(request, sizeof(request));
+    gsm_http_server_process();
+    gsm_http_server_process();
+    TEST_ASSERT_EQUAL_UINT32(sizeof(request), rfwu_received);
+    TEST_ASSERT_EQUAL_INT(3, transport.send("old", 3U));
+
+    socket_state = SOCKET_CLOSED;
+    webserver_on_connection_closed();
+    socket_state = SOCKET_CONNECTED;
+    selected_page = &page;
+    gsm_http_server_client_data_received(http_request, sizeof(http_request) - 1U);
+    finish_response();
+    TEST_ASSERT_EQUAL_STRING_LEN("HTTP/1.1 200", wire, sizeof("HTTP/1.1 200") - 1U);
+}
+
+void test_rfwu_disconnect_restores_http_pipelining_limit(void)
+{
+    static const uint8_t magic[] = {0x52U, 0x46U, 0x57U, 0x55U};
+    static const uint8_t request[] = "GET /status/board?t=valid HTTP/1.1\r\n\r\n";
+    static const html_resource_t resource = {large_static_body, sizeof(large_static_body), HTML_COMPRESS_GZIP,
+                                             "text/html", NULL};
+    reset_test();
+    rfwu_received = 0U;
+    gsm_http_server_client_data_received(magic, sizeof(magic));
+    gsm_http_server_process();
+    gsm_http_server_process();
+    TEST_ASSERT_EQUAL_UINT32(sizeof(magic), rfwu_received);
+
+    socket_state = SOCKET_CLOSED;
+    webserver_on_connection_closed();
+    socket_state = SOCKET_CONNECTED;
+    selected_page = &resource;
+    receive_request("GET /index.html HTTP/1.1\r\n\r\n");
+    gsm_http_server_client_data_received(request, sizeof(request) - 1U);
+    gsm_http_server_client_data_received(request, sizeof(request) - 1U);
+    finish_response();
+
+    TEST_ASSERT_EQUAL_UINT32(1U, close_count);
+    const char *body = strstr(wire, "\r\n\r\n");
+    TEST_ASSERT_NOT_NULL(body);
+    TEST_ASSERT_EQUAL_size_t((size_t)(body + 4 - wire) + sizeof(large_static_body), wire_length);
+    selected_page = &page;
+}
+
 static char conditional[160];
 static const char *boundary;
 
@@ -800,6 +850,19 @@ void test_post_body_is_terminated_at_content_length(void)
 
     TEST_ASSERT_EQUAL_UINT32(2U, login_body_length);
     TEST_ASSERT_EQUAL_STRING("{}", login_body_head);
+}
+
+void test_conflicting_content_lengths_return_bad_request_and_close(void)
+{
+    reset_test();
+    login_body_length = 0U;
+    receive_request("POST /auth/login HTTP/1.1\r\nContent-Length: 2\r\n"
+                    "Content-Length: 3\r\n\r\n{}");
+    finish_response();
+
+    TEST_ASSERT_EQUAL_UINT32(0U, login_body_length);
+    TEST_ASSERT_NOT_NULL(strstr(wire, "HTTP/1.1 400 "));
+    TEST_ASSERT_EQUAL_UINT32(1U, close_count);
 }
 
 /**

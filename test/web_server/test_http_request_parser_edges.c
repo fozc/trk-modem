@@ -40,15 +40,25 @@ void test_content_length_zero_keeps_body_null_and_request_complete(void)
         request_data, (int)(sizeof(request_data) - 1U), &request));
 }
 
-void test_content_length_first_header_wins_when_duplicated(void)
+void test_content_length_rejects_conflicting_header_values(void)
 {
-    /* Request-smuggling shape: the parser stops at the first match. */
     static const char headers[] =
         "Content-Length: 4\r\nX-Y: z\r\nContent-Length: 0\r\n";
 
-    TEST_ASSERT_EQUAL_INT(4,
+    TEST_ASSERT_EQUAL_INT(-1,
                           http_parse_content_length(
                               headers, (int)(sizeof(headers) - 1U)));
+}
+
+void test_content_length_accepts_matching_values_on_separate_lines(void)
+{
+    char request_data[] = "POST /d HTTP/1.1\r\nContent-Length: 4\r\n"
+                          "content-length:\t0004 \r\n\r\nDATA";
+    http_request_t request;
+
+    TEST_ASSERT_EQUAL_INT(0, http_parse_request(request_data, (int)(sizeof(request_data) - 1U), &request));
+    TEST_ASSERT_EQUAL_INT(4, request.content_length);
+    TEST_ASSERT_EQUAL_INT(4, request.body_length);
 }
 
 void test_content_length_negative_or_blank_value_is_rejected(void)

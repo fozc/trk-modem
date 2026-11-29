@@ -121,6 +121,13 @@ void test_invalid_peer_ip_preserves_session_value(void)
     TEST_ASSERT_EQUAL_HEX32(0U, gsm_info.web_session.ip.ip);
 }
 
+void test_listener_does_not_record_out_of_range_peer_ip(void)
+{
+    response_text = "\r\n#SS: 1,2,10.0.0.1,80,192.168.1.256,1234\r\n\r\nOK\r\n";
+    TEST_ASSERT_EQUAL_INT(GSM_RESPONSE_OK, gsm_ss_listener_cb());
+    TEST_ASSERT_EQUAL_HEX32(0U, gsm_info.web_session.ip.ip);
+}
+
 void test_http_receive_counts_payload_between_markers(void)
 {
     response_text = "\r\n<<<abc\r\nOK\r\n";
@@ -257,6 +264,24 @@ void test_ipv4_decimal_octets_keep_zero_padding_and_buffer_bounds(void)
         TEST_ASSERT_EQUAL_HEX8(0x55U, guarded[0]);
         TEST_ASSERT_EQUAL_HEX8(0x55U, guarded[17]);
     }
+}
+
+void test_ipv4_input_requires_exactly_four_bounded_octets(void)
+{
+    static const char invalid[][20] = {"", "1", "1.2.3", "1.2..4", "1.2.3.4.", "1.2.3.4.5",
+                                      "1.2.3.256", "1.2.3.0004", "1.2.3.4x"};
+    uint32_t address = 0x12345678U;
+    for (size_t index = 0U; index < sizeof(invalid) / sizeof(invalid[0]); index++)
+    {
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(1U, ipv4_to_int(invalid[index], &address), invalid[index]);
+        TEST_ASSERT_EQUAL_HEX32(0x12345678U, address);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0U, ipv4_to_int("010.255.007.052", &address));
+    TEST_ASSERT_EQUAL_HEX32(0x0AFF0734U, address);
+    TEST_ASSERT_EQUAL_UINT32(0U, ipv4_to_int("0.0.0.0", &address));
+    TEST_ASSERT_EQUAL_HEX32(0U, address);
+    TEST_ASSERT_EQUAL_UINT32(0U, ipv4_to_int("255.255.255.255", &address));
+    TEST_ASSERT_EQUAL_HEX32(UINT32_MAX, address);
 }
 
 static const char *expected_command;

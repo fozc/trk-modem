@@ -8,6 +8,8 @@
  */
 #include "bms.h"
 
+#define BMS_TEMPERATURE_OFFSET 40
+
 /* ========================================================================== */
 /*                           PRIVATE HELPER FUNCTIONS                         */
 /* ========================================================================== */
@@ -44,6 +46,31 @@ static uint16_t BMS_CalculateCRC16(const uint8_t *p_data, uint16_t len)
 static inline uint16_t BMS_BytesToUint16(const uint8_t *p_bytes)
 {
     return (uint16_t)(((uint16_t)p_bytes[0] << 8U) | (uint16_t)p_bytes[1]);
+}
+
+static bool bms_temperatures_fit(const uint8_t *registers)
+{
+    static const uint8_t temperature_registers[] = {0x43U, 0x45U, 0x5AU, 0x5BU, 0x5CU};
+    const uint16_t max_raw = (uint16_t)(INT16_MAX + BMS_TEMPERATURE_OFFSET);
+
+    for (size_t index = 0U; index < BMS_MAX_TEMP_SENSORS; index++)
+    {
+        if (BMS_BytesToUint16(&registers[(0x30U + index) * 2U]) > max_raw) {
+            return false;
+        }
+    }
+    for (size_t index = 0U; index < sizeof(temperature_registers); index++)
+    {
+        if (BMS_BytesToUint16(&registers[temperature_registers[index] * 2U]) > max_raw) {
+            return false;
+        }
+    }
+    return BMS_BytesToUint16(&registers[0x47U * 2U]) <= INT16_MAX;
+}
+
+static int16_t bms_decode_temperature(const uint8_t *register_bytes)
+{
+    return (int16_t)((int32_t)BMS_BytesToUint16(register_bytes) - BMS_TEMPERATURE_OFFSET);
 }
 
 /* ========================================================================== */
@@ -101,6 +128,11 @@ bms_status_t BMS_ParseFullMapResponse(bms_data_t *p_bms, const uint8_t *p_frame,
     }
 
     const uint8_t *p_regs = &p_frame[3];
+    const uint16_t cell_count = BMS_BytesToUint16(&p_regs[0x3CU * 2U]);
+    const uint16_t sensor_count = BMS_BytesToUint16(&p_regs[0x3DU * 2U]);
+    if ((cell_count > UINT8_MAX) || (sensor_count > UINT8_MAX) || !bms_temperatures_fit(p_regs)) {
+        return BMS_ERROR_UNSUPPORTED;
+    }
 
     /* --- 1. Cell Voltages (0x0000 ~ 0x002F) --- */
     for (uint8_t i = 0U; i < BMS_MAX_CELL_COUNT; i++) {
@@ -108,11 +140,9 @@ bms_status_t BMS_ParseFullMapResponse(bms_data_t *p_bms, const uint8_t *p_frame,
     }
 
     /* --- 2. Temperatures (0x0030 ~ 0x0037) --- Offset = 40 */
-    uint16_t temp_base = 0x30U * 2U;
-    for (uint8_t i = 0U; i < BMS_MAX_TEMP_SENSORS; i++)
+    for (size_t i = 0U; i < BMS_MAX_TEMP_SENSORS; i++)
     {
-        uint16_t raw_temp = BMS_BytesToUint16(&p_regs[temp_base + (i * 2U)]);
-        p_bms->temperatures_celsius[i] = (int16_t)raw_temp - 40;
+        p_bms->temperatures_celsius[i] = bms_decode_temperature(&p_regs[(0x30U + i) * 2U]);
     }
 
     /* ---------------------------------------------------------------------
@@ -132,8 +162,8 @@ bms_status_t BMS_ParseFullMapResponse(bms_data_t *p_bms, const uint8_t *p_frame,
     p_bms->life_heartbeat = BMS_BytesToUint16(&p_regs[0x3BU * 2U]);
 
     /* 0x3C / 0x3D: cell and temperature-sensor quantities. */
-    p_bms->active_cell_count = (uint8_t)BMS_BytesToUint16(&p_regs[0x3CU * 2U]);
-    p_bms->temp_sensor_count = (uint8_t)BMS_BytesToUint16(&p_regs[0x3DU * 2U]);
+    p_bms->active_cell_count = (uint8_t)cell_count;
+    p_bms->temp_sensor_count = (uint8_t)sensor_count;
 
     /* 0x3E..0x42: cell-voltage extremes and their cell serial numbers. */
     p_bms->max_cell_mv    = BMS_BytesToUint16(&p_regs[0x3EU * 2U]);
@@ -143,9 +173,9 @@ bms_status_t BMS_ParseFullMapResponse(bms_data_t *p_bms, const uint8_t *p_frame,
     p_bms->cell_diff_mv   = BMS_BytesToUint16(&p_regs[0x42U * 2U]);
 
     /* 0x43..0x47: temperature extremes (raw - 40) and their sensor serials. */
-    p_bms->max_temp_celsius  = (int16_t)BMS_BytesToUint16(&p_regs[0x43U * 2U]) - 40;
+    p_bms->max_temp_celsius  = bms_decode_temperature(&p_regs[0x43U * 2U]);
     p_bms->max_temp_index    = BMS_BytesToUint16(&p_regs[0x44U * 2U]);
-    p_bms->min_temp_celsius  = (int16_t)BMS_BytesToUint16(&p_regs[0x45U * 2U]) - 40;
+    p_bms->min_temp_celsius  = bms_decode_temperature(&p_regs[0x45U * 2U]);
     p_bms->min_temp_index    = BMS_BytesToUint16(&p_regs[0x46U * 2U]);
     p_bms->temp_diff_celsius = (int16_t)BMS_BytesToUint16(&p_regs[0x47U * 2U]);
 
@@ -180,9 +210,9 @@ bms_status_t BMS_ParseFullMapResponse(bms_data_t *p_bms, const uint8_t *p_frame,
     p_bms->energy_wh          = BMS_BytesToUint16(&p_regs[0x59U * 2U]);
 
     /* 0x5A..0x5D: MOS/ambient/heating temperatures (raw - 40) and heating current. */
-    p_bms->mos_temperature_celsius     = (int16_t)BMS_BytesToUint16(&p_regs[0x5AU * 2U]) - 40;
-    p_bms->ambient_temperature_celsius = (int16_t)BMS_BytesToUint16(&p_regs[0x5BU * 2U]) - 40;
-    p_bms->heating_temperature_celsius = (int16_t)BMS_BytesToUint16(&p_regs[0x5CU * 2U]) - 40;
+    p_bms->mos_temperature_celsius     = bms_decode_temperature(&p_regs[0x5AU * 2U]);
+    p_bms->ambient_temperature_celsius = bms_decode_temperature(&p_regs[0x5BU * 2U]);
+    p_bms->heating_temperature_celsius = bms_decode_temperature(&p_regs[0x5CU * 2U]);
     p_bms->heating_current_a           = BMS_BytesToUint16(&p_regs[0x5DU * 2U]);
 
     /* 0x5F / 0x60: current-limit state and limit value (0.1 A/bit, 30000 offset). */
@@ -287,3 +317,5 @@ int16_t BMS_GetTemperature(const bms_data_t *p_bms, uint8_t sensor_index) {
 bool BMS_IsDataValid(const bms_data_t *p_bms) {
     return (p_bms != NULL) ? p_bms->is_data_valid : false;
 }
+
+/*** end of file ***/

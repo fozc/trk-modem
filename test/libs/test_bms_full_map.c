@@ -38,6 +38,14 @@ static void assert_rejected_unchanged(uint16_t length, bms_status_t status)
     TEST_ASSERT_EQUAL_MEMORY(&before, &data, sizeof(data));
 }
 
+static void set_register(size_t address, uint16_t value)
+{
+    const size_t offset = 3U + address * 2U;
+    frame[offset] = (uint8_t)(value >> 8U);
+    frame[offset + 1U] = (uint8_t)(value & 0xFFU);
+    seal_frame(BMS_FULL_MAP_FRAME_LEN);
+}
+
 void setUp(void)
 {
     memset(frame, 0, sizeof(frame));
@@ -66,6 +74,47 @@ void test_valid_full_map_decodes_and_preserves_separate_soh(void)
     TEST_ASSERT_TRUE(data.is_data_valid);
     TEST_ASSERT_TRUE(data.is_soh_valid);
     TEST_ASSERT_EQUAL_FLOAT(88.0f, data.soh_percent);
+}
+
+void test_full_map_rejects_unrepresentable_counts_without_replacing_sample(void)
+{
+    set_register(0x3CU, 256U);
+    assert_rejected_unchanged(BMS_FULL_MAP_FRAME_LEN, BMS_ERROR_UNSUPPORTED);
+    set_register(0x3CU, BMS_MAX_CELL_COUNT);
+    set_register(0x3DU, 256U);
+    assert_rejected_unchanged(BMS_FULL_MAP_FRAME_LEN, BMS_ERROR_UNSUPPORTED);
+    set_register(0x3DU, BMS_MAX_TEMP_SENSORS);
+
+    TEST_ASSERT_EQUAL_INT(BMS_OK, BMS_ParseFullMapResponse(&data, frame, BMS_FULL_MAP_FRAME_LEN));
+    TEST_ASSERT_EQUAL_UINT8(BMS_MAX_CELL_COUNT, data.active_cell_count);
+    TEST_ASSERT_EQUAL_UINT8(BMS_MAX_TEMP_SENSORS, data.temp_sensor_count);
+}
+
+void test_full_map_rejects_unrepresentable_temperatures_without_replacing_sample(void)
+{
+    static const size_t addresses[] = {0x30U, 0x37U, 0x43U, 0x45U, 0x5AU, 0x5BU, 0x5CU};
+    for (size_t index = 0U; index < sizeof(addresses) / sizeof(addresses[0]); index++)
+    {
+        set_register(addresses[index], (uint16_t)(INT16_MAX + 41));
+        assert_rejected_unchanged(BMS_FULL_MAP_FRAME_LEN, BMS_ERROR_UNSUPPORTED);
+        set_register(addresses[index], 0U);
+    }
+    set_register(0x47U, (uint16_t)(INT16_MAX + 1));
+    assert_rejected_unchanged(BMS_FULL_MAP_FRAME_LEN, BMS_ERROR_UNSUPPORTED);
+}
+
+void test_full_map_decodes_representable_temperature_boundaries(void)
+{
+    set_register(0x30U, 0U);
+    set_register(0x37U, (uint16_t)(INT16_MAX + 40));
+    set_register(0x43U, 65U);
+    set_register(0x47U, INT16_MAX);
+
+    TEST_ASSERT_EQUAL_INT(BMS_OK, BMS_ParseFullMapResponse(&data, frame, BMS_FULL_MAP_FRAME_LEN));
+    TEST_ASSERT_EQUAL_INT16(-40, data.temperatures_celsius[0]);
+    TEST_ASSERT_EQUAL_INT16(INT16_MAX, data.temperatures_celsius[BMS_MAX_TEMP_SENSORS - 1U]);
+    TEST_ASSERT_EQUAL_INT16(25, data.max_temp_celsius);
+    TEST_ASSERT_EQUAL_INT16(INT16_MAX, data.temp_diff_celsius);
 }
 
 void test_raw_payload_cannot_be_marked_valid_without_header_and_crc(void)

@@ -4,6 +4,7 @@
  *  Created on: 12 Eki 2025
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
+ *              fatihozcan@gmail.com
  */
 #include "web_server.h"
 #include "http_server.h"
@@ -109,6 +110,7 @@ void webserver_on_connection_closed(void)
      */
     if (prev_mode == CONN_MODE_RFWU) {
         rfwu_on_disconnect();
+        gsm_http_server_reset();
     } else if (prev_mode == CONN_MODE_HTTP) {
         gsm_http_server_reset();
         http_server_reset();
