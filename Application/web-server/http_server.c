@@ -158,12 +158,13 @@ static void route_and_handle_request(http_request_t *request)
     
     /* Loader and direct HTML login remain public. The raw application
      * package and firmware page require the existing session token
-     * in the query string (?t=...). */
+     * in the query string (?t=...).
+     * Logout de gecerli oturum token'i ister; aksi halde soket erisimi
+     * olan herkes aktif oturumu kapatabilirdi. */
     if (strcmp(request->path, "/") == 0 ||
         strcmp(request->path, "/index.html") == 0 ||
         strcmp(request->path, "/loading.html") == 0 ||
-        strcmp(request->path, "/auth/login") == 0 ||
-        strcmp(request->path, "/auth/logout") == 0) {
+        strcmp(request->path, "/auth/login") == 0) {
         is_public_endpoint = true;
     }
     

@@ -129,6 +129,29 @@ void test_alarm_ack_requires_authenticated_admin_and_post(void)
     route_and_handle_request(&request);
 }
 
+/**
+ * @brief Logout yalniz gecerli oturum token'i ile isleyiciye ulasir.
+ *
+ * Token'siz veya yanlis token'li istek 401 alir; handle_post_logout
+ * cagrilmadigi icin aktif oturum korunur.
+ */
+void test_logout_requires_authenticated_session(void)
+{
+    http_request_t request = {.method = HTTP_METHOD_POST, .path = "/auth/logout"};
+
+    http_handlers_is_authenticated_ExpectAndReturn(false);
+    http_send_error_Expect(401, "Unauthorized");
+    route_and_handle_request(&request);
+    request.query_string = "t=wrong";
+    http_handlers_is_authenticated_ExpectAndReturn(false);
+    http_send_error_Expect(401, "Unauthorized");
+    route_and_handle_request(&request);
+    request.query_string = "t=valid";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    handle_post_logout_Expect();
+    route_and_handle_request(&request);
+}
+
 void test_firmware_chunk_routes_exact_numeric_parameters_and_aliases(void)
 {
     static const char *const queries[] =

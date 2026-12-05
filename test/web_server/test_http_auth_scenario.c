@@ -266,6 +266,43 @@ void test_session_active_follows_authenticated_connection_and_timeout(void)
     TEST_ASSERT_FALSE(http_handlers_session_active());
 }
 
+/**
+ * @brief Logout istegindeki token kontrolu aktif oturumu korur.
+ *
+ * Router logout'u yalniz http_handlers_is_authenticated() true ise
+ * handle_post_logout'a iletir (test_http_rf_group_routes.c). Burada gercek
+ * token kontrolunun token'siz ve yanlis token'li istekte oturumu silmedigi,
+ * gecerli token ile logout'un oturumu bitirdigi dogrulanir.
+ */
+void test_logout_token_check_preserves_session_unless_token_is_valid(void)
+{
+    handle_post_login("{\"username\":\"admin\",\"password\":\"admin\"}");
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+    strcpy(saved_token, handler_state.session_token);
+    snprintf(query, sizeof(query), "t=%s", saved_token);
+
+    /* Token'siz logout istegi: gecit reddeder, oturum korunur. */
+    http_handlers_set_auth_from_token(NULL);
+    TEST_ASSERT_FALSE(http_handlers_is_authenticated());
+    TEST_ASSERT_EQUAL_STRING(saved_token, handler_state.session_token);
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+
+    /* Yanlis token'li logout istegi: gecit reddeder, oturum korunur. */
+    http_handlers_set_auth_from_token("t=00000000000000000000000000000000");
+    TEST_ASSERT_FALSE(http_handlers_is_authenticated());
+    TEST_ASSERT_EQUAL_STRING(saved_token, handler_state.session_token);
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+
+    /* Gecerli token ile logout oturumu bitirir; eski token artik gecmez. */
+    handle_post_logout();
+    TEST_ASSERT_EQUAL_INT(200, response_status);
+    TEST_ASSERT_TRUE(handler_state.session_token[0] == '\0');
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_FALSE(http_handlers_is_authenticated());
+}
+
 void test_legacy_admin_password_is_rejected_and_default_password_logs_in(void)
 {
     handle_post_login("{\"username\":\"admin\",\"password\":\"admin60\"}");
