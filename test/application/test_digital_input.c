@@ -253,6 +253,43 @@ void test_user_reset_sample_measures_press_and_release_duration(void)
     TEST_ASSERT_EQUAL_UINT32(1U, reset_count);
 }
 
+void test_user_reset_held_at_boot_release_in_factory_window_does_nothing(void)
+{
+    pin_levels[USER_RESET_SW_GPIO][USER_RESET_SW_PIN] = 0U;
+    digital_input_init();
+    digital_input_test_sample();
+
+    /* Acilistan sonra hic basma kenari yok; birakma fabrika penceresinde. */
+    fake_now = (clock_time_t)(TEST_NVRAM_TICKS + CLOCK_CONF_SECOND);
+    pin_levels[USER_RESET_SW_GPIO][USER_RESET_SW_PIN] = 1U;
+    digital_input_test_sample();
+
+    TEST_ASSERT_EQUAL_UINT32(0U, defaults_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, sync_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, reset_count);
+}
+
+void test_user_reset_press_after_boot_held_release_still_works(void)
+{
+    pin_levels[USER_RESET_SW_GPIO][USER_RESET_SW_PIN] = 0U;
+    digital_input_init();
+    fake_now = (clock_time_t)TEST_NVRAM_TICKS;
+    pin_levels[USER_RESET_SW_GPIO][USER_RESET_SW_PIN] = 1U;
+    digital_input_test_sample();
+
+    fake_now = (clock_time_t)(TEST_NVRAM_TICKS * 2U);
+    pin_levels[USER_RESET_SW_GPIO][USER_RESET_SW_PIN] = 0U;
+    digital_input_test_sample();
+
+    fake_now = (clock_time_t)((TEST_NVRAM_TICKS * 3U) + 1U);
+    pin_levels[USER_RESET_SW_GPIO][USER_RESET_SW_PIN] = 1U;
+    digital_input_test_sample();
+
+    TEST_ASSERT_EQUAL_UINT32(1U, defaults_count);
+    TEST_ASSERT_EQUAL_UINT32(1U, sync_count);
+    TEST_ASSERT_EQUAL_UINT32(1U, reset_count);
+}
+
 void test_user_reset_sample_ignores_unchanged_button_state(void)
 {
     digital_input_init();

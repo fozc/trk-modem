@@ -88,6 +88,10 @@ static debouncer_t s_btn_db;
 /** Tick captured on the USER_RESET_SW press edge. */
 static clock_time_t s_btn_press_start;
 
+/* Basma kenari init'ten sonra gorulduyse true olur. Acilista basili
+ * bulunan tusun birakilmasi sure olcmez ve eylem tetiklemez. */
+static bool has_btn_press_start;
+
 /* ======================================================================
  *  Internal helpers
  * ====================================================================== */
@@ -198,12 +202,18 @@ static void sample_inputs(void)
             if (s_btn_db.stable_state == 0U)
             {
                 s_btn_press_start = clock_time();
+                has_btn_press_start = true;
             }
-            else
+            else if (has_btn_press_start)
             {
+                has_btn_press_start = false;
                 clock_time_t held =
                     (clock_time_t)(clock_time() - s_btn_press_start);
                 user_reset_dispatch(held);
+            }
+            else
+            {
+                /* Acilista basili bulunan tus birakildi; yok sayilir. */
             }
         }
     }
@@ -262,6 +272,7 @@ void digital_input_init(void)
     seed_debouncers(s_din_db, s_din_map, (uint8_t)DIN_CH_COUNT);
     seed_debouncers(s_dip_db, s_dip_map, (uint8_t)DIP_SW_COUNT);
     seed_debouncers(&s_btn_db, &s_btn_map, 1U);
+    has_btn_press_start = false;
 
     process_start(&digital_input_process, NULL);
 }
