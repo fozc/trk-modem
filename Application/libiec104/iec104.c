@@ -1415,13 +1415,17 @@ void iec104_process_i_frame(const i_format_control_t *iframe)
    /*
     * [PAKET BUTUNLUGU]:
     * Gelen paketin APDU uzunlugu, bildirilen ASDU Type ID'sinin gerektirdigi
-    * minimum veri boyutuyla karsilastiriliyor.
+    * tam veri boyutuyla karsilastiriliyor.
     *
     * Eger gelen paket, beyan edilen tip icin gereken veriden daha kisa ise
     * bu durum paket parcalanmasi veya bozunumu (malformed packet) olarak
     * kabul edilir. Bu kontrol olmadan, handler'in okudugu alanlar 'package'
     * icinde bir onceki kareden kalan bayatlarla doldurulur (ornegin bozuk
     * bir zaman damgasiyla RTC senkronu).
+    *
+    * Desteklenen tipler tek nesneli komutlardir; paket sonundaki fazla
+    * baytlar da ayni sekilde bozuk paket sayilir. Aksi halde ornegin
+    * sonu cop bayt iceren bir C_RP_NA_1 cihazi yeniden baslatir.
     *
     * Hata durumunda NEGATIVE ACK (UkTypeId) gonderilerek SCADA'ya
     * paketin reddedildigi bildirilmektedir.
@@ -1430,14 +1434,14 @@ void iec104_process_i_frame(const i_format_control_t *iframe)
     // 1. Beklenen minimum veri uzunlugunu al (tablo IOA haric obje boyutunu verir)
     uint8_t min_data_len = get_type_id_length(package.frame.asdu_header.type_id);
 
-    // 2. Gelen paket uzunlugunu kontrol et
-    // (APCI 4 byte + ASDU header 6 byte = 10 byte overhead, + 3 byte IOA)
-    const uint16_t min_apdu_length = (uint16_t)(10U + sizeof(ioa_3byte_t) + min_data_len);
+    /* 2. Gelen paket uzunlugu tam olarak beklenen degere esit olmalidir
+     * (kontrol alani 4 bayt + ASDU basligi 6 bayt = 10 bayt, + 3 bayt IOA). */
+    const uint16_t expected_apdu_length = (uint16_t)(10U + sizeof(ioa_3byte_t) + min_data_len);
 
-    if (package.frame.apci.apdu_length < min_apdu_length) {
+    if (package.frame.apci.apdu_length != expected_apdu_length) {
         CSLOG_ERR("Malformed packet: Type %d needs apdu_length %d, but got %d\r\n",
                    package.frame.asdu_header.type_id,
-                   min_apdu_length,
+                   expected_apdu_length,
                    package.frame.apci.apdu_length);
 
         iec104_send_negative_ack(&package, UkTypeId);

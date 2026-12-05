@@ -1899,6 +1899,101 @@ void test_clock_command_missing_timestamp_byte_is_rejected(void)
     TEST_ASSERT_EQUAL_UINT32(0U, mock_rtc_sync_count());
 }
 
+/* Sonda fazladan bayt tasiyan reset komutu cihazi yeniden baslatmamalidir. */
+void test_reset_command_with_trailing_byte_is_rejected_without_reboot(void)
+{
+    uint8_t frame[17] = {0};
+    setup(64U, 32U);
+    start_link();
+    build_reset_process(frame, 0U, 1U, TEST_COMMON_ADDRESS, 0U,
+                        IEC104_QRP_GENERAL_RESET);
+    frame[1] = 15U;
+    iec104_data_received(frame, (uint16_t)sizeof(frame));
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT16(1U, tx_count);
+    TEST_ASSERT_EQUAL_UINT16(sizeof(frame), tx_log_len[0]);
+    TEST_ASSERT_EQUAL_UINT8(C_RP_NA_1, frame_asdu_type(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(UkTypeId, frame_asdu_cot(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(1U, frame_asdu_pn(tx_log[0]));
+    TEST_ASSERT_NOT_EQUAL(IEC104_EVT_REBOOT_REQUESTED, last_event);
+    TEST_ASSERT_TRUE(iec104_is_link_active());
+
+    /* Ayni oturumda dogru uzunluktaki komut hala kabul edilir. */
+    tx_clear();
+    build_reset_process(frame, 1U, iec104_get_send_sn(), TEST_COMMON_ADDRESS, 0U,
+                        IEC104_QRP_GENERAL_RESET);
+    iec104_data_received(frame, 16U);
+    libiec104_poll();
+    const int con = find_asdu(C_RP_NA_1, COT_ACTIVATION_CON);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, con);
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[con]));
+    TEST_ASSERT_EQUAL(IEC104_EVT_REBOOT_REQUESTED, last_event);
+}
+
+/* Sonda fazladan bayt tasiyan saat komutu RTC'yi degistirmemelidir. */
+void test_clock_command_with_trailing_byte_is_rejected_without_rtc_update(void)
+{
+    uint8_t frame[23] = {0};
+    setup(64U, 32U);
+    start_link();
+    build_clock_command(frame);
+    frame[1] = 21U;
+    const cp56time2a_t previous = iec104_get_last_clock_sync_time();
+    iec104_data_received(frame, (uint16_t)sizeof(frame));
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT16(1U, tx_count);
+    TEST_ASSERT_EQUAL_UINT16(sizeof(frame), tx_log_len[0]);
+    TEST_ASSERT_EQUAL_UINT8(C_CS_NA_1, frame_asdu_type(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(UkTypeId, frame_asdu_cot(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(1U, frame_asdu_pn(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT32(0U, mock_rtc_sync_count());
+    const cp56time2a_t actual = iec104_get_last_clock_sync_time();
+    TEST_ASSERT_EQUAL_MEMORY(&previous, &actual, sizeof(actual));
+    TEST_ASSERT_TRUE(iec104_is_link_active());
+
+    /* Ayni oturumda dogru uzunluktaki komut hala uygulanir. */
+    tx_clear();
+    build_clock_command(frame);
+    frame[2] = (uint8_t)(1U << 1);
+    frame[4] = (uint8_t)(iec104_get_send_sn() << 1);
+    iec104_data_received(frame, 22U);
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT16(1U, tx_count);
+    TEST_ASSERT_EQUAL_UINT8(COT_ACTIVATION_CON, frame_asdu_cot(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[0]));
+    TEST_ASSERT_EQUAL_UINT32(1U, mock_rtc_sync_count());
+}
+
+/* Iki nesne bildiren komut, uzunlugu iki nesneye uysa bile reddedilmelidir. */
+void test_reset_and_clock_commands_with_two_objects_are_rejected(void)
+{
+    uint8_t frame[32] = {0};
+    setup(64U, 32U);
+    start_link();
+    build_reset_process(frame, 0U, 1U, TEST_COMMON_ADDRESS, 0U,
+                        IEC104_QRP_GENERAL_RESET);
+    frame[1] = 18U;
+    frame[7] = 2U;
+    (void)memcpy(&frame[16], &frame[12], 4U);
+    iec104_data_received(frame, 20U);
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT16(0U, tx_count);
+    TEST_ASSERT_NOT_EQUAL(IEC104_EVT_REBOOT_REQUESTED, last_event);
+    TEST_ASSERT_EQUAL(IEC104_CLOSE_INVALID_FRAME, iec104_get_close_reason());
+
+    setup(64U, 32U);
+    start_link();
+    build_clock_command(frame);
+    frame[1] = 30U;
+    frame[7] = 2U;
+    (void)memcpy(&frame[22], &frame[12], 10U);
+    iec104_data_received(frame, 32U);
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT16(0U, tx_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, mock_rtc_sync_count());
+    TEST_ASSERT_EQUAL(IEC104_CLOSE_INVALID_FRAME, iec104_get_close_reason());
+}
+
 void test_clock_command_unsupported_cot_does_not_update_rtc(void)
 {
     uint8_t frame[22];
