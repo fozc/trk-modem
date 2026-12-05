@@ -810,6 +810,79 @@ void test_free_running_clock_sets_iv_without_replacing_timestamp(void)
                              written_fault.tm.milliseconds);
 }
 
+static void use_fixed_rtc(void)
+{
+    const bsp_rtc_t rtc = {.millisec = 1000U, .second = 12U, .minute = 10U,
+        .hour = 7U, .day = 3U, .month = 10U, .year = 26U};
+    bsp_get_datetime_IgnoreAndReturn(rtc);
+}
+
+void test_undefined_clock_quality_first_record_is_stored_and_consumed(void)
+{
+    use_fixed_rtc();
+    start_read(36U, 38U);
+    scp_packet_t packet = capture(RF_SCP_CMD_LOG_READ_RANGE, SCP_TYPE_ACK);
+
+    (void)memcpy(&packet.data[60], packet.data, 60U);
+    packet.data_len = 120U;
+    packet.data[55] = 3U;
+    update_crc(&packet);
+    respond(&packet);
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_UINT32(1U, raw_writes);
+    TEST_ASSERT_EQUAL_UINT8(3U, written_raw[55]);
+    TEST_ASSERT_EQUAL_UINT8(1U, written_fault.tm.iv_bit);
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_UINT32(2U, raw_writes);
+    TEST_ASSERT_EQUAL_MEMORY(&packet.data[60], written_raw, 60U);
+    verify_head_then_expect_consume(36U);
+    TEST_ASSERT_EQUAL_UINT16(38U, (uint16_t)(read_u32(request.data) % 100U));
+}
+
+void test_undefined_clock_quality_mid_batch_does_not_stop_the_batch(void)
+{
+    use_fixed_rtc();
+    start_read(36U, 39U);
+    scp_packet_t packet = capture(RF_SCP_CMD_LOG_READ_RANGE, SCP_TYPE_ACK);
+
+    (void)memcpy(&packet.data[60], packet.data, 60U);
+    (void)memcpy(&packet.data[120], packet.data, 60U);
+    packet.data_len = 180U;
+    packet.data[60 + 55] = 255U;
+    scp_pack_u16(&packet.data[60 + 58],
+                 log_calculate_crc16(&packet.data[60], 58U));
+    respond(&packet);
+    for (size_t index = 0U; index < 3U; index++)
+    {
+        rf_events_process(tick);
+        TEST_ASSERT_EQUAL_UINT32(index + 1U, raw_writes);
+    }
+    verify_head_then_expect_consume(36U);
+    TEST_ASSERT_EQUAL_UINT16(39U, (uint16_t)(read_u32(request.data) % 100U));
+}
+
+void test_undefined_clock_quality_raw_store_failure_holds_tail(void)
+{
+    use_fixed_rtc();
+    start_read(36U, 37U);
+    scp_packet_t packet = capture(RF_SCP_CMD_LOG_READ_RANGE, SCP_TYPE_ACK);
+
+    packet.data[55] = 3U;
+    update_crc(&packet);
+    respond(&packet);
+    raw_success = false;
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_UINT32(1U, raw_writes);
+    TEST_ASSERT_EQUAL_UINT32(0U, fault_writes);
+    TEST_ASSERT_EQUAL_UINT32(0U, consume_requests);
+    TEST_ASSERT_EQUAL_UINT32(2U, requests);
+    raw_success = true;
+    tick = 60000U;
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_UINT32(2U, raw_writes);
+    confirm_consumption();
+}
+
 void test_repeated_busy_checks_fram_and_degraded_stops_events_until_boot(void)
 {
     rf_events_process(tick);

@@ -1128,20 +1128,23 @@ static uint16_t event_record_crc(const uint8_t *data)
     return crc;
 }
 
-void test_event_clock_quality_above_two_is_rejected(void)
+void test_event_clock_quality_above_two_is_kept_as_invalid_clock(void)
 {
     scp_packet_t packet = first_packet(RF_SCP_CMD_LOG_READ_RANGE,
                                        SCP_TYPE_ACK);
     rf_scp_event_t event;
 
+    /* SCP R2.4 4.1: saat gecersiz olsa da kayit gecerlidir. */
     packet.data[55] = 3U;
     scp_pack_u16(&packet.data[58], event_record_crc(packet.data));
-    TEST_ASSERT_EQUAL_INT(RF_CMD_ERR_PARAM,
+    TEST_ASSERT_EQUAL_INT(RF_CMD_OK,
         rf_scp_decode_event(packet.data, RF_SCP_EVENT_SIZE, &event));
+    TEST_ASSERT_EQUAL_UINT8(0U, event.clock_quality);
     packet.data[55] = 255U;
     scp_pack_u16(&packet.data[58], event_record_crc(packet.data));
-    TEST_ASSERT_EQUAL_INT(RF_CMD_ERR_PARAM,
+    TEST_ASSERT_EQUAL_INT(RF_CMD_OK,
         rf_scp_decode_event(packet.data, RF_SCP_EVENT_SIZE, &event));
+    TEST_ASSERT_EQUAL_UINT8(0U, event.clock_quality);
     packet.data[55] = 2U;
     scp_pack_u16(&packet.data[58], event_record_crc(packet.data));
     TEST_ASSERT_EQUAL_INT(RF_CMD_OK,

@@ -104,10 +104,6 @@ rf_cmd_status_t rf_scp_decode_event(const uint8_t *data, size_t length,
     {
         return RF_CMD_ERR_CRC;
     }
-    if (2U < data[55])
-    {
-        return RF_CMD_ERR_PARAM;
-    }
     /* Diagnostic events may contain NaN and non-feeder source fields.
      * Unknown event IDs and invalid wall-clock timestamps are retained.
      */
@@ -132,7 +128,11 @@ rf_cmd_status_t rf_scp_decode_event(const uint8_t *data, size_t length,
     event.soh_idc = read_float(&data[45]);
     event.boot_counter = scp_unpack_u16(&data[49]);
     event.uptime_sec = read_u32(&data[51]);
-    event.clock_quality = data[55];
+    /* SCP R2.4 4.1: saat gecersiz olsa da kayit gecerlidir. Tanimsiz
+     * clock_quality degeri (>2) gecersiz saat (0) sayilir; ham kayit
+     * degismeden saklanir.
+     */
+    event.clock_quality = (data[55] > 2U) ? 0U : data[55];
     event.src_eui_hash = scp_unpack_u16(&data[56]);
     event.crc = scp_unpack_u16(&data[58]);
     *out = event;
