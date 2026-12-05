@@ -114,6 +114,9 @@ bool rf_inventory_has_relocation(void);
 
 /** Send an operator-selected assignment/deletion (feeder zero deletes).
  * The caller owns persistence; this transport API does not alter NVRAM.
+ * done callback'i SCP_CMD_ERR ve rsp == NULL alirsa islem hicbir komut
+ * gonderilmeden yerelde iptal edilmistir (ornek: drain sirasinda MH olay
+ * deposunun degraded olmasi).
  */
 bool rf_inventory_update(const rf_inventory_entry_t *entry,
                           scp_cmd_done_fn_t done);

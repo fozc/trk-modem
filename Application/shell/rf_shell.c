@@ -524,7 +524,8 @@ static int rf_shell_move(int argc, char **argv)
                   (state < sizeof(names) / sizeof(names[0])) ? names[state] : "unknown",
                   (unsigned)(status.line + 1U), (unsigned)(status.from_phase + 1U),
                   (unsigned)(status.to_phase + 1U), (unsigned)rf_inventory_service_pending());
-        if ((status.state == RF_MOVE_INTERRUPTED) || (status.state == RF_MOVE_STORAGE_ERROR))
+        if (((status.state == RF_MOVE_INTERRUPTED) || (status.state == RF_MOVE_STORAGE_ERROR)) &&
+            rf_inventory_service_pending())
         {
             SHELL_LOG("Maintenance required; config remains blocked while the durable marker is set.\r\n"
                       "No automatic EPOCH retry or unverified service-marker clear.\r\n");

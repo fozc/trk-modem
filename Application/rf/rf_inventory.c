@@ -122,6 +122,7 @@ static void on_move_update_done(scp_cmd_result_t result, const scp_packet_t *res
 static void begin_upload(void);
 static void continue_upload_or_retry(void);
 static bool send_update(void);
+static void on_update_done(scp_cmd_result_t result, const scp_packet_t *response);
 static bool complete_inventory_save(void);
 
 static bool move_event_wait_elapsed(void)
@@ -596,6 +597,10 @@ bool rf_inventory_start(void)
     if (rf_inventory_is_loaded() ||
         (RF_INVENTORY_ERROR == inventory_status))
     {
+        if (rf_events_storage_degraded())
+        {
+            return false; /* R2.4 4.7: olculmus sinir olmadan drain yapilamaz. */
+        }
         before_drain = inventory_status;
         inventory_status = RF_INVENTORY_DRAINING;
         start_drain_timer();
@@ -879,6 +884,29 @@ static bool live_logs_empty(uint32_t now_ms)
 
 static void continue_drain(void)
 {
+    /* SCP R2.4 4.7: eslesme degisikligi olculmus sinir olmadan gonderilemez.
+     * Drain sirasinda depo degraded olursa islem komut gonderilmeden biter;
+     * son onayli eslesme ve drain oncesi envanter durumu korunur. */
+    if (rf_events_storage_degraded())
+    {
+        CSLOG_WARN("[RF-INV] MH olay deposu degraded; envanter islemi iptal\r\n");
+        if (update_pending)
+        {
+            if (move_status.state == RF_MOVE_DRAINING)
+            {
+                move_status.state = RF_MOVE_STORAGE_ERROR;
+                update_done = NULL;
+            }
+            on_update_done(SCP_CMD_ERR, NULL);
+        }
+        else
+        {
+            inventory_status = before_drain;
+            has_boundary = false;
+        }
+        rf_events_finish_drain();
+        return;
+    }
     if (!live_logs_empty(HAL_GetTick()))
     {
         waiting_live = true;
@@ -1221,7 +1249,8 @@ bool rf_inventory_update(const rf_inventory_entry_t *entry,
                           scp_cmd_done_fn_t done)
 {
     if ((NULL == entry) || rf_inventory_service_pending() || !rf_inventory_is_loaded() ||
-        !rf_comm_can_load_inventory() || !scp_is_free() || rf_group_is_active())
+        !rf_comm_can_load_inventory() || !scp_is_free() || rf_group_is_active() ||
+        rf_events_storage_degraded())
     {
         return false;
     }

@@ -3180,6 +3180,154 @@ void test_failed_inventory_end_reloads_only_after_old_queue_drain(void)
     TEST_ASSERT_TRUE(rf_inventory_matches_config());
 }
 
+static void set_storage_degraded(bool is_degraded)
+{
+    rf_events_storage_degraded_StopIgnore();
+    rf_events_storage_degraded_IgnoreAndReturn(is_degraded);
+}
+
+void test_degraded_event_store_at_mh_boot_loads_inventory_without_drain(void)
+{
+    load_one_phase();
+    TEST_ASSERT_TRUE(rf_inventory_is_loaded());
+    /* SCP R2.4 1.1: BOOT sonrasi degraded=1 iken envanter dogrudan yuklenir. */
+    set_storage_degraded(true);
+    events_drained = false;
+    notify_boot(1U);
+    TEST_ASSERT_EQUAL_INT(RF_INVENTORY_IDLE, rf_inventory_get_status());
+    rf_comm_periodic_jobs();
+    deliver_response(SCP_TYPE_ACK, 0U);
+    TEST_ASSERT_EQUAL_UINT8(RF_SCP_CMD_INVENTORY_SET, transmitted.cmd);
+    complete_inventory();
+    TEST_ASSERT_EQUAL_UINT8(RF_SCP_CMD_INVENTORY_END, transmitted.cmd);
+    TEST_ASSERT_TRUE(rf_inventory_is_loaded());
+    uint32_t boundary = 1U;
+    TEST_ASSERT_FALSE(rf_inventory_get_boundary(&boundary));
+}
+
+void test_degraded_event_store_refuses_operations_that_need_drain(void)
+{
+    load_one_phase();
+    rf_inventory_entry_t entry;
+    TEST_ASSERT_TRUE(rf_inventory_get_binding(5U, &entry));
+    entry.feeder = 0U;
+    feeder.r_eui64[0] = 0x22U;
+    set_storage_degraded(true);
+    const rf_inventory_status_t status = rf_inventory_get_status();
+    const uint32_t before = transmit_calls;
+    const uint32_t previous_done = done_calls;
+
+    /* SCP R2.4 4.7: olculmus sinir alinamayacagi icin islem baslamaz. */
+    TEST_ASSERT_FALSE(rf_inventory_start());
+    TEST_ASSERT_FALSE(rf_inventory_update(&entry, command_done));
+    rf_inventory_continue();
+    TEST_ASSERT_EQUAL_INT(status, rf_inventory_get_status());
+    TEST_ASSERT_EQUAL_UINT32(before, transmit_calls);
+    TEST_ASSERT_EQUAL_UINT32(previous_done, done_calls);
+}
+
+void test_full_inventory_aborts_when_event_store_degrades_during_drain(void)
+{
+    load_one_phase();
+    feeder.r_eui64[0] = 0x22U;
+    TEST_ASSERT_FALSE(rf_inventory_matches_config());
+    const rf_inventory_status_t status = rf_inventory_get_status();
+    const uint32_t before = transmit_calls;
+    TEST_ASSERT_TRUE(rf_inventory_start());
+    events_drained = false;
+    rf_inventory_continue();
+    rf_inventory_continue();
+    TEST_ASSERT_EQUAL_INT(RF_INVENTORY_DRAINING, rf_inventory_get_status());
+    set_storage_degraded(true);
+
+    rf_inventory_continue();
+    /* Kart degisimi icin silme/envanter komutu gonderilmemelidir. */
+    TEST_ASSERT_EQUAL_UINT32(before, transmit_calls);
+    TEST_ASSERT_EQUAL_INT(status, rf_inventory_get_status());
+    TEST_ASSERT_FALSE(rf_inventory_is_active());
+    rf_inventory_entry_t accepted;
+    TEST_ASSERT_TRUE(rf_inventory_get_binding(5U, &accepted));
+    TEST_ASSERT_EQUAL_UINT8(0x11U, accepted.eui64[0]);
+    TEST_ASSERT_FALSE(rf_inventory_matches_config());
+    uint32_t boundary = 1U;
+    TEST_ASSERT_FALSE(rf_inventory_get_boundary(&boundary));
+    /* Depo duzelince yukleme yeniden baslatilabilmelidir. */
+    set_storage_degraded(false);
+    events_drained = true;
+    TEST_ASSERT_TRUE(rf_inventory_start());
+    rf_inventory_continue();
+    rf_inventory_continue();
+    TEST_ASSERT_EQUAL_UINT8(RF_SCP_CMD_INVENTORY_UPDATE, transmitted.cmd);
+    TEST_ASSERT_EQUAL_UINT8(0U, transmitted.data[1]);
+}
+
+void test_update_aborts_when_event_store_degrades_during_drain(void)
+{
+    load_one_phase();
+    rf_inventory_entry_t entry;
+    TEST_ASSERT_TRUE(rf_inventory_get_binding(5U, &entry));
+    const rf_inventory_entry_t original = entry;
+    entry.feeder = 0U;
+    const rf_inventory_status_t status = rf_inventory_get_status();
+    const uint32_t before = transmit_calls;
+    const uint32_t previous_done = done_calls;
+    events_drained = false;
+    TEST_ASSERT_TRUE(start_update(&entry, command_done));
+    TEST_ASSERT_EQUAL_INT(RF_INVENTORY_DRAINING, rf_inventory_get_status());
+    set_storage_degraded(true);
+
+    rf_inventory_continue();
+    /* SCP R2.4 4.7: olculmus sinir olmadan 0x06 gonderilmemelidir. */
+    TEST_ASSERT_EQUAL_UINT32(before, transmit_calls);
+    TEST_ASSERT_EQUAL_UINT32(previous_done + 1U, done_calls);
+    TEST_ASSERT_EQUAL_INT(SCP_CMD_ERR, done_result);
+    TEST_ASSERT_FALSE(has_done_packet);
+    TEST_ASSERT_EQUAL_INT(status, rf_inventory_get_status());
+    rf_inventory_entry_t current;
+    TEST_ASSERT_TRUE(rf_inventory_get_binding(5U, &current));
+    TEST_ASSERT_EQUAL_MEMORY(&original, &current, sizeof(current));
+    uint32_t boundary = 1U;
+    TEST_ASSERT_FALSE(rf_inventory_get_boundary(&boundary));
+    /* Depo duzelince ayni islem yeniden denenebilmelidir. */
+    set_storage_degraded(false);
+    events_drained = true;
+    TEST_ASSERT_TRUE(start_update(&entry, command_done));
+    TEST_ASSERT_EQUAL_UINT8(RF_SCP_CMD_INVENTORY_UPDATE, transmitted.cmd);
+}
+
+void test_move_aborts_when_event_store_degrades_during_drain(void)
+{
+    feeder.config.zone_id = 1U;
+    load_one_phase();
+    const rf_feeder_t previous = feeder;
+    const uint32_t before = transmit_calls;
+    TEST_ASSERT_TRUE(rf_inventory_move_begin(0U, 0U, 2U, true));
+    events_drained = false;
+    rf_inventory_continue();
+    rf_inventory_continue();
+    TEST_ASSERT_EQUAL_INT(RF_MOVE_DRAINING, move_status.state);
+    set_storage_degraded(true);
+
+    rf_inventory_continue();
+    TEST_ASSERT_EQUAL_UINT32(before, transmit_calls);
+    TEST_ASSERT_EQUAL_MEMORY(&previous, &feeder, sizeof(feeder));
+    TEST_ASSERT_EQUAL_HEX16(0U, journal.reserved);
+    TEST_ASSERT_EQUAL_HEX16(0U, persisted_journal.reserved);
+    TEST_ASSERT_EQUAL_INT(RF_MOVE_STORAGE_ERROR, move_status.state);
+    TEST_ASSERT_FALSE(rf_inventory_service_pending());
+    TEST_ASSERT_FALSE(rf_inventory_is_active());
+    TEST_ASSERT_TRUE(rf_inventory_is_loaded());
+    uint32_t boundary = 1U;
+    TEST_ASSERT_FALSE(rf_inventory_get_boundary(&boundary));
+    char *args[] = {"rf", "move", "status"};
+    TEST_ASSERT_EQUAL_INT(0, rf_shell_command(3, args));
+    TEST_ASSERT_NOT_NULL(strstr(shell_output, "storage-error"));
+    /* Kalici isaret yokken bakim uyarisi yaniltici olur. */
+    TEST_ASSERT_NULL(strstr(shell_output, "Maintenance required"));
+    set_storage_degraded(false);
+    TEST_ASSERT_TRUE(rf_inventory_move_begin(0U, 0U, 2U, true));
+}
+
 void test_full_inventory_change_preserves_old_binding_until_drain_and_ack(void)
 {
     load_one_phase();
@@ -4508,6 +4656,10 @@ void test_service_primary_only_target_save_blocks_rf_and_retains_durable_marker(
     TEST_ASSERT_TRUE(rf_eui64_is_zero(feeder.r_eui64));
     TEST_ASSERT_FALSE(rf_eui64_is_zero(feeder.t_eui64));
     TEST_ASSERT_EQUAL_INT(RF_MOVE_STORAGE_ERROR, move_status.state);
+    char *args[] = {"rf", "move", "status"};
+    TEST_ASSERT_EQUAL_INT(0, rf_shell_command(3, args));
+    TEST_ASSERT_NOT_NULL(strstr(shell_output, "storage-error"));
+    TEST_ASSERT_NOT_NULL(strstr(shell_output, "Maintenance required"));
 }
 
 void test_service_cannot_finish_without_new_source_live_and_failed_clear_can_be_retried_with_proof(void)
