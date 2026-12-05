@@ -128,6 +128,16 @@ void test_listener_does_not_record_out_of_range_peer_ip(void)
     TEST_ASSERT_EQUAL_HEX32(0U, gsm_info.web_session.ip.ip);
 }
 
+/* 15 karakterlik (en uzun) IPv4 adresi de yerel IP olarak kaydedilmelidir. */
+void test_sgact_saves_longest_local_ip(void)
+{
+    response_text = "\r\n#SGACT: 100.123.145.201\r\n\r\nOK\r\n";
+    gsm_info_set_ip_Expect(0x647B91C9U);
+    gsm_info_set_gprs_state_Expect(1);
+    TEST_ASSERT_EQUAL_INT(GSM_RESPONSE_OK, gsm_sgact_set_cb());
+    TEST_ASSERT_EQUAL_HEX32(0x647B91C9U, gsm_info.ip.ip);
+}
+
 void test_http_receive_counts_payload_between_markers(void)
 {
     response_text = "\r\n<<<abc\r\nOK\r\n";

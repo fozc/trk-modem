@@ -1401,7 +1401,7 @@ int32_t gsm_sgact_set_cb(void)
 			{
 				char ip_str[16];
 
-				str_substr((char *)rx.buff, ip_str, "#SGACT: ", "\r", 15);
+				str_substr((char *)rx.buff, ip_str, "#SGACT: ", "\r", sizeof(ip_str));
 				uint32_t ip = gsm_info.ip.ip;
 				ipv4_to_int(ip_str, &ip);
 				gsm_info.ip.ip = ip;
