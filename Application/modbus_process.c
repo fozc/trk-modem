@@ -89,8 +89,14 @@ static modbus_poll_result_t modbus_poll(modbus_slave_t *slave)
     modbus_rx_critical_exit();
     runtime_stats_add(RUNTIME_MODBUS_UART_ERRORS, rx_errors);
 #endif
-    runtime_stats_add(RUNTIME_MODBUS_TX_ERRORS,
-        atomic_exchange_explicit(&tx_error_count, 0U, memory_order_relaxed));
+    /* DMA hata callback'i ISR'da log yazmaz; sayac tek atomic exchange ile
+     * okunup sifirlanir, boylece arada gelen hata sonraki pass'e kalir. */
+    const uint32_t tx_errors =
+        atomic_exchange_explicit(&tx_error_count, 0U, memory_order_relaxed);
+    runtime_stats_add(RUNTIME_MODBUS_TX_ERRORS, tx_errors);
+    if (tx_errors != 0U) {
+        CSLOG_ERR("MODBUS: TX DMA hatasi - OE ve busy serbest birakildi\r\n");
+    }
     const uint32_t before = libmodbusrtu_modbus_get_request_count(slave);
     const modbus_poll_result_t result = libmodbusrtu_modbus_process(slave);
     runtime_stats_add(RUNTIME_MODBUS_REQUESTS,
@@ -277,9 +283,10 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
     {
         (void)atomic_fetch_add_explicit(&tx_error_count, 1U,
                                         memory_order_relaxed);
-        CSLOG_ERR("MODBUS: TX DMA hatasi - OE ve busy serbest birakildi\r\n");
         gpio_set_pin(MODBUS_OE_BSP_GPIO, MODBUS_OE_BSP_PIN, GPIO_LOW);
         s_modbus_tx_busy = false;
+        /* Hata logu process baglaminda yazilir; process'i uyandir. */
+        modbus_process_poll();
     }
 }
 #endif /* MODBUS_TX_USE_DMA */

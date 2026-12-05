@@ -40,6 +40,21 @@ typedef uint8_t gpio_pin_t;
 
 #define MODBUS_TX_USE_DMA 1
 uint32_t HAL_GetTick(void);
+
+#include <string.h>
+
+/* DMA hata logunun hangi baglamda ve kac kez yazildigini sayar. */
+static uint32_t dma_error_log_count;
+
+static void capture_error_log(const char *format, ...)
+{
+    if (strstr(format, "TX DMA hatasi") != NULL) {
+        dma_error_log_count++;
+    }
+}
+
+#undef CSLOG_ERR
+#define CSLOG_ERR(...) capture_error_log(__VA_ARGS__)
 #include "../../Application/modbus_process.c"
 #include "../../Application/modbus_line_data.c"
 
@@ -196,6 +211,7 @@ static void simulate_tx_complete(void)
 void setUp(void)
 {
     runtime_stats_add_Ignore();
+    dma_error_log_count = 0U;
     rx_error_count = 0U;
     atomic_store_explicit(&tx_error_count, 0U, memory_order_relaxed);
     elog_log_uart_recovery_Ignore();
@@ -271,6 +287,28 @@ void test_dma_error_releases_bus_and_next_response_is_sent(void)
 
     simulate_tx_complete();
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
+}
+
+void test_dma_error_is_logged_once_from_process_context_not_from_callback(void)
+{
+    exchange();
+    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+
+    huart4.gState = HAL_UART_STATE_READY;
+    dma_tx_handle.State = HAL_DMA_STATE_READY;
+    huart4.ErrorCode = HAL_UART_ERROR_DMA;
+    HAL_UART_ErrorCallback(&huart4);
+
+    /* ISR baglaminda log yazilmaz; bus yine de serbest birakilir. */
+    TEST_ASSERT_EQUAL_UINT32(0U, dma_error_log_count);
+    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
+
+    /* Process pass hatayi bir kez loglar, ikinci pass tekrar loglamaz. */
+    (void)modbus_poll(&s_modbus);
+    TEST_ASSERT_EQUAL_UINT32(1U, dma_error_log_count);
+    (void)modbus_poll(&s_modbus);
+    TEST_ASSERT_EQUAL_UINT32(1U, dma_error_log_count);
 }
 
 void test_start_failure_releases_bus_and_next_response_works(void)
