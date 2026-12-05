@@ -152,6 +152,27 @@ void test_logout_requires_authenticated_session(void)
     route_and_handle_request(&request);
 }
 
+/**
+ * @brief GET /device/reboot yalniz yonetici oturumunda cihazi yeniden baslatir.
+ *
+ * user rolu 403 alir ve reboot_system_delayed cagrilmaz.
+ */
+void test_get_reboot_requires_admin(void)
+{
+    http_request_t request = {.method = HTTP_METHOD_GET, .path = "/device/reboot"};
+
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(false);
+    http_send_error_Expect(403, "Admin role required");
+    route_and_handle_request(&request);
+
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    http_send_json_Expect("{\"message\":\"Rebooting\",\"success\":true}", 38);
+    reboot_system_delayed_Expect(3000);
+    route_and_handle_request(&request);
+}
+
 void test_firmware_chunk_routes_exact_numeric_parameters_and_aliases(void)
 {
     static const char *const queries[] =

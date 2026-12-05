@@ -188,12 +188,14 @@ static void route_and_handle_request(http_request_t *request)
     /* GET requests */
     if (request->method == HTTP_METHOD_GET) {
 
-        /* Admin-only GET uçlari (Y6.5): hassas konfigürasyon + konsol.
-         * user rolü izleme (status/monitor/faults) + reboot yapabilir. */
+        /* Admin-only GET uclari (Y6.5): hassas konfigurasyon, konsol ve reboot.
+         * user rolu yalniz izleme (status/monitor/faults) yapabilir; parolasi
+         * saklanmadigi icin cihazi yeniden baslatamaz. */
         if ((strcmp(request->path, "/config/device") == 0) ||
             (strcmp(request->path, "/config/iec104") == 0) ||
             (strcmp(request->path, "/syslogs") == 0) ||
-            (strcmp(request->path, "/serial") == 0)) {
+            (strcmp(request->path, "/serial") == 0) ||
+            (strcmp(request->path, "/device/reboot") == 0)) {
 
             if (!http_handlers_is_admin()) {
                 CCSLOG(XCOLOR_RED, "[HTTP] Forbidden (GET): %s\r\n", request->path);
