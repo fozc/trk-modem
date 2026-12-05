@@ -173,6 +173,15 @@ PROCESS_THREAD(iec104_send_temporary_faults, ev, data)
 
     PT_SEM_SIGNAL(&process_pt, &iec104_tx_sem);
 
+    /* Sorgu beklerken DIN kaydinda takilip birakan replay, yeni olay veya
+     * STARTDT beklemeden kalan kayitlar icin yeniden baslatilir. STARTDT
+     * emniyet sayaci hala bekliyorsa erken tetiklenmez. */
+    if (!process_is_running(&iec104_replay_fallback_timer))
+    {
+        iec104_replay_link_established();
+        process_poll(&iec104_replay_fallback_timer);
+    }
+
     PROCESS_END();
 }
 
@@ -235,6 +244,15 @@ PROCESS_THREAD(iec104_send_permanent_faults, ev, data)
     }
 
     PT_SEM_SIGNAL(&process_pt, &iec104_tx_sem);
+
+    /* Sorgu beklerken DIN kaydinda takilip birakan replay, yeni olay veya
+     * STARTDT beklemeden kalan kayitlar icin yeniden baslatilir. STARTDT
+     * emniyet sayaci hala bekliyorsa erken tetiklenmez. */
+    if (!process_is_running(&iec104_replay_fallback_timer))
+    {
+        iec104_replay_link_established();
+        process_poll(&iec104_replay_fallback_timer);
+    }
 
     PROCESS_END();
 }
