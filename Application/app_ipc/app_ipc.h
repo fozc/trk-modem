@@ -46,12 +46,14 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 /**
- * @brief Check if the currently installed firmware is approved.
+ * @brief SPI Flash'ta gecerli bir onay IPC mesaji olup olmadigini sorgular.
  *
- * Reads the bootloader superblock from SPI flash and validates its
- * CRC before checking the is_approved field.
+ * Bootloader superblock'u okunmaz. BOOT_IPC_FLASH_ADDR adresindeki IPC
+ * mesajinin magic ve CRC degeri dogrulanir, ardindan self_test_passed
+ * alanina bakilir.
  *
- * @return true if firmware is approved, false otherwise.
+ * @return Gecerli mesajda self_test_passed sifirdan farkliysa true,
+ *         aksi halde false.
  */
 bool app_ipc_is_firmware_approved(void);
 
