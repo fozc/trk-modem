@@ -5,14 +5,13 @@
  *         fatihozcan@gmail.com
  *
  * Request-scoped capture: the HTTP handler provides the response buffer
- * (web_shell_capture_begin); command output and the rf echo are
+ * (web_shell_capture_begin); command output is
  * JSON-escaped straight into it. There is no internal staging buffer.
  */
 
 #include "web_shell.h"
 #include "web_json.h"
 #include <stdbool.h>
-#include <string.h>
 #include "xprintf.h"
 
 /* ======================================================================
@@ -76,34 +75,25 @@ static void capture_putc(uint8_t ch)
 }
 
 /* ======================================================================
- *  RX callback: rf echo or shell command execution
+ *  RX callback: shell command execution
  * ====================================================================== */
 
 static web_shell_rx_cb_t rx_cb;
 
 static void default_rx_handler(const uint8_t *data, uint16_t len, uint8_t level)
 {
-    if ((len >= 2U) && (memcmp(data, "rf", 2) == 0))
-    {
-        /* rf passthrough: echo the command text back */
-        for (uint16_t i = 0U; i < len; i++)
-        {
-            capture_putc(data[i]);
-        }
-    }
-    else
-    {
-        shell_putchar_fn_t prev_putc = shell_get_putchar();
-        void (*prev_xout)(int) = xfunc_output;
+    (void)len;
 
-        shell_set_putchar(web_shell_putchar); /* SHELL_LOG -> capture */
-        xdev_out(web_shell_putchar);          /* CSLOG/xprintf -> capture */
+    shell_putchar_fn_t prev_putc = shell_get_putchar();
+    void (*prev_xout)(int) = xfunc_output;
 
-        shell_execute_remote((const char *)data, level);
+    shell_set_putchar(web_shell_putchar); /* SHELL_LOG -> capture */
+    xdev_out(web_shell_putchar);          /* CSLOG/xprintf -> capture */
 
-        shell_set_putchar(prev_putc); /* restore */
-        xdev_out(prev_xout);          /* restore */
-    }
+    shell_execute_remote((const char *)data, level);
+
+    shell_set_putchar(prev_putc); /* restore */
+    xdev_out(prev_xout);          /* restore */
 }
 
 /* ======================================================================

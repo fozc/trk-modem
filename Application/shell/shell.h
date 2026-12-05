@@ -97,6 +97,8 @@ typedef bool (*shell_auth_verify_fn_t)(uint8_t level, const char *password);
 typedef uint32_t (*shell_auth_revision_fn_t)(uint8_t level);
 void shell_set_authenticator(shell_auth_verify_fn_t verify, shell_auth_revision_fn_t revision);
 void shell_execute_remote(const char *command, uint8_t level);
+/* Komut shell_execute_remote() ile (web terminali) calisiyorsa true doner. */
+bool shell_is_remote_session(void);
 
 /* Main context only. The next local console line bypasses commands/history.
  * No characters are echoed by the shell. Redirected/web writers are rejected.

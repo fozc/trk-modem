@@ -90,4 +90,16 @@ void test_web_shell_color_does_not_consume_text_capacity(void)
     buffer[writer.used] = '\0';
     TEST_ASSERT_EQUAL_STRING("\"hello\"", buffer);
 }
+/* Web terminalinden gelen rf komutu shell'e oturum duzeyiyle iletilir. */
+void test_web_shell_executes_rf_command_with_session_level(void)
+{
+    static const char command[] = "rf inv";
+    web_shell_init(NULL);
+    shell_get_putchar_ExpectAndReturn(capture_char);
+    shell_set_putchar_Expect(web_shell_putchar);
+    shell_execute_remote_Expect(command, SHELL_LVL_USER);
+    shell_set_putchar_Expect(capture_char);
+    web_shell_on_rx((const uint8_t *)command, (uint16_t)(sizeof(command) - 1U),
+                    SHELL_LVL_USER);
+}
 /*** end of file ***/

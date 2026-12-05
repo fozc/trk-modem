@@ -48,6 +48,13 @@ static int rf_uart_bridge_shell_handler(int argc, char *argv[])
             SHELL_LOG("Permission denied.\r\n");
             return -1;
         }
+        /* Kopru konsol UART'ini saydam veri kanalina cevirir ve yalniz reset
+         * ile kapanir; web terminalinden acilmaz. */
+        if (shell_is_remote_session())
+        {
+            SHELL_LOG("rf-bridge yalniz seri konsoldan calisir.\r\n");
+            return -1;
+        }
         /* Onayi once yaz: rf_uart_bridge_enable() LPUART1'i saydam veri
          * kanalina cevirir ve konsol log cikisini susturur. */
         SHELL_LOG("[RF-BRIDGE] acildi: USART3 <-> LPUART1 "

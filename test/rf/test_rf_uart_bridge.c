@@ -66,6 +66,7 @@ void setUp(void)
     last_byte = 0U;
     shell_register_command_StubWithCallback(register_command);
     shell_get_session_level_IgnoreAndReturn(SHELL_LVL_SUPER_USER);
+    shell_is_remote_session_IgnoreAndReturn(false);
 }
 
 void tearDown(void)

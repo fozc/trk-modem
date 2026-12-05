@@ -199,6 +199,10 @@
         - -funsigned-char
       test_config_shell:
         - -funsigned-char
+      test_rf_bridge_shell_access:
+        - -funsigned-char
+        - -DUART_TX_HOST_TEST
+        - -Isupport/uart_tx
       # Drop unrelated hardware/process paths from the reset scenario.
       test_modbus_reset_scenario:
         - -flto

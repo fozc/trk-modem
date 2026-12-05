@@ -113,6 +113,11 @@ static process_event_t cmd_rcvd_event;      /* A line received from UART*/
 uint8_t shell_process_pool = 0; /* RX -> main-loop hand-off flag (poll-based builds) */
 #endif
 
+bool shell_is_remote_session(void)
+{
+    return remote_level != UINT8_MAX;
+}
+
 uint8_t shell_get_session_level(void)
 {
     if (remote_level != UINT8_MAX)
