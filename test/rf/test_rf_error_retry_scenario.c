@@ -4954,4 +4954,96 @@ void test_r24_initial_or_unchanged_identity_does_not_queue_card_replacement_refr
     TEST_ASSERT_EQUAL_UINT32(before, transmit_calls);
 }
 
+void test_scp_process_does_not_retry_before_deadline_across_tick_wrap(void)
+{
+    fake_tick = UINT32_MAX - 250U;
+    start_status_command();
+    TEST_ASSERT_EQUAL_UINT32(1U, transmit_calls);
+    /* Istek 500 ms zaman asimiyla gonderildi; sarma oncesi 150 ms ve
+     * 250 ms gecmisken yineleme yapilmaz (SCP R2.4 par. 6.2). */
+    scp_process(UINT32_MAX - 100U);
+    TEST_ASSERT_EQUAL_UINT32(1U, transmit_calls);
+    scp_process(UINT32_MAX);
+    TEST_ASSERT_EQUAL_UINT32(1U, transmit_calls);
+    TEST_ASSERT_EQUAL_UINT32(0U, done_calls);
+    scp_process(249U);
+    TEST_ASSERT_EQUAL_UINT32(2U, transmit_calls);
+}
+
+void test_scp_send_request_cfg_write_waits_one_second_and_retries_three_times(void)
+{
+    scp_packet_t request = {0};
+    const size_t count = sizeof(rf_scp_vectors) / sizeof(rf_scp_vectors[0]);
+
+    /* Gecerli 104 baytlik govde AY_06 yakalama ornegindeki WRITE'tan alinir. */
+    for (size_t index = 0U; index < count; index++)
+    {
+        const uint8_t *frame = rf_scp_vectors[index].logical;
+
+        if ((0 == strcmp("AY_06_yapilandirma_yazma.csv",
+                         rf_scp_vectors[index].source)) &&
+            (RF_SCP_CMD_CFG_WRITE == frame[3]) &&
+            (SCP_TYPE_SET == frame[2]) && (0U == request.data_len))
+        {
+            request.cmd = RF_SCP_CMD_CFG_WRITE;
+            request.type = SCP_TYPE_SET;
+            request.data_len = frame[5];
+            (void)memcpy(request.data, &frame[7], request.data_len);
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT8(104U, request.data_len);
+    TEST_ASSERT_TRUE(scp_send_request(&request, command_done));
+    TEST_ASSERT_EQUAL_UINT32(1U, transmit_calls);
+    const uint8_t first_seq = transmitted.seq;
+
+    /* SCP R2.4 par. 6.2: 0x22 CFG_WRITE icin 1 s zaman asimi, 3 yineleme,
+     * yinelemede ayni SEQ. */
+    scp_process(999U);
+    TEST_ASSERT_EQUAL_UINT32(1U, transmit_calls);
+    for (uint32_t retry = 1U; retry <= 3U; retry++)
+    {
+        scp_process(retry * 1000U);
+        TEST_ASSERT_EQUAL_UINT32(1U + retry, transmit_calls);
+        TEST_ASSERT_EQUAL_HEX8(RF_SCP_CMD_CFG_WRITE, transmitted.cmd);
+        TEST_ASSERT_EQUAL_UINT8(first_seq, transmitted.seq);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0U, done_calls);
+    scp_process(4000U);
+    TEST_ASSERT_EQUAL_UINT32(4U, transmit_calls);
+    TEST_ASSERT_EQUAL_UINT32(1U, done_calls);
+    TEST_ASSERT_EQUAL_INT(SCP_CMD_TIMEOUT, done_result);
+}
+
+static uint32_t uart_send_calls;
+
+/* UART sinirinin sahte uygulamasi: yalniz gonderim sayisini tutar. */
+void uart_send_buffer(uart_port_t port, const char *buffer, int len)
+{
+    (void)port;
+    (void)buffer;
+    (void)len;
+    uart_send_calls++;
+}
+
+void test_rf_comm_transmit_is_muted_while_uart_bridge_is_enabled(void)
+{
+    scp_packet_t request = {.dst = RF_SCP_ADDR_HUB, .src = RF_SCP_ADDR_RTU,
+                            .type = SCP_TYPE_GET, .cmd = RF_SCP_CMD_GET_STATUS,
+                            .seq = 1U};
+
+    /* rf_comm_init ile ayni baglanti: SCP cikisi rf_comm_transmit'e gider. */
+    TEST_ASSERT_EQUAL_INT(SCP_STATUS_OK,
+        scp_init(&scp_ctx, RF_SCP_ADDR_RTU, rf_comm_transmit, HAL_GetTick,
+                 100U));
+    uart_send_calls = 0U;
+    /* rf_uart_bridge.h: kopru acikken USART3 saydam kopruye aittir; RF
+     * protokol katmani bu porta kendi frame'ini yazmaz. */
+    bridge_enabled = true;
+    (void)scp_send(&scp_ctx, &request);
+    TEST_ASSERT_EQUAL_UINT32(0U, uart_send_calls);
+    bridge_enabled = false;
+    TEST_ASSERT_EQUAL_INT(SCP_STATUS_OK, scp_send(&scp_ctx, &request));
+    TEST_ASSERT_EQUAL_UINT32(1U, uart_send_calls);
+}
+
 /*** end of file ***/

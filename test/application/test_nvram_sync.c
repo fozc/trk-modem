@@ -294,6 +294,69 @@ void test_sequence_wrap(void)
     check(nvram_get_gsm_log_level() == 3U, "T15: wrapped image reloads correctly");
 }
 
+/* Iki gecerli slot hazirlar: eski goruntu (seviye 5, sequence 2) ve yeni
+ * goruntu (seviye 6, sequence 3). Eski goruntu old_slot'a geri yazilir;
+ * diger slot yeni goruntuyu tasir. */
+static void prepare_old_and_new_slots(uint32_t old_slot)
+{
+    nvram_t old_image;
+
+    boot_virgin();
+    nvram_set_gsm_log_level(5U);
+    check(nvram_sync(false) == 0, "seq: old image stored");
+    memcpy(&old_image, mock_slot_image_rw(old_slot), sizeof(nvram_t));
+
+    nvram_set_gsm_log_level(6U);
+    check(nvram_sync(false) == 0, "seq: new image stored");
+    memcpy(mock_slot_image_rw(old_slot), &old_image, sizeof(nvram_t));
+}
+
+void test_nvram_init_selects_newer_backup_sequence(void)
+{
+    /* Kaynak: project-overview "Persistent-data layout" - cift kopya
+     * sequence ile secilir; yedek (B) daha yeniyse B yuklenir. */
+    prepare_old_and_new_slots(MOCK_SLOT_A);
+    check(img(MOCK_SLOT_A)->sequence == 2U, "seq: A holds the older image");
+    check(img(MOCK_SLOT_B)->sequence == 3U, "seq: B holds the newer image");
+
+    reboot();
+    check(nvram_get_gsm_log_level() == 6U, "seq: newer backup B is loaded");
+    check(images_equal(), "seq: A repaired from the newer B");
+    check(img(MOCK_SLOT_A)->sequence == 3U, "seq: repaired A keeps sequence 3");
+}
+
+void test_nvram_init_selects_newer_primary_sequence(void)
+{
+    /* Kaynak: project-overview "Persistent-data layout" - ana (A) daha
+     * yeniyse A yuklenir ve eski B, A'dan tazelenir. */
+    prepare_old_and_new_slots(MOCK_SLOT_B);
+    check(img(MOCK_SLOT_A)->sequence == 3U, "seq: A holds the newer image");
+    check(img(MOCK_SLOT_B)->sequence == 2U, "seq: B holds the older image");
+
+    reboot();
+    check(nvram_get_gsm_log_level() == 6U, "seq: newer primary A is loaded");
+    check(images_equal(), "seq: B refreshed from the newer A");
+    check(img(MOCK_SLOT_B)->sequence == 3U, "seq: refreshed B carries sequence 3");
+}
+
+void test_nvram_init_selects_wrapped_sequence_as_newer(void)
+{
+    /* Kaynak: doc/nvram.md bolum 6 "Sequence: tasma" - uint32 sarmasinda
+     * 0, 0xFFFFFFFF'ten sonra gelir ve daha yeni sayilir. */
+    prepare_old_and_new_slots(MOCK_SLOT_A);
+    craft_sequence(MOCK_SLOT_A, 0xFFFFFFFFU);
+    craft_sequence(MOCK_SLOT_B, 0U);
+
+    reboot();
+    check(nvram_get_gsm_log_level() == 6U, "seq wrap: B with sequence 0 is newer than 0xFFFFFFFF");
+    check(images_equal(), "seq wrap: A repaired from B");
+
+    /* Yeni kayit en yeni sequence'in (0) devami olmalidir. */
+    nvram_set_rf_log_level(3U);
+    check(nvram_sync(false) == 0, "seq wrap: save after wrap");
+    check(img(MOCK_SLOT_A)->sequence == 1U, "seq wrap: next sequence continues from 0");
+}
+
 /* ---- 7. Kesinti matrisi ------------------------------------------------ */
 
 void test_torn_copy_rejected_and_repaired(void)

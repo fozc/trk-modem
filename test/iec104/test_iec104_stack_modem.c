@@ -349,6 +349,28 @@ void test_stack_modem_clock_uses_existing_rtc_sync_service(void)
     TEST_ASSERT_EQUAL_UINT8(58U, iec104_modem_fixture.clock.second);
 }
 
+void test_stack_modem_clock_command_maps_every_cp56time2a_field(void)
+{
+    /* CP56Time2a (IEC 60870-5-4 / -101 7.2.6.18, -104 C_CS_NA_1): ms LE,
+     * dakika, saat, [haftanin gunu|gun], ay, yil. Alanlar karismasin diye
+     * hepsi farkli: 30.500 ms, 15 dk, 08 sa, gun 3 (Sali), ay 7, yil 25. */
+    connect_station();
+    uint8_t command[] = {0x68U, 20U, 0U, 0U, 0U, 0U,
+        103U, 1U, 6U, 0U, 1U, 0U, 0U, 0U, 0U,
+        0x24U, 0x77U, 15U, 8U, 0x43U, 7U, 25U};
+    iec104_write_u16(&command[4], (uint16_t)(
+        iec104_modem_fixture.modem.server.core.send_sequence << 1U));
+    (void)iec104_fixture_feed(command, sizeof(command), 20U);
+    TEST_ASSERT_EQUAL_UINT32(1U, iec104_fixture_clock_count());
+    TEST_ASSERT_EQUAL_UINT16(500U, iec104_modem_fixture.clock.millisec);
+    TEST_ASSERT_EQUAL_UINT8(30U, iec104_modem_fixture.clock.second);
+    TEST_ASSERT_EQUAL_UINT8(15U, iec104_modem_fixture.clock.minute);
+    TEST_ASSERT_EQUAL_UINT8(8U, iec104_modem_fixture.clock.hour);
+    TEST_ASSERT_EQUAL_UINT8(3U, iec104_modem_fixture.clock.day);
+    TEST_ASSERT_EQUAL_UINT8(7U, iec104_modem_fixture.clock.month);
+    TEST_ASSERT_EQUAL_UINT8(25U, iec104_modem_fixture.clock.year);
+}
+
 void test_stack_modem_initial_gi_call_selects_group_without_reading_fault_storage(void)
 {
     connect_station();

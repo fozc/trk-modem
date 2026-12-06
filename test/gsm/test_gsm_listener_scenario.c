@@ -558,6 +558,25 @@ void test_prompt_error_closes_socket_before_releasing_pending_tx(void)
 }
 
 /**
+ * @brief Istem hatasi isleninince AT motoru #SH icin serbest birakilir.
+ *
+ * Kaynak: gsm_engine.c gsm_is_busy() sozlesmesi; mesgul durum yalniz
+ * gonderilmis komutun cevabi beklenirken surer ve gsm_engine_send_query()
+ * mesgulken yeni sorgu gondermez.
+ */
+void test_gsm_listener_iec104_process_prompt_error_releases_engine(void)
+{
+    gsm_listener_ctx_t *ctx = &gsm.listener[GSM_LISTENER_IEC104];
+    ctx->state = GSM_LS_DATA_MODE;
+    ctx->phase = GSM_INIT_PHASE_WAIT_RESPONSE;
+    gsm_set_free_StopIgnore();
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_ERROR);
+    gsm_set_free_Expect();
+    gsm_listener_iec104_process();
+    TEST_ASSERT_EQUAL_UINT8(GSM_LS_CLOSE_SOCKET, ctx->state);
+}
+
+/**
  * @brief Karsi taraf kapattiktan sonra #SH ERROR modemi resetlemez.
  *
  * Kaynak: cihaz testi 2026-11-29; NO CARRIER:3,1 sonrasi AT#SH=3 ERROR

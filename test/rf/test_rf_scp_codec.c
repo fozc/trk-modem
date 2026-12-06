@@ -1708,4 +1708,37 @@ void test_r24_delivered_event_batch_preserves_mh_and_ay_identity_and_subcodes(vo
     TEST_ASSERT_EQUAL_size_t(1U, batches);
 }
 
+void test_config_is_safety_just_above_0_3_is_rejected(void)
+{
+    scp_packet_t packet = first_packet(RF_SCP_CMD_CFG_WRITE, SCP_TYPE_SET);
+    uint8_t config[96];
+
+    /* SCP R2.4 4.10: Is_Safety (ofset 11) izinli araligi 0,1 - 0,3 A;
+     * ayirici araligin disindaki blogu reddeder. */
+    (void)memcpy(config, &packet.data[8], sizeof(config));
+    store_float(&config[11], 0.31f);
+    TEST_ASSERT_EQUAL_INT(RF_CMD_ERR_PARAM,
+                          rf_scp_validate_config(config, 96U));
+    store_float(&config[11], 0.09f);
+    TEST_ASSERT_EQUAL_INT(RF_CMD_ERR_PARAM,
+                          rf_scp_validate_config(config, 96U));
+    store_float(&config[11], 0.3f);
+    TEST_ASSERT_EQUAL_INT(RF_CMD_OK,
+                          rf_scp_validate_config(config, 96U));
+}
+
+void test_time_sync_rejects_month_zero(void)
+{
+    scp_packet_t packet = first_packet(RF_SCP_CMD_TIME_SYNC, SCP_TYPE_SET);
+    scp_packet_t out;
+
+    /* SCP R2.4 4.4 0x07 TIME_SYNC: month alani 1..12; 0 aralik disidir. */
+    packet.data[5] = 0U;
+    TEST_ASSERT_EQUAL_INT(RF_CMD_ERR_PARAM,
+                          rf_scp_build_packet(&packet, &out));
+    packet.data[5] = 1U;
+    TEST_ASSERT_EQUAL_INT(RF_CMD_OK,
+                          rf_scp_build_packet(&packet, &out));
+}
+
 /*** end of file ***/

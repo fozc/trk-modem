@@ -148,6 +148,19 @@ void test_uptime_minute_boundary_and_full_width_tick(void)
     TEST_ASSERT_EQUAL_UINT16(120000U & 0xFFFFU, value);
 }
 
+void test_modbus_system_stats_read_uptime_is_whole_minutes_of_ms_tick(void)
+{
+    /* Kaynak: MODBUS_REGISTER_MAP.md 7.1 - 49008 calisma suresi dakika,
+     * uptime_raw ms. 3599999 ms = 59 tam dakika (60. dakika dolmadi). */
+    bsp_get_tick_StopIgnore();
+    bsp_get_tick_IgnoreAndReturn(3599999U);
+    modbus_system_stats_invalidate_snapshot();
+    uint16_t value = 0U;
+
+    TEST_ASSERT_TRUE(modbus_system_stats_read(49008U, &value));
+    TEST_ASSERT_EQUAL_UINT16(59U, value);
+}
+
 void test_addresses_outside_dense_block_preserve_output(void)
 {
     const uint16_t invalid[] = {0U, 48999U, 49017U, UINT16_MAX};

@@ -45,6 +45,7 @@ static size_t delivered_count;
 static bool reject_record;
 static bool reject_snapshot;
 static size_t snapshots;
+static size_t read_count;
 
 clock_time_t clock_time(void)
 {
@@ -61,6 +62,7 @@ static bool read_record(iec104_event_record_t *record, uint16_t *seq,
                         int call_count)
 {
     (void)call_count;
+    read_count++;
     *record = (iec104_event_record_t)
     {
         .kind = (2U == unsent) ? IEC104_EVENT_TRIP_FAILURE : IEC104_EVENT_FAULT
@@ -134,6 +136,7 @@ void setUp(void)
     unsent = 2U;
     delivered_count = 0U;
     snapshots = 0U;
+    read_count = 0U;
     reject_record = true;
     reject_snapshot = true;
     process_init();
@@ -168,6 +171,18 @@ void test_replay_retries_unsent_alarm_then_fault_and_restores_current_states(voi
     TEST_ASSERT_EQUAL_size_t(2U, snapshots);
     TEST_ASSERT_EQUAL_UINT8(IEC104_EVENT_TRIP_FAILURE, delivered[0]);
     TEST_ASSERT_EQUAL_UINT8(IEC104_EVENT_FAULT, delivered[1]);
+}
+
+void test_replay_fallback_starts_fifteen_seconds_after_link_established(void)
+{
+    /* Kaynak: doc/Sartname_Uyum_Analizi_TEDAS_MLZ_2020-072.md - baglanti
+     * kurulduktan 15 s sonra birikmis kayitlar kendiliginden gider. */
+    iec104_replay_link_established();
+    advance((15U * CLOCK_SECOND) - 1U);
+    TEST_ASSERT_EQUAL_size_t(0U, read_count);
+    TEST_ASSERT_EQUAL_UINT16(2U, unsent);
+    advance(1U);
+    TEST_ASSERT_EQUAL_size_t(1U, read_count);
 }
 
 /*** end of file ***/

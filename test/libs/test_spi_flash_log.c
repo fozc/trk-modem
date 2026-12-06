@@ -427,6 +427,34 @@ void test_poison_fail_keeps_head(void)
     check(!sim_out_of_area && canary_intact(), "T6: stayed in area");
 }
 
+/* CRC yazma hatasi: seq + payload yazildi, CRC programi hata verdi. Kaynak:
+ * NOR yalniz 1 -> 0 programlar; dolu slota ikinci kayit yazilirsa iki
+ * degerin AND'i kalir (spi_flash_log.c O9.6 sozlesmesi, test/README.md
+ * "kayip CRC" yolu). Basariyla donen sonraki kayit bu nedenle yeni bir
+ * slota yazilmali ve yeniden acilista okunabilmelidir. */
+void test_log_write_crc_program_failure_moves_next_record_to_new_slot(void)
+{
+    sim_reset();
+    ctx_setup(2U);
+
+    check(write_one(0U) == LOG_OK, "CRC fail: first record stored");
+    arm_prog_fail(head_addr() + LOG_SEQ_SIZE + PAYLOAD, true, 1U);
+    check(write_one(1U) == LOG_ERR_FLASH_PROGRAM, "CRC fail: program error reported");
+    fail_prog_addr = 0U;
+
+    check(write_one(2U) == LOG_OK, "CRC fail: next record stored");
+    check(log_get_write_offset(&ctx) == 3U * ENTRY, "CRC fail: torn slot consumed, next record in a new slot");
+
+    reboot_ctx();
+    read_all_collect();
+    check(rec_n == 2U, "CRC fail: both stored records visible after reboot");
+    check(payload_matches(recs[0].payload, 0U) || payload_matches(recs[1].payload, 0U),
+          "CRC fail: first record intact");
+    check(payload_matches(recs[0].payload, 2U) || payload_matches(recs[1].payload, 2U),
+          "CRC fail: record written after the failure intact");
+    check(!sim_out_of_area && canary_intact(), "CRC fail: stayed in area");
+}
+
 /*
  * T7 (lazy erase): filling a sector must NOT erase the next one. The
  * oldest records survive until a new record actually needs their space.

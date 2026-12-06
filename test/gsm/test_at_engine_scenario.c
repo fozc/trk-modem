@@ -851,6 +851,36 @@ void test_data_timeout_reports_single_attempt_after_uart_completion(void)
     TEST_ASSERT_NOT_NULL(strstr(diagnostic_log, "tc=1 tc_tick=100 busy=0"));
 }
 
+/**
+ * @brief Payload yanit suresi UART gonderim suresi kadar uzatilir.
+ *
+ * Kaynak: at_engine_send_data() sozlesmesi "TX suresi dahil edilir" ve
+ * Core/Src/main.c USART1 115200 bps 8N1 (bayt basina 10 bit). 1024 bayt
+ * 1024 * 10 / 115200 s = yaklasik 88.9 ms surer.
+ */
+void test_at_engine_send_data_timeout_includes_uart_tx_duration(void)
+{
+    static uint8_t payload[1024];
+    memset(payload, 0x55, sizeof(payload));
+    TEST_ASSERT_TRUE(at_engine_send_data(payload, (uint16_t)sizeof(payload), 1000U));
+    (void)at_engine_process();
+    at_engine_dma_tx_complete_callback();
+
+    /* Baslangic 100 ms; 1000 ms + 80 ms gonderim payi icinde beklenir. */
+    now = 1180U;
+    (void)at_engine_process();
+    (void)at_engine_process();
+    TEST_ASSERT_EQUAL(AT_ENGINE_WAIT_RESPONSE, at_engine.state);
+    TEST_ASSERT_EQUAL(AT_ENGINE_RESULT_NONE, at_engine_get_result());
+
+    /* 1000 ms + 89 ms gectikten sonra zaman asimi olusur. */
+    now = 1190U;
+    (void)at_engine_process();
+    (void)at_engine_process();
+    TEST_ASSERT_EQUAL(AT_ENGINE_RESULT_TIMEOUT, at_engine_get_result());
+    TEST_ASSERT_EQUAL_UINT32(1U, dma_calls);
+}
+
 void test_payload_timeout_with_missing_dma_completion_is_aborted_on_reset(void)
 {
     const uint8_t payload[] = {1U, 2U, 3U};

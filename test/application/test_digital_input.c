@@ -340,6 +340,18 @@ void test_user_reset_does_not_reboot_when_defaults_cannot_be_saved(void)
     TEST_ASSERT_EQUAL_UINT32(0U, reset_count);
 }
 
+void test_user_reset_just_below_fifteen_seconds_still_restores_defaults(void)
+{
+    /* Kaynak: digital_input.c USER_RESET_SW esik tablosu (Doxygen):
+     * 10 s <= basili < 15 s fabrika ayarina donus, 15 s ve ustu ayrilmis.
+     * 15 s'den bir tick eksik basma hala fabrika ayari penceresindedir. */
+    digital_input_test_dispatch_user_reset(((uint32_t)CLOCK_CONF_SECOND * 15U) - 1U);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, defaults_count);
+    TEST_ASSERT_EQUAL_UINT32(1U, sync_count);
+    TEST_ASSERT_EQUAL_UINT32(1U, reset_count);
+}
+
 void test_user_reset_reserved_duration_only_logs(void)
 {
     digital_input_test_dispatch_user_reset(TEST_OTHER_TICKS);

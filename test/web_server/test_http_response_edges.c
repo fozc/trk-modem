@@ -475,4 +475,18 @@ void test_precomputed_etag_matches_runtime_for_html_and_package(void)
     TEST_ASSERT_EQUAL_size_t(output_len, (size_t)(end - output) + 4U);
 }
 
+/**
+ * @brief http_send_ok 200 OK durum satiri ve text/plain govde gonderir.
+ *
+ * Kaynak: http_response.h Doxygen "Send 200 OK response with plain text body".
+ */
+void test_http_send_ok_sends_200_status_line_and_plain_text_body(void)
+{
+    http_send_ok("hi", 2);
+    TEST_ASSERT_EQUAL_STRING_LEN("HTTP/1.1 200 OK\r\n", output, 17U);
+    TEST_ASSERT_NOT_NULL(strstr(output, "Content-Type: text/plain; charset=utf-8\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(output, "Content-Length: 2\r\n"));
+    TEST_ASSERT_EQUAL_STRING("\r\n\r\nhi", output + output_len - 6U);
+}
+
 /*** end of file ***/

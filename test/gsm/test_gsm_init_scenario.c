@@ -284,6 +284,41 @@ void test_pin_error_does_not_resubmit_until_card_removal(void)
     }
 }
 
+/**
+ * @brief SIM cikarilinca yeni karta bir PIN denemesi hakki yeniden verilir.
+ *
+ * Kaynak: gsm_init.c pin_attempted sozlesmesi "READY veya kart cikarilana
+ * kadar gonderilen PIN korunur". Otomatik PIN kapali derlemede (varsayilan)
+ * PIN hic gonderilmez; acik derleme test/scripts/run_gsm_pin.rb ile kosar.
+ */
+void test_gsm_init_old_sim_removal_rearms_pin_submission(void)
+{
+    gsm_set_init_state(GSM_SET_PIN_NO);
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_SET_PIN_NO, 1U);
+    gsm_init_old();
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_CPIN_PINNO_ERROR);
+    gsm_set_delay_Expect(3000U);
+    gsm_set_free_Expect();
+    gsm_init_old();
+
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_SIMCARD_STATUS, 1U);
+    gsm_init_old();
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_CPIN_NO_SIM);
+    led_driver_set_modem_mode_Expect(LED_MODEM_NO_SIM);
+    gsm_set_delay_Expect(3000U);
+    gsm_set_free_Expect();
+    gsm_init_old();
+
+    gsm_engine_send_query_ExpectAndReturn(ATQUERY_GET_SIMCARD_STATUS, 1U);
+    gsm_init_old();
+    gsm_engine_get_query_res_ExpectAndReturn(GSM_CPIN_SIMPIN);
+    gsm_set_delay_Expect((GSM_AUTO_PIN_ENABLED != 0U) ? 50U : 3000U);
+    gsm_set_free_Expect();
+    gsm_init_old();
+    TEST_ASSERT_EQUAL_UINT8((GSM_AUTO_PIN_ENABLED != 0U) ? GSM_SET_PIN_NO :
+        GSM_CHECK_SIMCARD_AND_PIN, gsm_get_init_state());
+}
+
 void test_reenabled_vector_steps_configure_and_open_without_listener_reopen(void)
 {
     static const uint8_t vector[] = {

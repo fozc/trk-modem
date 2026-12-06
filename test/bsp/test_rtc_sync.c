@@ -542,6 +542,43 @@ void test_sync_metadata_changes_only_after_a_successful_external_update(void)
     TEST_ASSERT_EQUAL(RTC_SOURCE_SHELL, rtc_get_last_sync().source);
 }
 
+void test_rtc_sync_distinct_clock_fields_reach_hw_and_epoch(void)
+{
+    /* Saat, dakika ve saniye birbirinden farkli secilir; alan karismasi
+     * gorunur olur. Beklenen epoch: POSIX Unix zamani,
+     * 2026-10-04 12:34:56 UTC = 1791117296. */
+    const rtc_t value = {
+        .millisec = 0U, .second = 56U, .minute = 34U, .hour = 12U,
+        .day = 4U, .month = 10U, .year = 26U
+    };
+    TEST_ASSERT_TRUE(rtc_sync(&value));
+    TEST_ASSERT_EQUAL_UINT8(12U, hw_time.Hours);
+    TEST_ASSERT_EQUAL_UINT8(34U, hw_time.Minutes);
+    TEST_ASSERT_EQUAL_UINT8(56U, hw_time.Seconds);
+    TEST_ASSERT_EQUAL_UINT8(12U, stored.hour);
+    TEST_ASSERT_EQUAL_UINT8(34U, stored.minute);
+    TEST_ASSERT_EQUAL_UINT8(56U, stored.second);
+    TEST_ASSERT_EQUAL_UINT32(1791117296U, epoch_value);
+    TEST_ASSERT_EQUAL_UINT32(1791117296U, rtc_get_last_sync().timestamp);
+}
+
+void test_rtc_resync_distinct_clock_fields_give_unix_epoch(void)
+{
+    /* Beklenen epoch: POSIX Unix zamani, 2026-11-15 07:08:09 UTC. */
+    prepare_hw_time();
+    hw_time.Hours = 7U;
+    hw_time.Minutes = 8U;
+    hw_time.Seconds = 9U;
+    hw_date.Month = 11U;
+    hw_date.Date = 15U;
+    expect_hw_read();
+    rtc_resync_sw_from_hw();
+    TEST_ASSERT_EQUAL_UINT8(7U, stored.hour);
+    TEST_ASSERT_EQUAL_UINT8(8U, stored.minute);
+    TEST_ASSERT_EQUAL_UINT8(9U, stored.second);
+    TEST_ASSERT_EQUAL_UINT32(1794726489U, epoch_value);
+}
+
 void test_unknown_time_source_preserves_clock_and_last_update(void)
 {
     const rtc_t value = valid_time();

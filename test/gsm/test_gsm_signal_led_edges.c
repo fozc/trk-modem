@@ -67,4 +67,27 @@ void test_valid_endpoints_map_to_a_level(void)
                           gsm_signal_led_get_level());
 }
 
+/* 3G rscp degerini siniflandirip seviyeyi dondurur. */
+static gsm_signal_level_t classify_rscp(uint8_t rscp)
+{
+    gsm_info_set_signal_quality_4G(255U);
+    gsm_info_set_signal_quality_3G(rscp);
+    gsm_signal_led_update();
+    TEST_ASSERT_EQUAL_INT(GSM_SIGNAL_TECH_3G, gsm_signal_led_get_tech());
+
+    return gsm_signal_led_get_level();
+}
+
+void test_gsm_signal_led_update_rscp_level_boundaries(void)
+{
+    /* Kaynak: gsm_signal_led.c modul basligi esik tablosu (3GPP TS 27.007
+     * 8.69): rscp 0 WEAK, 25 FAIR, 49 GOOD, 72 EXCELLENT. */
+    TEST_ASSERT_EQUAL_INT(GSM_SIGNAL_LEVEL_WEAK, classify_rscp(24U));
+    TEST_ASSERT_EQUAL_INT(GSM_SIGNAL_LEVEL_FAIR, classify_rscp(25U));
+    TEST_ASSERT_EQUAL_INT(GSM_SIGNAL_LEVEL_FAIR, classify_rscp(48U));
+    TEST_ASSERT_EQUAL_INT(GSM_SIGNAL_LEVEL_GOOD, classify_rscp(49U));
+    TEST_ASSERT_EQUAL_INT(GSM_SIGNAL_LEVEL_GOOD, classify_rscp(71U));
+    TEST_ASSERT_EQUAL_INT(GSM_SIGNAL_LEVEL_EXCELLENT, classify_rscp(72U));
+}
+
 /*** end of file ***/

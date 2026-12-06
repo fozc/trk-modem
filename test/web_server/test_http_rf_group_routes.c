@@ -223,4 +223,126 @@ void test_invalid_firmware_chunk_parameters_never_reach_update_handler(void)
     route_and_handle_request(&request);
 }
 
+/* Kaynak: doc/WEB_ARAYUZU_KULLANIM_KILAVUZU.md "Hizli basvuru" tablosu:
+ * IEC 104, Sistem gunlukleri, Cihaz yonetimi, Parola degistir, Servis konsolu
+ * ve Yazilim guncelleme icin yonetici yetkisi gerekir; http_server.c Y6.5. */
+static const char *const admin_get_paths[] =
+{
+    "/syslogs", "/serial", "/config/device", "/config/iec104"
+};
+
+static const char *const admin_post_paths[] =
+{
+    "/auth/password", "/serial", "/config/device", "/config/iec104",
+    "/fw_start", "/fw_chunk", "/fw_finish", "/fw_reboot", "/fw_apply"
+};
+
+/**
+ * @brief user rolu yonetici GET uclarinda 403 alir ve hicbir isleyici calismaz.
+ */
+void test_user_role_gets_403_on_admin_get_endpoints(void)
+{
+    http_request_t request = {.method = HTTP_METHOD_GET, .query_string = "t=valid&from=1"};
+
+    for (size_t index = 0U; index < (sizeof(admin_get_paths) / sizeof(admin_get_paths[0])); index++)
+    {
+        request.path = (char *)admin_get_paths[index];
+        http_handlers_is_authenticated_ExpectAndReturn(true);
+        http_handlers_is_admin_ExpectAndReturn(false);
+        http_send_error_Expect(403, "Admin role required");
+        route_and_handle_request(&request);
+    }
+}
+
+/**
+ * @brief Yonetici ayni GET uclarinda ilgili isleyiciye ulasir.
+ */
+void test_admin_role_reaches_admin_get_handlers(void)
+{
+    http_request_t request = {.method = HTTP_METHOD_GET, .query_string = "t=valid&from=1"};
+
+    request.path = "/syslogs";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    http_handlers_set_query_string_Expect(request.query_string);
+    handle_get_syslogs_json_Expect();
+    route_and_handle_request(&request);
+
+    request.path = "/serial";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    handle_get_web_shell_Expect();
+    route_and_handle_request(&request);
+
+    request.path = "/config/device";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    handle_get_device_config_json_Expect();
+    route_and_handle_request(&request);
+
+    request.path = "/config/iec104";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    handle_get_iec_config_json_Expect();
+    route_and_handle_request(&request);
+}
+
+/**
+ * @brief user rolu yonetici POST uclarinda 403 alir; parola, konsol, ayar ve
+ *        firmware isleyicileri cagrilmaz.
+ */
+void test_user_role_gets_403_on_admin_post_endpoints(void)
+{
+    http_request_t request = {.method = HTTP_METHOD_POST, .query_string = "t=valid&o=0",
+                              .body = "{}", .body_length = 2};
+
+    for (size_t index = 0U; index < (sizeof(admin_post_paths) / sizeof(admin_post_paths[0])); index++)
+    {
+        request.path = (char *)admin_post_paths[index];
+        http_handlers_is_authenticated_ExpectAndReturn(true);
+        http_handlers_is_admin_ExpectAndReturn(false);
+        http_send_error_Expect(403, "Admin role required");
+        route_and_handle_request(&request);
+    }
+}
+
+/**
+ * @brief Yonetici parola, konsol ve ayar POST uclarinda isleyiciye ulasir.
+ */
+void test_admin_role_reaches_admin_post_handlers(void)
+{
+    http_request_t request = {.method = HTTP_METHOD_POST, .query_string = "t=valid",
+                              .body = "{}", .body_length = 2};
+
+    request.path = "/auth/password";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    handle_post_password_Expect("{}");
+    route_and_handle_request(&request);
+
+    request.path = "/serial";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    handle_post_web_shell_Expect("{}");
+    route_and_handle_request(&request);
+
+    request.path = "/config/device";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    handle_post_device_config_json_Expect("{}");
+    route_and_handle_request(&request);
+
+    request.path = "/config/iec104";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    handle_post_iec_config_json_Expect("{}");
+    route_and_handle_request(&request);
+
+    request.path = "/fw_apply";
+    http_handlers_is_authenticated_ExpectAndReturn(true);
+    http_handlers_is_admin_ExpectAndReturn(true);
+    handle_fw_apply_Expect();
+    route_and_handle_request(&request);
+}
+
 /*** end of file ***/

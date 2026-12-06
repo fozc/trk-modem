@@ -3742,4 +3742,84 @@ void test_r24_143_subcode_eight_does_not_clear_existing_counter_maintenance(void
     TEST_ASSERT_EQUAL_UINT8(4U, status.counter_status);
 }
 
+/* Mevcut test_valid_record_at_slot_99_consumes_to_zero son istek olarak
+ * yuku sifir olan READ_HEAD istegini okur ve 0x48 yuva degil sira numarasi
+ * tasir; bu yuzden yuva sarmasini sinamaz. Bu test 0x46 yolunda gonderilen
+ * yuva numarasini dogrudan denetler. */
+void test_legacy_consume_after_slot_99_sends_slot_zero(void)
+{
+    start_read(99U, 0U);
+    scp_packet_t packet = capture(RF_SCP_CMD_LOG_READ_RANGE, SCP_TYPE_ACK);
+
+    respond(&packet);
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_size_t(1U, raw_writes);
+    confirm_consumption();
+    packet = (scp_packet_t){.cmd = RF_SCP_CMD_LOG_CONSUME_IF,
+        .type = SCP_TYPE_ERROR, .src = RF_SCP_ADDR_HUB, .dst = RF_SCP_ADDR_RTU,
+        .data_len = 1U, .data = {RF_SCP_ERR_UNKNOWN_CMD}};
+    respond(&packet);
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_HEX8(RF_SCP_CMD_LOG_READ_HEAD, request.cmd);
+    respond(&read_head);
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_HEX8(RF_SCP_CMD_LOG_CONSUME_TO, request.cmd);
+    TEST_ASSERT_EQUAL_UINT8(2U, request.data_len);
+    /* SCP R2.4 4.6 0x46: son okunan yuva k ise k + 1 gonderilir, halka
+     * sonunda 0'a doner; 100 yuvali halkada 99'dan sonra 0 beklenir. */
+    TEST_ASSERT_EQUAL_UINT16(0U, scp_unpack_u16(request.data));
+}
+
+void test_lower_total_with_unchanged_position_reports_store_reset(void)
+{
+    start_read(36U, 37U);
+    scp_packet_t packet = capture(RF_SCP_CMD_LOG_READ_RANGE, SCP_TYPE_ACK);
+
+    respond(&packet);
+    rf_events_process(tick);
+    verify_head_then_expect_consume(36U);
+    packet = capture(RF_SCP_CMD_LOG_CONSUME_IF, SCP_TYPE_ACK);
+    respond(&packet);
+    console_length = 0U;
+    console_output[0] = '\0';
+    rf_events_process(tick + 60001U);
+    TEST_ASSERT_EQUAL_HEX8(RF_SCP_CMD_LOG_READ_HEAD, request.cmd);
+    /* SCP R2.4 4.6 depo sifirlama tablosu, acilista bicimlendirme:
+     * head 1, wrap 0, tail 0, total 1. Onceki yanit head 37, wrap 1,
+     * total 137 oldugu icin modular fark iki yanitta da 0'dir. */
+    packet = read_head;
+    scp_pack_u16(packet.data, 1U);
+    scp_pack_u16(&packet.data[2], 0U);
+    put_u32(&packet.data[4], 1U);
+    scp_pack_u16(&packet.data[8], 0U);
+    respond(&packet);
+    /* SCP R2.4 4.6 depo sifirlanmasinin tespiti: total onceki yanittan
+     * kucukse fark degismese de depo sifirlanmistir; durum uretilir ve
+     * cekme guncel tail'den surer. */
+    TEST_ASSERT_NOT_NULL(strstr(console_output, "MH event store reset detected"));
+    rf_events_process(tick + 60001U);
+    TEST_ASSERT_EQUAL_HEX8(RF_SCP_CMD_LOG_READ_RANGE, request.cmd);
+    TEST_ASSERT_EQUAL_UINT16(0U, scp_unpack_u16(request.data));
+}
+
+void test_r2_unverified_source_record_increments_source_mismatch_count(void)
+{
+    rf_service_status_t status;
+
+    start_read(36U, 37U);
+    scp_packet_t packet = capture(RF_SCP_CMD_LOG_READ_RANGE, SCP_TYPE_ACK);
+    /* Envanterdeki EUI-64 ozetinden farkli src_eui_hash (SCP R2.4 4.7
+     * Kaynagin ayrilmasi): kaynak dogrulanamaz. */
+    scp_pack_u16(&packet.data[56], 0x1787U);
+    update_crc(&packet);
+    respond(&packet);
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_size_t(1U, raw_writes);
+    rf_get_service_status(&status);
+    /* rf.h rf_service_status_t: source_mismatches, saklanan kayitlardan
+     * dogrulanamayan kaynak sayisini tasiyan oturum tanisidir; tek kayit
+     * icin 1 beklenir. */
+    TEST_ASSERT_EQUAL_UINT32(1U, status.source_mismatches);
+}
+
 /*** end of file ***/

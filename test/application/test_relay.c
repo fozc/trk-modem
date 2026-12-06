@@ -238,6 +238,24 @@ void test_relay_stays_at_peak_until_deadline_then_changes_to_hold(void)
     TEST_ASSERT_EQUAL_UINT32(1U, timer_stop_count);
 }
 
+void test_relay_service_timer_hold_duty_is_reduced_below_peak(void)
+{
+    /* Kaynak: relay.h Doxygen sozlesmesi - PEAK %100 (1000 permille)
+     * surulur, HOLD bobin gucunu azaltmak icin dusurulur ama kontaklari
+     * kapali tutar. Kesin HOLD degeri donanim testine kadar gecicidir;
+     * bu nedenle yalniz 0 < HOLD < 1000 siniri dogrulanir. */
+    fake_now = 100U;
+    relay_set(RELAY_CH_1, true);
+    relay_test_apply_commands();
+    TEST_ASSERT_EQUAL_UINT16(1000U, duty[RELAY_CH_1]);
+
+    fake_now = (clock_time_t)(100U + TEST_PEAK_TICKS);
+    relay_test_service_timer();
+    TEST_ASSERT_TRUE(relay_is_on(RELAY_CH_1));
+    TEST_ASSERT_LESS_THAN_UINT16(1000U, duty[RELAY_CH_1]);
+    TEST_ASSERT_GREATER_THAN_UINT16(0U, duty[RELAY_CH_1]);
+}
+
 void test_relay_off_cancels_peak_and_stops_timer(void)
 {
     relay_set(RELAY_CH_1, true);

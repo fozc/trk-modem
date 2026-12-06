@@ -69,6 +69,29 @@ void test_efw_parser_rejects_unknown_identity_key(void)
     TEST_ASSERT_NOT_EQUAL(0, efw_parse(header, sizeof(header), &result));
 }
 
+void test_efw_parse_base_reads_build_date_and_time_offsets(void)
+{
+    /* Kaynak: doc/EFW_DOSYA_FORMATI.md taban basligi - ofset 32 day,
+     * 33 month, 34-35 year (little-endian), 36 hour, 37 minute,
+     * 38 second. Her alana farkli deger verilir. */
+    efw_t result;
+    header[32] = 21U;
+    header[33] = 7U;
+    header[34] = 0xEAU;
+    header[35] = 0x07U;
+    header[36] = 13U;
+    header[37] = 45U;
+    header[38] = 58U;
+
+    TEST_ASSERT_EQUAL_INT(0, efw_parse_base(header, EFW_BASE_HEADER_SIZE, &result));
+    TEST_ASSERT_EQUAL_UINT8(21U, result.day);
+    TEST_ASSERT_EQUAL_UINT8(7U, result.month);
+    TEST_ASSERT_EQUAL_UINT16(2026U, result.year);
+    TEST_ASSERT_EQUAL_UINT8(13U, result.hour);
+    TEST_ASSERT_EQUAL_UINT8(45U, result.minute);
+    TEST_ASSERT_EQUAL_UINT8(58U, result.second);
+}
+
 void test_efw_base_parser_accepts_first_receive_block_only(void)
 {
     efw_t result;

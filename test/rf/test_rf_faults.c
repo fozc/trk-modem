@@ -1064,4 +1064,48 @@ void test_boot_change_during_detection_without_outcome_keeps_uncertainty(void)
     TEST_ASSERT_EQUAL_UINT32(1U, counts(1U).uncertain);
 }
 
+void test_r1_117_in_sequence_prevents_three_from_becoming_temporary(void)
+{
+    /* SCP R2.4 4.8 sinif tablosu (R1 kurali): ust kesici actiktan sonra
+     * yazilan 3, dizi 100, 101 ya da 117 ile bitmediyse gecici arizadir.
+     * Dizide 117 oldugu icin 3 gecici ariza sayilmaz. */
+    event.src_eui_hash = 0U;
+    (void)classify(4U, 1U, 10000U);
+    (void)classify(6U, 1U, 11000U);
+    (void)classify(117U, 1U, 12000U);
+    TEST_ASSERT_EQUAL_INT(RF_FAULT_NONE, classify(3U, 1U, 30000U));
+    TEST_ASSERT_EQUAL_UINT32(0U, counts(1U).temporary);
+}
+
+void test_live_with_idle_state_but_nonzero_fault_count_cannot_close_phase(void)
+{
+    bind_phases();
+    (void)classify(1U, 1U, 10000U);
+    ready_phase(2U, 1U);
+    ready_phase(3U, 3U);
+    /* SCP R2.4 4.8 Kapanisin RTU'da izlenmesi, adim 1: kapanis icin
+     * Current_Fault_Count = 0 ve Current_State = 1 birlikte gerekir.
+     * Yalniz Current_State = 1 olan canli veri adim 1'i saglamaz. */
+    rf_scp_live_t live = {.source = 5U, .boot_counter = 1U,
+        .uptime_sec = 1000U, .seq = 1000U, .state = 1U, .fault_count = 1U};
+    rf_faults_live(&live, 10U);
+    live.uptime_sec++;
+    live.seq++;
+    rf_faults_live(&live, 20U);
+    TEST_ASSERT_FALSE(rf_faults_needs_head(21U));
+    rf_faults_ring_empty(rf_faults_head_started(), 21U);
+    TEST_ASSERT_FALSE(counts(1U).is_final);
+    /* Ayni faz arizasiz canli veriyle uc adimi tamamlayinca kapanir. */
+    live.fault_count = 0U;
+    live.uptime_sec++;
+    live.seq++;
+    rf_faults_live(&live, 30U);
+    live.uptime_sec++;
+    live.seq++;
+    rf_faults_live(&live, 40U);
+    TEST_ASSERT_TRUE(rf_faults_needs_head(41U));
+    rf_faults_ring_empty(rf_faults_head_started(), 41U);
+    TEST_ASSERT_TRUE(counts(1U).is_final);
+}
+
 /*** end of file ***/

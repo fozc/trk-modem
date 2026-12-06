@@ -71,19 +71,27 @@ void http_send_bad_request(void)
 {
     response_status = 400;
 }
+static char sent_body[512];
+/* Gonderilen govdeyi sozlesme testleri icin saklar. */
+static void capture_body(const char *body, int length)
+{
+    sent_body[0] = '\0';
+    if ((body != NULL) && (length > 0) && ((size_t)length < sizeof(sent_body))) {
+        memcpy(sent_body, body, (size_t)length);
+        sent_body[length] = '\0';
+    }
+}
 void http_send_json(const char *body, int length)
 {
-    (void)body;
-    (void)length;
     response_status = 200;
+    capture_body(body, length);
 }
 void http_send_response(int status, const char *reason, const char *type, const char *body, int length)
 {
     (void)reason;
     (void)type;
-    (void)body;
-    (void)length;
     response_status = status;
+    capture_body(body, length);
 }
 static HAL_StatusTypeDef hardware_random(RNG_HandleTypeDef *handle, uint32_t *word, int call)
 {
@@ -336,6 +344,171 @@ void test_factory_can_change_admin_password_from_web(void)
     TEST_ASSERT_TRUE(device_auth_set_password(AUTH_ACCOUNT_ADMIN, "from-usb"));
     http_handlers_set_auth_from_token(query);
     TEST_ASSERT_FALSE(http_handlers_is_authenticated());
+}
+
+/* Kaynak: commit ab292ed "login deneme kilidi ekle (5 hatali giris -> 60 sn
+ * blok)" ve kullanici karari 2026-12-06 (O2 genel kilit kabul edilmis risk,
+ * mevcut 5 hata / 60 s davranisi korunur). */
+#define CONTRACT_LOCK_FAILURE_COUNT    5U
+#define CONTRACT_LOCKOUT_MS            60000U
+
+/* Kaynak: README.md 8.1 ve kullanim kilavuzu bolum 5: oturum 15 dakika
+ * islemsizlikte kapanir (15 * 60 * 1000 ms). */
+#define CONTRACT_SESSION_IDLE_MS       900000U
+
+/* Kaynak: http_session_token.h ve web istemcisi; token 32 hex karakterdir. */
+#define CONTRACT_TOKEN_LEN             32U
+
+static const char admin_login[]  = "{\"username\":\"admin\",\"password\":\"admin\"}";
+static const char wrong_login[]  = "{\"username\":\"admin\",\"password\":\"wrong\"}";
+
+/* Yanit govdesindeki "token" degerini kopyalar; bulunamazsa bos dizi birakir. */
+static void copy_body_token(char *token, size_t token_size)
+{
+    static const char key[] = "\"token\":\"";
+    const char *start = strstr(sent_body, key);
+    size_t length = 0U;
+
+    token[0] = '\0';
+    if (start == NULL) {
+        return;
+    }
+
+    start += sizeof(key) - 1U;
+    while ((start[length] != '\0') && (start[length] != '"') && (length < (token_size - 1U))) {
+        token[length] = start[length];
+        length++;
+    }
+    token[length] = '\0';
+}
+
+static bool is_hex_text(const char *text)
+{
+    for (size_t i = 0U; text[i] != '\0'; i++)
+    {
+        const char ch = text[i];
+        const bool is_hex = ((ch >= '0') && (ch <= '9')) || ((ch >= 'A') && (ch <= 'F')) ||
+                            ((ch >= 'a') && (ch <= 'f'));
+        if (!is_hex) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * @brief Dort hatali deneme kilitlemez; besinci hata dogru parolayi da reddeder.
+ */
+void test_handle_post_login_locks_on_fifth_consecutive_failure(void)
+{
+    for (uint32_t attempt = 0U; attempt < (CONTRACT_LOCK_FAILURE_COUNT - 1U); attempt++)
+    {
+        handle_post_login(wrong_login);
+        TEST_ASSERT_EQUAL_INT(401, response_status);
+    }
+    handle_post_login(admin_login);
+    TEST_ASSERT_EQUAL_INT(200, response_status);
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+
+    /* Basarili giris sayaci sifirlar; yeni seride besinci hata kilitler. */
+    handle_post_logout();
+    for (uint32_t attempt = 0U; attempt < CONTRACT_LOCK_FAILURE_COUNT; attempt++) {
+        handle_post_login(wrong_login);
+    }
+    handle_post_login(admin_login);
+    TEST_ASSERT_EQUAL_INT(401, response_status);
+    TEST_ASSERT_NOT_NULL(strstr(sent_body, "Too many attempts"));
+    TEST_ASSERT_FALSE(http_handlers_is_authenticated());
+    TEST_ASSERT_EQUAL_CHAR('\0', handler_state.session_token[0]);
+}
+
+/**
+ * @brief Kilit 60 saniye surer; sure dolunca dogru parola kabul edilir.
+ */
+void test_handle_post_login_lockout_lasts_sixty_seconds(void)
+{
+    for (uint32_t attempt = 0U; attempt < CONTRACT_LOCK_FAILURE_COUNT; attempt++) {
+        handle_post_login(wrong_login);
+    }
+
+    test_tick += CONTRACT_LOCKOUT_MS - 1U;
+    handle_post_login(admin_login);
+    TEST_ASSERT_EQUAL_INT(401, response_status);
+    TEST_ASSERT_FALSE(http_handlers_is_authenticated());
+
+    test_tick += 1U;
+    handle_post_login(admin_login);
+    TEST_ASSERT_EQUAL_INT(200, response_status);
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+}
+
+/**
+ * @brief Etkin oturum suresi uzatir; 15 dakikayi asan bosluk oturumu kapatir.
+ */
+void test_http_handlers_set_auth_from_token_expires_after_fifteen_idle_minutes(void)
+{
+    handle_post_login(admin_login);
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+    snprintf(query, sizeof(query), "t=%s", handler_state.session_token);
+
+    /* 15 dakikadan kisa bosluklar oturumu korur ve sureyi yeniler. */
+    test_tick += CONTRACT_SESSION_IDLE_MS - 60000U;
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+    test_tick += CONTRACT_SESSION_IDLE_MS - 60000U;
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+    TEST_ASSERT_TRUE(http_handlers_session_active());
+
+    /* Son istekten sonra 15 dakikayi asan bosluk. */
+    test_tick += CONTRACT_SESSION_IDLE_MS + 1U;
+    TEST_ASSERT_FALSE(http_handlers_session_active());
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_FALSE(http_handlers_is_authenticated());
+    TEST_ASSERT_EQUAL_CHAR('\0', handler_state.session_token[0]);
+
+    /* Suresi dolan token geri donmez. */
+    test_tick += 1U;
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_FALSE(http_handlers_is_authenticated());
+}
+
+/**
+ * @brief Giris yaniti istemcinin sonraki isteklerde kullanacagi token'i ve rolu tasir.
+ *
+ * Kaynak: web-page/index.html giris akisi r.token ve r.role alanlarini okur,
+ * token'i ?t= ile geri gonderir.
+ */
+void test_handle_post_login_body_carries_usable_token_and_role(void)
+{
+    char token[HTTP_SESSION_TOKEN_SIZE + 8U];
+
+    handle_post_login(admin_login);
+    TEST_ASSERT_EQUAL_INT(200, response_status);
+    TEST_ASSERT_NOT_NULL(strstr(sent_body, "\"success\":true"));
+    TEST_ASSERT_NOT_NULL(strstr(sent_body, "\"role\":\"admin\""));
+    copy_body_token(token, sizeof(token));
+    TEST_ASSERT_EQUAL_size_t(CONTRACT_TOKEN_LEN, strlen(token));
+    TEST_ASSERT_TRUE(is_hex_text(token));
+
+    /* Govdedeki token yeni baglantida oturumu dogrular. */
+    http_handlers_reset();
+    snprintf(query, sizeof(query), "t=%s", token);
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_TRUE(http_handlers_is_admin());
+
+    /* user hesabi (parola user<IP ilk oktet + 1>) kendi rolunu alir. */
+    handle_post_login("{\"username\":\"user\",\"password\":\"user11\"}");
+    TEST_ASSERT_EQUAL_INT(200, response_status);
+    TEST_ASSERT_NOT_NULL(strstr(sent_body, "\"role\":\"user\""));
+    copy_body_token(token, sizeof(token));
+    TEST_ASSERT_EQUAL_size_t(CONTRACT_TOKEN_LEN, strlen(token));
+    http_handlers_reset();
+    snprintf(query, sizeof(query), "t=%s", token);
+    http_handlers_set_auth_from_token(query);
+    TEST_ASSERT_TRUE(http_handlers_is_authenticated());
+    TEST_ASSERT_FALSE(http_handlers_is_admin());
 }
 
 void tearDown(void)

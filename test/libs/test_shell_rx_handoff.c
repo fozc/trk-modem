@@ -11,6 +11,28 @@
 #include "unity.h"
 #include "mock_bsp.h"
 
+#include <stdatomic.h>
+
+/* Release fence noktasinda bir kez calisacak kesme benzetimi. Uretim
+ * kodundaki fence, surecin tampon devri sirasindaki tek kesilme noktasini
+ * isaretler; test bu noktada RX kesmesini calistirabilir. */
+static void (*release_fence_hook)(void) = NULL;
+
+static void run_signal_fence(memory_order order)
+{
+    atomic_signal_fence(order);
+    if ((order == memory_order_release) && (release_fence_hook != NULL))
+    {
+        void (*hook)(void) = release_fence_hook;
+
+        release_fence_hook = NULL;
+        hook();
+    }
+}
+
+#undef atomic_signal_fence
+#define atomic_signal_fence(order) run_signal_fence(order)
+
 /* Ozel RX durumunu okuyabilmek icin uretim kodu dogrudan dahil edilir. */
 #include "../../Application/shell/shell.c"
 
@@ -123,6 +145,40 @@ void test_enter_right_after_handback_is_not_lost(void)
     TEST_ASSERT_EQUAL_INT(1, shell_rx_ready());
     shell_process();
     TEST_ASSERT_EQUAL_UINT32(2U, ping_calls);
+    assert_receiver_owns_buffer();
+}
+
+static void receive_line_in_isr(void)
+{
+    receive("ping\r");
+}
+
+/**
+ * @brief Tampon devrinin ortasinda gelen Enter konsolu kilitlemez.
+ *
+ * Kaynak: shell.c sahiplik sozlesmesi - surec once rx_ready'yi temizler,
+ * tamponu en son rx_state = 1 ile ISR'ye verir; aksi halde arada gelen
+ * Enter'in bildirimi silinir ve konsol kilitlenir. Kesme, iki yazma
+ * arasindaki release fence noktasinda benzetilir.
+ */
+void test_shell_reset_rx_enter_during_handback_does_not_lock_console(void)
+{
+    receive("ping\r");
+    release_fence_hook = receive_line_in_isr;
+    shell_process();
+    TEST_ASSERT_NULL(release_fence_hook);
+    TEST_ASSERT_EQUAL_UINT32(1U, ping_calls);
+
+    /* Ya tampon ISR'dedir ya da teslim edilen satir bildirilmistir. */
+    TEST_ASSERT_TRUE((rx_state == 1U) || (shell_rx_ready() != 0));
+
+    if (shell_rx_ready() != 0) {
+        shell_process();
+    }
+    receive("ping\r");
+    TEST_ASSERT_EQUAL_INT(1, shell_rx_ready());
+    shell_process();
+    TEST_ASSERT_TRUE(ping_calls >= 2U);
     assert_receiver_owns_buffer();
 }
 

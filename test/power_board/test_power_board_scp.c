@@ -719,4 +719,63 @@ void test_r24_delivered_alarm_masks_and_restart_notifications_reach_snapshot_and
     TEST_ASSERT_EQUAL_HEX32(0x10U, read_snapshot(0U).active_alarms);
 }
 
+void test_alarm_names_match_every_spec_level_code(void)
+{
+    /* Kaynak: MH_STM32_RTU_SCP_Arayuzu_R2.4.md 5.3 seviye alarmlari tablosu
+     * (kod = dizi sirasi). */
+    static const char *const expected[] =
+    {
+        "AKU_COK_DUSUK", "BESLEME_COKUYOR", "AKU_SOGUK", "AKU_SICAK",
+        "AKU_DUSUK", "AKU_YUKSEK", "GIRIS_ASIRI_GERILIM",
+        "AKU_OVP_SARJ_YASAGI", "AKU_OVP_KALICI", "KART_SICAK", "SOGUK",
+        "SARJ_DENETLEYICI_HATA", "OLCUM_BAYAT", "TELEMETRI_YOK",
+        "MH_I2C_KAPALI", "SARJ_DENETLEYICI_OKUNAMADI", "KOR",
+        "STM_OLCUM_BAYAT", "SOC_DUSUK", "KART_YUVA_KAPALI", "AKU_YOK"
+    };
+
+    for (size_t code = 0U; code < (sizeof(expected) / sizeof(expected[0])); code++)
+    {
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(expected[code], power_board_alarm_name((uint8_t)code),
+                                         expected[code]);
+    }
+}
+
+void test_power_board_handle_summary_logs_each_critical_level_alarm_as_error(void)
+{
+    /* Kaynak: SCP R2.4 5.3 "Onem" sutunu: kod 0, 1, 6, 7, 8 ve 16 KRITIK;
+     * kod 2 YUKSEK. KRITIK alarm ERROR, YUKSEK seviye alarmi WARN kaydi
+     * mevcut testlerdeki kod 0 ve kod 20 seviyeleriyle aynidir. */
+    static const uint8_t critical_codes[] = {0U, 1U, 6U, 7U, 8U, 16U};
+
+    for (size_t index = 0U; index < sizeof(critical_codes); index++)
+    {
+        power_board_scp_init();
+        log_calls = 0U;
+        rf_scp_message_t message = summary();
+        message.body.power.active_alarms = UINT32_C(1) << critical_codes[index];
+        TEST_ASSERT_TRUE(power_board_handle_summary(&message, 0U));
+        TEST_ASSERT_EQUAL_UINT32(1U, log_calls);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(ELOG_LEVEL_ERROR, last_log_level,
+                                      power_board_alarm_name(critical_codes[index]));
+    }
+
+    power_board_scp_init();
+    rf_scp_message_t message = summary();
+    message.body.power.active_alarms = UINT32_C(1) << 2U;
+    TEST_ASSERT_TRUE(power_board_handle_summary(&message, 0U));
+    TEST_ASSERT_EQUAL_INT(ELOG_LEVEL_WARN, last_log_level);
+}
+
+void test_power_board_handle_alarm_logs_sudden_drop_last_gasp_as_error(void)
+{
+    /* Kaynak: SCP R2.4 5.3: SON_NEFES (0x20) deger0=1 ani gerilim dusumu
+     * KRITIK oneme sahiptir; KRITIK olay ERROR seviyesinde kaydedilir. */
+    rf_scp_message_t message = alarm(1U, 0x20U, 2U, 9U);
+
+    message.body.alarm.value0 = 1U;
+    TEST_ASSERT_TRUE(power_board_handle_alarm(&message, 0U));
+    TEST_ASSERT_EQUAL_UINT32(1U, log_calls);
+    TEST_ASSERT_EQUAL_INT(ELOG_LEVEL_ERROR, last_log_level);
+}
+
 /*** end of file ***/

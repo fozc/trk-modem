@@ -230,6 +230,21 @@ void test_secure_rng_seed_error_during_read_recovers_on_the_next_request(void)
     TEST_ASSERT_EQUAL_UINT32(2U, read_count);
 }
 
+void test_bsp_random_secure_word_rejects_word_while_seed_error_current(void)
+{
+    /* Kaynak: STM32U3 HAL RNG_RecoverSeedError notu - SECS '1' iken
+     * RNG_DR'deki sayi kullanilmamalidir. Okumadan sonra yalniz SECS
+     * gorulse bile kelime reddedilir ve birikime eklenmez. */
+    uint32_t value = 99U;
+    uint32_t before = bsp_get_random_accumulator();
+    flags_after_read = RNG_FLAG_SECS;
+
+    TEST_ASSERT_FALSE(bsp_random_secure_word(&value));
+    TEST_ASSERT_EQUAL_UINT32(0U, value);
+    TEST_ASSERT_EQUAL_UINT32(1U, read_count);
+    TEST_ASSERT_EQUAL_UINT32(before, bsp_get_random_accumulator());
+}
+
 void test_secure_rng_clock_error_does_not_attempt_seed_recovery(void)
 {
     uint32_t value = 99U;

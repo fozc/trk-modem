@@ -540,6 +540,30 @@ void test_stack_t3_test_confirmation_and_timeout(void)
     TEST_ASSERT_EQUAL(IEC104_CORE_CLOSED, core.state);
 }
 
+void test_stack_t3_test_frame_is_not_sent_before_t3_boundary(void)
+{
+    /* Test yapilandirmasi t3=20000 ms; IEC 60870-5-104 5.2: bosta kalma
+     * t3 dolmadan TESTFR act gonderilmez, t3 dolunca gonderilir. */
+    iec104_core_poll(&core, 19999U);
+    TEST_ASSERT_EQUAL_size_t(0U, frame_count);
+    TEST_ASSERT_FALSE(core.test_pending);
+    iec104_core_poll(&core, 20000U);
+    TEST_ASSERT_EQUAL_size_t(1U, frame_count);
+    TEST_ASSERT_EQUAL_UINT8(0x43U, frames[0][2]);
+}
+
+void test_stack_testfr_confirmation_timeout_uses_full_t1(void)
+{
+    /* Test yapilandirmasi t1=15000 ms; IEC 60870-5-104 5.2: TESTFR act
+     * onayi t1 icinde gelmezse baglanti kapanir, t1 dolmadan kapanmaz. */
+    iec104_core_poll(&core, 20000U);
+    TEST_ASSERT_TRUE(core.test_pending);
+    iec104_core_poll(&core, 34999U);
+    TEST_ASSERT_NOT_EQUAL(IEC104_CORE_CLOSED, core.state);
+    iec104_core_poll(&core, 35000U);
+    TEST_ASSERT_EQUAL(IEC104_CORE_CLOSED, core.state);
+}
+
 void test_stack_timer_wrap_is_unsigned(void)
 {
     iec104_core_open(&core, UINT32_MAX - 99U);

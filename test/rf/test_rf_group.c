@@ -2172,4 +2172,71 @@ void test_r24_crc_mismatch_does_not_authorize_post_applied_maintenance(void)
     TEST_ASSERT_EQUAL_INT(RF_GROUP_MISMATCH, status().state);
 }
 
+void test_rf_group_process_commit_is_not_sent_after_epoch_wait_starts(void)
+{
+    TEST_ASSERT_TRUE(rf_group_start(2U, 1U));
+    unused_group();
+    for (size_t index = 0U; index < 3U; index++)
+    {
+        rf_group_process(tick);
+        TEST_ASSERT_EQUAL_HEX8(RF_SCP_CMD_CFG_WRITE,
+                               requests[request_count - 1U].cmd);
+        ack();
+    }
+    /* SCP R2.4 par. 4.3: 0x2A sonrasi 90 s dolmadan 0x22/0x24 gonderilmez;
+     * uc WRITE onaylandiktan sonra da COMMIT (0x24) bu kurala uyar. */
+    epoch_ready = false;
+    rf_group_process(tick);
+    TEST_ASSERT_EQUAL_size_t(4U, request_count);
+    TEST_ASSERT_EQUAL_HEX8(RF_SCP_CMD_CFG_WRITE,
+                           requests[request_count - 1U].cmd);
+}
+
+void test_rf_group_handle_status_applied_reports_reason_none_to_inventory(void)
+{
+    write_three_and_commit();
+    ack();
+    rf_scp_message_t report = captured_report(3U);
+
+    /* SCP R2.4 par. 4.9 sebep tablosu: APPLIED sonucu sebep 0 (NONE). */
+    rf_inventory_config_finished_StopIgnore();
+    rf_inventory_config_finished_Expect(status().feeder, 0U);
+    TEST_ASSERT_TRUE(rf_group_handle_status(&report));
+    TEST_ASSERT_EQUAL_INT(RF_GROUP_APPLIED, status().state);
+}
+
+void test_rf_group_abort_ack_reports_user_abort_reason_to_inventory(void)
+{
+    write_three_and_commit();
+    ack();
+    TEST_ASSERT_TRUE(rf_group_abort());
+    TEST_ASSERT_EQUAL_HEX8(RF_SCP_CMD_CFG_ABORT,
+                           requests[request_count - 1U].cmd);
+    /* SCP R2.4 par. 4.9 ve par. 6.1 madde 6: kabul edilen 0x26 islemi
+     * sebep 10 (USER_ABORT) ile bitirir. */
+    rf_inventory_config_finished_StopIgnore();
+    rf_inventory_config_finished_Expect(status().feeder, 10U);
+    ack();
+    TEST_ASSERT_EQUAL_INT(RF_GROUP_CANCELLED, status().state);
+}
+
+void test_rf_group_process_status_poll_waits_before_tick_wrap(void)
+{
+    tick = UINT32_MAX - 999U;
+    write_three_and_commit();
+    ack();
+    /* test/README.md grup servisi: durum sorgusu 5 s araliklidir; sarma
+     * oncesi yalniz 499 ms gecmisken sorgu gonderilmez. */
+    tick = UINT32_MAX - 500U;
+    rf_group_process(tick);
+    TEST_ASSERT_EQUAL_size_t(5U, request_count);
+    tick = UINT32_MAX;
+    rf_group_process(tick);
+    TEST_ASSERT_EQUAL_size_t(5U, request_count);
+    tick = 4000U;
+    rf_group_process(tick);
+    TEST_ASSERT_EQUAL_size_t(6U, request_count);
+    TEST_ASSERT_EQUAL_HEX8(RF_SCP_CMD_CFG_STATUS_GET, requests[5].cmd);
+}
+
 /*** end of file ***/
