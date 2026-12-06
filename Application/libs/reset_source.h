@@ -2,7 +2,8 @@
  * reset_source.h
  *
  *  Created on: Jun 30, 2026
- *      Author: fatih.ozcan
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
  *
  * STM32 reset-cause detection.
  *
@@ -67,7 +68,8 @@ reset_source_flag_t reset_source_get_flags(void);
 uint32_t reset_source_get_raw(void);
 
 /*
- * @brief Test whether the captured reset was abnormal (IWDG/WWDG/BOR/low-power).
+ * @brief Yakalanan reset anormal mi: BOR, IWDG, WWDG, low-power veya yalniz
+ *        PIN (harici watchdog ya da elle NRST).
  */
 bool reset_source_is_abnormal(void);
 

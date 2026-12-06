@@ -2,7 +2,8 @@
  * reset_source.c
  *
  *  Created on: Jun 30, 2026
- *      Author: fatih.ozcan
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
  *
  * STM32 reset-cause detection. Reads the RCC clock control & status register
  * (RCC->CSR) once at boot, decodes it into generic reset_source_flag_t flags,
@@ -38,7 +39,9 @@ static const reset_source_name_map_t s_name_map[] =
 
 #define RESET_SOURCE_NAME_MAP_COUNT  (sizeof(s_name_map) / sizeof(s_name_map[0]))
 
-/* Causes considered abnormal (fault-class) rather than a normal boot. */
+/* Kendi basina anormal sayilan nedenler. BOR enerji vermede de olusur
+ * (olculen: BOR|PIN); besleme cokmesinden ayirt edilemedigi icin anormal
+ * sayilir. */
 #define RESET_SOURCE_ABNORMAL_MASK                                  \
     ((uint32_t)RESET_SOURCE_BROWNOUT  | (uint32_t)RESET_SOURCE_IWDG | \
      (uint32_t)RESET_SOURCE_WWDG      | (uint32_t)RESET_SOURCE_LOW_POWER)
@@ -157,7 +160,8 @@ void reset_source_print(void)
     {
         if ((s_flags & s_name_map[i].flag) != 0u)
         {
-            if ((s_name_map[i].flag & RESET_SOURCE_ABNORMAL_MASK) != 0u)
+            if (((s_name_map[i].flag & RESET_SOURCE_ABNORMAL_MASK) != 0u) ||
+                (s_flags == (uint32_t)RESET_SOURCE_EXTERNAL_PIN))
             {
                 CSLOG_WARN("  %s\r\n", s_name_map[i].p_name);
             }
@@ -171,7 +175,10 @@ void reset_source_print(void)
 
 bool reset_source_is_abnormal(void)
 {
-    return ((s_flags & RESET_SOURCE_ABNORMAL_MASK) != 0u);
+    /* Yalniz PIN: yazilim istemedi, enerji de kesilmedi; NRST disaridan
+     * cekildi (harici watchdog veya elle reset). */
+    return (((s_flags & RESET_SOURCE_ABNORMAL_MASK) != 0u) ||
+            (s_flags == (uint32_t)RESET_SOURCE_EXTERNAL_PIN));
 }
 
 /* ===========================================================================
