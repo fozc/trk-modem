@@ -203,8 +203,12 @@ arm-none-eabi-objdump -d Release/troika-smart-breaker-modem.elf \
     --disassemble=HardFault_Handler
 ```
 
-Beklenen: tam olarak 6 komut (`tst/ite/mrseq/mrsne/mov/b`), prologue
-yok. C kodu içermemelidir (GCC naked fonksiyonlarda C desteklemez).
+Beklenen: prologue yok, yalnız assembly. İlk beş komut çerçeveyi seçer
+(`tst/ite/mrseq/mrsne/mov`). Ardından `CFSR.STKOF` denetimi gelir: stack
+taşmasında MSP ile MSPLIM arasında 1024 bayttan az yer varsa MSP `_estack`
+değerine alınır, MSP sınırdaysa çerçeve işaretçisi sıfırlanır. Son komut
+`b HardFault_Handler_C` olmalıdır. C kodu içermemelidir (GCC naked
+fonksiyonlarda C desteklemez).
 
 ### A.8 Kasıtlı HardFault testi (APP-1 tipi doğrulama)
 

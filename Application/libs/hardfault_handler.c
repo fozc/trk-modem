@@ -251,18 +251,24 @@ void HardFault_Handler_C(StackFrame_t *StackFrame, uint32_t lr_value)
 
 	/* Stash the fault trace in TAMP backup registers FIRST: these survive
 	 * the watchdog reset that follows, and app_main persists them to elog
-	 * at the next boot. Plain register writes, safe in fault context. */
-	rtc_bkpr_write(HF_BKPR_DR_PC, StackFrame->PC);
-	rtc_bkpr_write(HF_BKPR_DR_LR, StackFrame->LR);
+	 * at the next boot. Plain register writes, safe in fault context.
+	 * Durum yazmaclari cerceveden once yazilir. Yigin tasmasinda cerceve
+	 * yigina yazilamamis olabilir; o durumda PC/LR sifir kaydedilir. */
 	rtc_bkpr_write(HF_BKPR_DR_CFSR, cfsr);
 	rtc_bkpr_write(HF_BKPR_DR_HFSR, hfsr.HFSR);
+	rtc_bkpr_write(HF_BKPR_DR_PC, (StackFrame != NULL) ? StackFrame->PC : 0U);
+	rtc_bkpr_write(HF_BKPR_DR_LR, (StackFrame != NULL) ? StackFrame->LR : 0U);
 	rtc_bkpr_write(HF_BKPR_DR_MAGIC, HF_BKPR_MAGIC);
 
 	/* Fault output must never be silenced by a disabled console logger
 	 * (the main loop keeps it off during normal operation). */
 	console_logger_set_enabled(true, false);
 
-	print_stackframe(StackFrame, lr_value);
+	if (StackFrame != NULL) {
+		print_stackframe(StackFrame, lr_value);
+	} else {
+		CSLOG_ERR("Stack overflow: no exception frame, LR/EXC_RETURN= 0x%08x\r\n", lr_value);
+	}
 	CSLOG( " SCB->BFAR  = 0x%08lx\r\n", bfar);
 	CSLOG( " SCB->MMFAR = 0x%08lx\r\n", mmfar);
 	CSLOG( " SCB->CFSR  = 0x%08lx\r\n", cfsr);
@@ -291,7 +297,15 @@ __attribute__((naked)) void HardFault_Handler(void)
 {
 	/* Basic assembly only -- GCC does not support C code in naked
 	 * functions.  Select the stacked frame per EXC_RETURN bit 2 and
-	 * tail-branch to the C handler, which never returns. */
+	 * tail-branch to the C handler, which never returns.
+	 *
+	 * Yigin tasmasi (CFSR.STKOF) ve MSP ile MSPLIM arasinda C isleyicisine
+	 * yetecek yer yoksa MSP yiginin tepesine alinir; aksi halde isleyicinin
+	 * ilk push komutu siniri yeniden asar ve fault kaydi yazilamadan cekirdek
+	 * kilitlenir (2026-12-06 kart olcumu). Isleyici geri donmedigi icin eski
+	 * yigin icerigi gerekmez. MSP tam sinirda ise cercevenin gecerli oldugu
+	 * garanti edilemez; r0 = 0 gecilir ve PC/LR sifir kaydedilir. Arada kalan
+	 * durumda cerceve eski adresinden okunmaya devam eder. */
 	__asm volatile
 	(
 		"tst   lr, #4              \r\n"
@@ -299,7 +313,23 @@ __attribute__((naked)) void HardFault_Handler(void)
 		"mrseq r0, msp             \r\n"
 		"mrsne r0, psp             \r\n"
 		"mov   r1, lr              \r\n"
+		"ldr   r2, =0xE000ED28     \r\n" /* SCB->CFSR */
+		"ldr   r2, [r2]            \r\n"
+		"tst   r2, #0x00100000     \r\n" /* UFSR.STKOF */
+		"beq   2f                  \r\n"
+		"mrs   r2, msp             \r\n"
+		"mrs   r3, msplim          \r\n"
+		"subs  r2, r2, r3          \r\n"
+		"cmp   r2, #1024           \r\n" /* C isleyicisi icin ayrilan pay */
+		"bhs   2f                  \r\n"
+		"cbnz  r2, 1f              \r\n"
+		"movs  r0, #0              \r\n"
+		"1:                        \r\n"
+		"ldr   r2, =_estack        \r\n"
+		"msr   msp, r2             \r\n"
+		"2:                        \r\n"
 		"b     HardFault_Handler_C \r\n"
+		".ltorg                    \r\n"
 	);
 }
 

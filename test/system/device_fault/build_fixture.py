@@ -20,7 +20,7 @@ def fixture_sources(original):
     assert bsp.count(marker) == 1, "unexpected BSP init layout"
     bsp = bsp.replace(marker,
         b'#include "../../test/system/device_fault/fixture.h"\n\n' + marker, 1)
-    marker = b"\tapp_ipc_init();"
+    marker = b"app_ipc_init();"
     assert app.count(marker) == 1, "unexpected shell init layout"
     app = app.replace(marker, marker +
         b"\n    extern void hw_fault_fixture_init(void);\n"

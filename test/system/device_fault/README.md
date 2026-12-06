@@ -51,6 +51,16 @@ log seviyeleri geri yüklenmelidir. Mevcut kayıtlar topluca silinmemelidir.
   görülmeli; watchdog sonrasında cihaz açılmalı ve kalıcı elog içindeki
   PC/LR/CFSR/HFSR dump ile birebir eşleşmelidir.
 
+- `stkof-big`: stack bolken `sub sp` ile sınır aşılır. Döküm ve kalıcı
+  elog `cfsr=0x00100000` (STKOF) ile aynı PC/LR değerlerini taşımalıdır.
+- `stkof-mid`: MSP sınırın 256 bayt üstüne alınıp `sub sp` ile sınır
+  aşılır; çerçeve sığar, işleyici payından az yer kalır. Kalıcı elog
+  `cfsr=0x00100000` ile dökümdeki PC/LR değerlerini taşımalıdır.
+- `stkof-edge`: MSP sınırın 8 bayt üstüne alınıp `push` yapılır; exception
+  çerçevesi için yer kalmaz. Kalıcı elog `cfsr=0x00100000`, `pc=0`, `lr=0`
+  taşımalıdır. Bu üç mod `run_faults.py` içinde yoktur; konsoldan elle
+  tetiklenir.
+
 HAL dönüş enjeksiyonu fiziksel DMA arızası değildir. Başarısızlıkta normal
 moda dönüş HardFault/reset sonrasında olur; otomatik toparlanma garantisi
 çıkarılmamalıdır. Bu fixture GSM UART1 arızasını enjekte etmez.

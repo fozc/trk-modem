@@ -55,13 +55,49 @@ static int hw_fault_command(int argc, char **argv)
 {
     if ((2 != argc) || (NULL == argv))
     {
-        SHELL_LOG("hwtest hardfault|timeout|recover|fail|resume|status\r\n");
+        SHELL_LOG("hwtest hardfault|stkof-big|stkof-mid|stkof-edge|timeout|recover|fail|resume|status\r\n");
         return -1;
     }
     if (0 == strcmp(argv[1], "hardfault"))
     {
         SHELL_LOG("HWTEST: triggering undefined instruction\r\n");
         __asm volatile("udf #0");
+    }
+    else if (0 == strcmp(argv[1], "stkof-big"))
+    {
+        /* Yigin bolken buyuk bir yerel alan ayirma: SP guncellemesi MSPLIM
+         * altina iner. Fault yoksa watchdog resetine kadar beklenir. */
+        SHELL_LOG("HWTEST: triggering stack overflow (large frame)\r\n");
+        __asm volatile("sub sp, sp, #0x2000");
+        for (;;) {
+            /* Beklenen fault olusmadi; harici watchdog resetler. */
+        }
+    }
+    else if (0 == strcmp(argv[1], "stkof-mid"))
+    {
+        /* MSP sinirin 256 bayt ustune alinir: exception cercevesi sigar,
+         * ancak C isleyicisi icin ayrilan paydan az yer kalir. */
+        SHELL_LOG("HWTEST: triggering stack overflow (frame fits)\r\n");
+        __asm volatile("mrs r0, msplim      \n"
+                       "add r0, r0, #256    \n"
+                       "mov sp, r0          \n"
+                       "sub sp, sp, #0x2000 \n");
+        for (;;) {
+            /* Beklenen fault olusmadi; harici watchdog resetler. */
+        }
+    }
+    else if (0 == strcmp(argv[1], "stkof-edge"))
+    {
+        /* MSP sinirin 8 bayt ustune alinir; sonraki push siniri asar ve
+         * exception girisinde cerceve icin yer kalmaz. */
+        SHELL_LOG("HWTEST: triggering stack overflow (at limit)\r\n");
+        __asm volatile("mrs r0, msplim \n"
+                       "add r0, r0, #8 \n"
+                       "mov sp, r0     \n"
+                       "push {r0-r3}   \n");
+        for (;;) {
+            /* Beklenen fault olusmadi; harici watchdog resetler. */
+        }
     }
     else if (0 == strcmp(argv[1], "resume"))
     {
