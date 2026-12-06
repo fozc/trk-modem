@@ -223,3 +223,12 @@ A08-A11 bölümlerindedir. İlgili davranış değiştirilmeden önce okunmalıd
   `keys/README.md` izlenmelidir. Anahtarlar otomatik olarak kaldırılmamalı,
   değiştirilmemeli, arşivlenmemeli ve Git geçmişi yeniden yazılmamalıdır.
   Bu karar onları üretim anahtarı olarak onaylamaz.
+- LE910R1 modemin payload sonrası susması modem firmware hatasıdır
+  (kullanıcı kararı 2026-11-30). Belirti: `#SSENDEXT` payload'u DMA ile
+  eksiksiz gönderildikten sonra modem UART'tan hiç bayt göndermez; RTU
+  SEND_DATA zaman aşımı, yanıtsız `#ENHRST` ve cold boot ile toparlanır
+  (2026-11-29 soak testinde 1217 baytlık web yanıtında gözlendi).
+  Üretici düzeltecektir. Bu belirti RTU GSM kodunda bulgu olarak
+  açılmamalı, ek retry, watchdog veya reset yolu eklenmemelidir. Testlerde
+  bilinen modem firmware sorunu olarak raporlanmalı, modem firmware
+  güncellemesinden sonra yeniden doğrulanmalıdır.
