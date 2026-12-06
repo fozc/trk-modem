@@ -309,8 +309,15 @@ void test_iec_common_address_supports_existing_16_bit_range(void)
 {
     TEST_ASSERT_EQUAL_INT(1, parse_iec_config("{\"CommonAddr\":300}", &iec));
     TEST_ASSERT_EQUAL_UINT16(300U, iec.common_address);
-    TEST_ASSERT_EQUAL_INT(1, parse_iec_config("{\"CommonAddr\":65535}", &iec));
-    TEST_ASSERT_EQUAL_UINT16(UINT16_MAX, iec.common_address);
+    TEST_ASSERT_EQUAL_INT(1, parse_iec_config("{\"CommonAddr\":65534}", &iec));
+    TEST_ASSERT_EQUAL_UINT16(65534U, iec.common_address);
+}
+
+void test_common_address_rejects_global_address(void)
+{
+    /* IEC 60870-5-104: iki oktetli CA'da 0xFFFF genel (global) adrestir;
+     * istasyon adresi olarak kabul edilmemelidir. */
+    TEST_ASSERT_EQUAL_INT(0, parse_iec_config("{\"CommonAddr\":65535}", &iec));
 }
 
 void test_iec_originator_rejects_8_bit_overflow(void)

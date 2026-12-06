@@ -173,7 +173,7 @@
     "CommonAddr": {
       "kind": "int",
       "lo": 1,
-      "hi": 65535,
+      "hi": 65534,
       "options": [],
       "label": "Common Adres"
     },

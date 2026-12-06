@@ -262,12 +262,22 @@ static bool validate_iec_windows(const jiec_config_t *config)
     return true;
 }
 
-/* Validate IEC104 common address (1-65535) */
+/* Validate IEC104 common address (1-65534) */
 static bool validate_common_address(uint16_t common_address)
 {
     if (common_address == 0)
     {
         CSLOG_ERR("[VALIDATION] ERROR: Common address cannot be 0\r\n");
+        return false;
+    }
+    /* IEC 60870-5-104 iki oktetli CA'da 0xFFFF genel (global) adrestir.
+     * Istasyon adresi olarak verilirse iec104.c bu adrese gelen komutlari
+     * UkComAdrASDU ile reddeder; iec104_server_init() de bu degeri kabul
+     * etmez. */
+    if (common_address == UINT16_MAX)
+    {
+        CSLOG_ERR("[VALIDATION] ERROR: Common address 65535 is the global "
+                  "address\r\n");
         return false;
     }
     /* 255 is broadcast address, should be avoided for single device */

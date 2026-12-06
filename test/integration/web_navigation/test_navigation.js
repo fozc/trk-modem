@@ -622,8 +622,10 @@ async function checkPage(html, label) {
     document.getElementById('iec-OriginatorAddr').value = '256';
     assert.equal(run("validatePage('iec104')"), false);
     document.getElementById('iec-OriginatorAddr').value = '255';
-    document.getElementById('iec-CommonAddr').value = '65535';
+    document.getElementById('iec-CommonAddr').value = '65534';
     assert.equal(run("validatePage('iec104')"), true);
+    document.getElementById('iec-CommonAddr').value = '65535';
+    assert.equal(run("validatePage('iec104')"), false);
     document.getElementById('iec-CommonAddr').value = '65536';
     assert.equal(run("validatePage('iec104')"), false);
     document.getElementById('iec-CommonAddr').value = '300';

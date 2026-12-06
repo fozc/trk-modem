@@ -547,7 +547,7 @@ def phase_c_iec104():
             "OriginatorAddr": snapshot["OriginatorAddr"] + 1
             if snapshot["OriginatorAddr"] < 255 else 0,
             "CommonAddr": snapshot["CommonAddr"] + 1
-            if snapshot["CommonAddr"] not in (65535, 254) else 1,
+            if snapshot["CommonAddr"] not in (65534, 254) else 1,
             "SBO": not snapshot["SBO"],
             "SBOTimeout": 30 if snapshot["SBOTimeout"] != 30 else 31,
         }
