@@ -1429,6 +1429,11 @@ void iec104_process_i_frame(const i_format_control_t *iframe)
     *
     * Hata durumunda NEGATIVE ACK (UkTypeId) gonderilerek SCADA'ya
     * paketin reddedildigi bildirilmektedir.
+    *
+    * NOTE: Alternatif yontem, uzunlugu tutmayan pakette yanit vermeden TCP
+    * oturumunu kapatmaktir. Oturum acik kalsin ve SCADA reddi gorsun diye
+    * olumsuz yanit (COT=44) secilmistir; SCADA tarafi bu yanitla sorun
+    * yasarsa oturumu kapatma yontemine gecilebilir.
     */
 
     // 1. Beklenen minimum veri uzunlugunu al (tablo IOA haric obje boyutunu verir)
