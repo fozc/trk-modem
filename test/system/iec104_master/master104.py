@@ -28,6 +28,7 @@ class Master104:
         self.host = host
         self.port = port
         self.ca = common_address
+        self.is_stopped = False
         self.evidence = evidence
         self.frames = []            # (t_mono, dir, raw, parsed)
         self._lock = threading.Condition()
@@ -109,6 +110,7 @@ class Master104:
             pass
 
     def stop(self):
+        self.is_stopped = True
         self.disconnect()
         try:
             self.client.stop()

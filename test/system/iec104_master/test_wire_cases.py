@@ -111,6 +111,23 @@ class NegativeCases(unittest.TestCase):
                 cases_wire._open(ctx)
         factory.assert_called_once()
 
+    def test_idle_suite_master_is_activated_once_before_its_close(self):
+        calls = []
+        master = SimpleNamespace(host="unused", port=0, evidence=None, is_stopped=False)
+        master.connect = lambda timeout_s: calls.append("connect")
+
+        def stop():
+            calls.append("stop")
+            master.is_stopped = True
+
+        master.stop = stop
+        ctx = SimpleNamespace(master=master, oracle={"ca": 1}, console=None)
+        with patch.object(cases_wire, "WireMaster") as factory:
+            factory.return_value.connect.return_value = True
+            cases_wire._open(ctx)
+            cases_wire._open(ctx)
+        self.assertEqual(["connect", "stop", "stop"], calls)
+
     def run_clock(self, positive=False, jump=False):
         wire = Mock()
 
@@ -286,7 +303,7 @@ class LinkCases(unittest.TestCase):
 
 
 class ConsoleTime(unittest.TestCase):
-    """RTC observations must come from lines printed after the request."""
+    """RTC gozlemi istekten sonra basilan satirlardan gelmelidir."""
 
     class Console:
         def __init__(self, old_lines, reply):
@@ -318,6 +335,86 @@ class ConsoleTime(unittest.TestCase):
             with patch.object(cases_wire.console_io, "observe_console_time",
                               side_effect=[(2026, 10, 19, 14, 0, 0), None]):
                 self.assertEqual("FAIL", cases_wire.j04_invalid_clock(ctx)[0])
+
+
+class FakeSession:
+    """Senaryolu DUT oturumu: baslangic karesi yasi, kapanis ve yanitlar."""
+
+    def __init__(self, init_age=0.0, closes=True, answer_gi=False, echo=None):
+        self.init_age, self.closes = init_age, closes
+        self.answer_gi, self.echo = answer_gi, echo
+        self.is_connected = True
+        self.send_sn, self.receive_sn = 0, 1
+        self.sent, self.replies = [], []
+
+    def _reply(self, type_id, cot, pn=0, raw=b""):
+        self.replies.append((time.monotonic(), "rx", raw,
+                             {"kind": "I", "asdu": {"type": type_id, "cot": cot, "pn": pn}}))
+
+    def wait(self, predicate, timeout, t0=None):
+        init = (time.monotonic() - self.init_age, "rx", b"", {"kind": "I", "asdu": {"type": 70}})
+        for frame in [init] + self.replies:
+            if predicate(frame):
+                return True, frame
+        if self.closes:
+            self.is_connected = False
+        return False, None
+
+    def since(self, t0):
+        return list(self.replies)
+
+    def interrogate(self, qoi):
+        self.sent.append(("gi", qoi, self.send_sn))
+        if self.answer_gi:
+            self._reply(100, 7)
+            self._reply(100, 10)
+
+    def command(self, type_id, payload, cot=6, ca=None, acknowledge_sn=None):
+        self.sent.append(("cmd", type_id, payload))
+        if self.echo is not None:
+            self._reply(type_id, 7, raw=bytes(12) + self.echo(payload))
+
+    def _send(self, raw):
+        self.sent.append(("raw", raw))
+
+    def stop(self):
+        pass
+
+
+class NewLinkCases(unittest.TestCase):
+    def run_case(self, case, sessions, t1=45):
+        ctx = SimpleNamespace(oracle={"t1": t1, "ca": 1})
+        with patch.object(cases_wire, "_open", side_effect=sessions):
+            return case(ctx)
+
+    def test_silent_master_passes_only_for_a_close_at_t1_and_a_new_session(self):
+        self.assertEqual("PASS", self.run_case(cases_wire.j13_silent_master_t1,
+                                               [FakeSession(init_age=45), FakeSession()])[0])
+        self.assertEqual("FAIL", self.run_case(cases_wire.j13_silent_master_t1,
+                                               [FakeSession(init_age=5), FakeSession()])[0])
+        self.assertEqual("FAIL", self.run_case(cases_wire.j13_silent_master_t1,
+                                               [FakeSession(closes=False), FakeSession()])[0])
+
+    def test_sequence_errors_require_close_without_answer(self):
+        sessions = [FakeSession(), FakeSession(), FakeSession()]
+        verdict, _ = self.run_case(cases_wire.j14_sequence_errors, sessions)
+        self.assertEqual("PASS", verdict)
+        self.assertEqual(("gi", 20, 5), sessions[0].sent[0])
+        future = sessions[1].sent[0][1]
+        self.assertEqual((1 + 10) << 1, future[4] | (future[5] << 8))
+        self.assertEqual("FAIL", self.run_case(cases_wire.j14_sequence_errors,
+                                               [FakeSession(answer_gi=True)] * 3)[0])
+        self.assertEqual("FAIL", self.run_case(cases_wire.j14_sequence_errors,
+                                               [FakeSession(closes=False)] * 3)[0])
+
+    def test_test_command_requires_exact_echo_and_usable_session(self):
+        def run(echo, answer_gi=True):
+            session = FakeSession(closes=False, answer_gi=answer_gi, echo=echo)
+            return self.run_case(cases_wire.j15_test_command, [session])[0]
+
+        self.assertEqual("PASS", run(lambda payload: payload))
+        self.assertEqual("FAIL", run(lambda payload: payload[:-1] + b"\x00"))
+        self.assertEqual("FAIL", run(lambda payload: payload, answer_gi=False))
 
 
 class UnexpectedSummary(unittest.TestCase):

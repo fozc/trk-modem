@@ -89,11 +89,11 @@ def latest_console_time(console, window_lines=80):
 
 
 def observe_console_time(console, command="rf status", timeout_s=8.0):
-    """Fresh RTC observation: a timestamp printed AFTER this call starts.
+    """Bu cagridan SONRA basilan satirdaki en yeni RTC zaman damgasi.
 
-    latest_console_time() may return an old line, so a before/after pair
-    can compare one stale line with itself and pass without observing the
-    RTC. Only lines produced after `command` count; None when none arrive.
+    latest_console_time() eski bir satiri dondurebilir; once/sonra cifti ayni
+    eski satiri karsilastirip RTC gozlenmeden gecebilir. Yalniz `command`
+    sonrasi uretilen satirlar sayilir; satir gelmezse None doner.
     """
     with console.lock:
         start = len(console.lines)

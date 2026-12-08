@@ -71,8 +71,8 @@ class WireMaster:
         except socket.timeout:
             return
         except OSError:
-            # RST/abort is a close too; otherwise wait() would raise
-            # instead of reporting the drop that close cases assert.
+            # RST de bir kapanistir; aksi halde wait() kapanisi raporlamak
+            # yerine hata firlatir ve kapanis vakalari yanlis sonuc verir.
             self.disconnect()
             return
         if not chunk:

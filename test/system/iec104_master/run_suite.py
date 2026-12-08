@@ -72,12 +72,11 @@ def _git_state():
 
 
 def unexpected_summary(frames):
-    """Warning line for c104 unexpected-message callbacks, or None.
+    """c104 unexpected-message geri cagrilari icin uyari satiri ya da None.
 
-    Device evidence (2026-10-20) shows lib60870 flags group GI answers
-    with time-tagged types 36/30 as INVALID_COT. That is a project
-    contract decision, so the verdict is unchanged; the warning keeps the
-    independent master's objection visible instead of silently dropped.
+    2026-10-20 cihaz kaydinda lib60870, zaman etiketli 36/30 tipli grup GI
+    yanitlarini INVALID_COT olarak isaretledi. Bu bir proje karari oldugu
+    icin sonuc degistirilmez; bagimsiz master'in itirazi yalniz gorunur kalir.
     """
     counts = {}
     for frame in frames:

@@ -11,6 +11,11 @@ from wire_master import WireMaster
 
 
 def _open(ctx, auto_ack=True):
+    if not getattr(ctx.master, "is_stopped", True):
+        # Suit basinda c104 bos bir soket acar (Init.NONE). 2026-12-08 kosusunda
+        # hic veri tasimamis soketin kapanisi ancak ~60 s sonra RTU bosta
+        # denetimiyle goruldu; STARTDT sonrasi kapanis birkac saniyede gorulur.
+        ctx.master.connect(timeout_s=20.0)
     ctx.master.stop()
     wait_listener(ctx)
     wire = WireMaster(ctx.master.host, ctx.master.port, ctx.oracle["ca"],
@@ -615,6 +620,106 @@ def j12_deferred_clock_confirmation(ctx):
             raise RuntimeError("Deferred-clock configuration restoration failed")
 
 
+
+def _initialized(wire):
+    ok, frame = wire.wait(lambda f: f[1] == "rx" and
+                          (f[3].get("asdu") or {}).get("type") == 70,
+                          10, t0=time.monotonic() - 5)
+    return frame if ok else None
+
+
+def _wait_close(wire, timeout_s, sent_at):
+    """DUT oturumunun kapanma ani; baglanti surerse None."""
+    wire.wait(lambda f: False, timeout_s, t0=sent_at)
+    return None if wire.is_connected else time.monotonic()
+
+
+def j13_silent_master_t1(ctx):
+    """Hic ACK gondermeyen master T1 ile kapatilir ve yeniden baglanabilir."""
+    t1 = ctx.oracle["t1"]
+    wire = _open(ctx, auto_ack=False)
+    try:
+        initialization = _initialized(wire)
+        if initialization is None:
+            return "FAIL", ["Initialization missing"]
+        sent_at = initialization[0]
+        closed_at = _wait_close(wire, t1 + 15, sent_at)
+        if closed_at is None:
+            return "FAIL", ["Unacknowledged I-frame kept the session beyond T1+15 s"]
+        elapsed = closed_at - sent_at
+        # Alim yoklamasi 1 s'dir; GSM gecikmesi kapanisi yalniz geciktirir.
+        if elapsed < t1 - 3:
+            return "FAIL", ["Session closed before T1: %.1f s < %d s" % (elapsed, t1)]
+    finally:
+        wire.stop()
+    wire = _open(ctx)
+    try:
+        if _initialized(wire) is None:
+            return "FAIL", ["Listener did not accept a new master after T1 close"]
+    finally:
+        wire.stop()
+    return "PASS", ["No ACK: closed %.1f s after the I-frame (T1=%d s); reconnect OK" %
+                    (elapsed, t1)]
+
+
+def j14_sequence_errors(ctx):
+    """Yanlis N(S) ve gonderilmemis kareye ACK oturumu yanitsiz kapatir."""
+    lines = []
+    for name in ("wrong N(S)", "future ACK"):
+        wire = _open(ctx)
+        try:
+            if _initialized(wire) is None:
+                return "FAIL", ["Initialization missing before " + name]
+            sent_at = time.monotonic()
+            if name == "wrong N(S)":
+                wire.send_sn = (wire.send_sn + 5) & 0x7fff
+                wire.interrogate(20)
+            else:
+                control = ((wire.receive_sn + 10) & 0x7fff) << 1
+                wire._send(bytes((0x68, 4, 1, 0, control & 255, control >> 8)))
+            if _wait_close(wire, 15, sent_at) is None:
+                return "FAIL", [name + " did not close the session"]
+            if any(apdu.frame_is_i_asdu(f, "rx", 100) for f in wire.since(sent_at)):
+                return "FAIL", [name + " interrogation was answered"]
+            lines.append(name + ": session closed, no reply")
+        finally:
+            wire.stop()
+    wire = _open(ctx)
+    try:
+        if _initialized(wire) is None:
+            return "FAIL", lines + ["Listener did not recover after sequence errors"]
+    finally:
+        wire.stop()
+    return "PASS", lines + ["reconnect OK"]
+
+
+def j15_test_command(ctx):
+    """C_TS_TA_1 TSC ve CP56 degerini olumlu ACT_CON ile aynen dondurur."""
+    now = datetime.datetime.now()
+    milliseconds = now.second * 1000 + now.microsecond // 1000
+    timestamp = bytes((milliseconds & 255, milliseconds >> 8, now.minute, now.hour,
+                       now.day, now.month, now.year % 100))
+    payload = bytes(3) + bytes((0x34, 0x12)) + timestamp
+    wire = _open(ctx)
+    try:
+        sent_at = time.monotonic()
+        wire.command(107, payload)
+        ok, frame = wire.wait(lambda f: apdu.frame_is_i_asdu(f, "rx", 107), 15, t0=sent_at)
+        if not ok:
+            return "FAIL", ["C_TS_TA_1 confirmation missing"]
+        asdu = frame[3]["asdu"]
+        if asdu["pn"] != 0 or asdu["cot"] != 7 or frame[2][12:] != payload:
+            return "FAIL", ["C_TS_TA_1 confirmation changed: " + str(asdu)]
+        wire.interrogate(21)
+        done, _ = wire.wait(lambda f: apdu.frame_is_i_asdu(f, "rx", 100, cot=10, pn=0),
+                            45, t0=sent_at)
+        if not done:
+            return "FAIL", ["Session unusable after the test command"]
+        return "PASS", ["TSC 0x1234 and CP56 echoed with COT 7; GI21 completed"]
+    finally:
+        wire.stop()
+
+
 CASES = {
     "j01_negative_commands": (j01_negative_commands, "Unsupported/invalid commands"),
     "j02_withheld_ack": (j02_withheld_ack, "No consumption before explicit ACK"),
@@ -632,4 +737,7 @@ CASES = {
     "j10_stopped_connection_liveness": (j10_stopped_connection_liveness, "STOPDT keeps TESTFR and resume state"),
     "j11_partial_ack_deadline": (j11_partial_ack_deadline, "Partial ACK preserves original T1 (--reset-test)"),
     "j12_deferred_clock_confirmation": (j12_deferred_clock_confirmation, "K=1 preserves clock ACT_CON (--clock-sync/--reset-test)"),
+    "j13_silent_master_t1": (j13_silent_master_t1, "Missing ACK closes at T1; listener accepts again"),
+    "j14_sequence_errors": (j14_sequence_errors, "Wrong N(S) and future ACK close without reply"),
+    "j15_test_command": (j15_test_command, "C_TS_TA_1 echoes TSC/CP56; session stays usable"),
 }
