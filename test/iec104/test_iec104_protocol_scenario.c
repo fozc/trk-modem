@@ -641,6 +641,12 @@ void test_stopdt_closes_the_i_frame_gate(void)
     libiec104_poll();
 
     TEST_CHECK(0U == count_i_frames(), "no I-frame leaves after STOPDT");
+    /* Veri aktarimi kapaliyken gelen I-frame protokol ihlalidir; oturum
+     * kendi nedeniyle kapanmalidir. */
+    TEST_CHECK(IEC104_EVT_REQUEST_SOCKET_CLOSE == last_event,
+               "an I-frame after STOPDT requests the socket close");
+    TEST_CHECK(IEC104_CLOSE_NOT_STARTED == iec104_get_close_reason(),
+               "the close reason names the stopped transfer");
 
     /* The emitters must refuse too, not just the interrogation path. */
     mock_breaker_set_line_in_use(0U, true);
@@ -712,6 +718,9 @@ void test_testfr_con_timeout_closes_the_link(void)
 
     TEST_CHECK(IEC104_EVT_REQUEST_SOCKET_CLOSE == last_event,
                "a missing TESTFR_CON closes the link even while data flows");
+    /* ACK T1 ile TESTFR T1 ayri teshis kodlaridir; yanlis neden de yakalanir. */
+    TEST_CHECK(IEC104_CLOSE_TESTFR_TIMEOUT == iec104_get_close_reason(),
+               "the close reason names the TESTFR timeout");
 }
 
 void test_full_temporary_and_permanent_history_preserves_every_field_on_wire(void)
@@ -1178,8 +1187,14 @@ void test_interrogation_with_unsupported_cot_is_rejected(void)
                "the unknown-cause answer is negative");
     TEST_CHECK(find_asdu(C_IC_NA_1, COT_ACTIVATION_CON) < 0,
                "a deactivation is not confirmed as an activation");
-    TEST_CHECK(find_asdu(M_ME_TF_1, COT_INTERROGATED_STATION) < 0,
-               "a deactivation emits no interrogated data");
+    /* GI20 verisi zaman etiketsiz tiplerle gider; tip yerine COT 20
+     * aranir, aksi halde denetim hicbir zaman basarisiz olamaz. */
+    for (uint16_t idx = 0U; idx < tx_count; idx++)
+    {
+        TEST_CHECK(!frame_is_i(tx_log[idx]) ||
+                   (frame_asdu_cot(tx_log[idx]) != COT_INTERROGATED_STATION),
+                   "a deactivation emits no interrogated data");
+    }
 }
 
 void test_interrogation_response_echoes_originator_address(void)

@@ -71,6 +71,25 @@ def _git_state():
             "dirty": bool(git("status", "--porcelain"))}
 
 
+def unexpected_summary(frames):
+    """Warning line for c104 unexpected-message callbacks, or None.
+
+    Device evidence (2026-10-20) shows lib60870 flags group GI answers
+    with time-tagged types 36/30 as INVALID_COT. That is a project
+    contract decision, so the verdict is unchanged; the warning keeps the
+    independent master's objection visible instead of silently dropped.
+    """
+    counts = {}
+    for frame in frames:
+        if frame[1] == "unexpected":
+            cause = str(frame[3].get("unexpected", "?")).rsplit(".", 1)[-1]
+            counts[cause] = counts.get(cause, 0) + 1
+    if not counts:
+        return None
+    return "UYARI c104 unexpected: " + ", ".join(
+        "%s=%d" % item for item in sorted(counts.items()))
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="IEC104 master acceptance suite (c104)", add_help=True)
@@ -240,11 +259,15 @@ def main():
                 print("bilinmeyen vaka: %s (--list)" % name)
                 return 2
             print("=== CASE %s ===" % name, flush=True)
+            case_t0 = time.monotonic()
             try:
                 verdict, lines = cases.CASES[name][0](ctx)
             except Exception:            # noqa: BLE001
                 traceback.print_exc()
                 verdict, lines = "ERROR", [traceback.format_exc()[-400:]]
+            warning = unexpected_summary(master.since(case_t0))
+            if warning:
+                lines = list(lines) + [warning]
             results[name] = verdict
             print("%s: %s" % (verdict, name), flush=True)
             for line in lines:

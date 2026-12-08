@@ -65,6 +65,22 @@ class WireTests(unittest.TestCase):
         self.assertFalse(self.master.wait(lambda f: True, 0.1)[0])
         self.assertFalse(self.master.is_connected)
 
+    def test_peer_reset_is_reported_as_close_not_raised(self):
+        class ResetSocket:
+            def settimeout(self, timeout):
+                pass
+
+            def recv(self, size):
+                raise ConnectionResetError("reset by peer")
+
+            def close(self):
+                pass
+
+        self.master.sock.close()
+        self.master.sock = ResetSocket()
+        self.assertFalse(self.master.wait(lambda f: True, 0.1)[0])
+        self.assertFalse(self.master.is_connected)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -73,9 +73,7 @@ def parse_rf_online(text):
 TIMESTAMP_RE = re.compile(r"(\d{2})/(\d{2})/(\d{2}) (\d{2}):(\d{2}):(\d{2})")
 
 
-def latest_console_time(console, window_lines=80):
-    """Newest device wall-clock timestamp seen on console (or None)."""
-    entries = console.lines[-window_lines:]
+def _newest_stamp(entries):
     latest = None
     for _, text in entries:
         for match in TIMESTAMP_RE.finditer(text):
@@ -83,6 +81,30 @@ def latest_console_time(console, window_lines=80):
                 int(part) for part in match.groups())
             latest = (2000 + year, month, day, hour, minute, sec)
     return latest
+
+
+def latest_console_time(console, window_lines=80):
+    """Newest device wall-clock timestamp seen on console (or None)."""
+    return _newest_stamp(console.lines[-window_lines:])
+
+
+def observe_console_time(console, command="rf status", timeout_s=8.0):
+    """Fresh RTC observation: a timestamp printed AFTER this call starts.
+
+    latest_console_time() may return an old line, so a before/after pair
+    can compare one stale line with itself and pass without observing the
+    RTC. Only lines produced after `command` count; None when none arrive.
+    """
+    with console.lock:
+        start = len(console.lines)
+    console.send(command)
+    deadline = time.monotonic() + timeout_s
+    while True:
+        with console.lock:
+            stamp = _newest_stamp(console.lines[start:])
+        if stamp is not None or time.monotonic() >= deadline:
+            return stamp
+        time.sleep(0.25)
 
 
 def open_console(port, logfile=None):

@@ -176,8 +176,7 @@ def j04_invalid_clock(ctx):
         return "SKIP", ["RTC preservation check requires --console"]
     wire = _open(ctx)
     try:
-        console_io.run_cmd(ctx.console, "rf status", settle_s=2)
-        before = console_io.latest_console_time(ctx.console)
+        before = console_io.observe_console_time(ctx.console)
         if before is None:
             return "SKIP", ["RTC baseline unavailable"]
         started = time.monotonic()
@@ -193,8 +192,7 @@ def j04_invalid_clock(ctx):
                                  15, t0=start)
             if not ok or frame[3]["asdu"]["pn"] != 1:
                 return "FAIL", ["Invalid clock was not rejected"]
-        console_io.run_cmd(ctx.console, "rf status", settle_s=2)
-        after = console_io.latest_console_time(ctx.console)
+        after = console_io.observe_console_time(ctx.console)
         if after is None:
             return "FAIL", ["RTC closing observation missing"]
         advance = (datetime.datetime(*after) -
@@ -434,8 +432,7 @@ def j09_flagged_commands(ctx):
         return "SKIP", ["RTC preservation check requires --console"]
     wire = _open(ctx)
     try:
-        console_io.run_cmd(ctx.console, "rf status", settle_s=2)
-        before = console_io.latest_console_time(ctx.console)
+        before = console_io.observe_console_time(ctx.console)
         if before is None:
             return "FAIL", ["RTC baseline unavailable"]
         started = time.monotonic()
@@ -456,8 +453,7 @@ def j09_flagged_commands(ctx):
             if (asdu["pn"] != 1 or asdu["cot"] != expected_cot or
                     asdu["test"] != (cause >> 7) or frame[2][12:] != payload):
                 return "FAIL", ["Flagged command echoed wrong fields: " + str(asdu)]
-        console_io.run_cmd(ctx.console, "rf status", settle_s=2)
-        after = console_io.latest_console_time(ctx.console)
+        after = console_io.observe_console_time(ctx.console)
         if after is None:
             return "FAIL", ["RTC closing observation missing"]
         elapsed = (datetime.datetime(*after) - datetime.datetime(*before)).total_seconds()
@@ -604,8 +600,7 @@ def j12_deferred_clock_confirmation(ctx):
             f, "rx", 103, cot=7, pn=0), 15, t0=started)
         if not ok or frame[2][12:] != payload:
             return "FAIL", ["Deferred clock confirmation missing or payload changed"]
-        console_io.run_cmd(ctx.console, "rf status", settle_s=2)
-        actual = console_io.latest_console_time(ctx.console)
+        actual = console_io.observe_console_time(ctx.console)
         expected = instant.replace(tzinfo=None) + datetime.timedelta(
             seconds=time.monotonic() - started)
         if actual is None or abs((datetime.datetime(*actual) - expected).total_seconds()) > 10:

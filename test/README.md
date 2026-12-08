@@ -641,6 +641,42 @@ Type 107 (C_TS_TA_1) test komutunda TSC/CP56 aynen ACT_CON ile dönmelidir;
 RTC ve reset yan etkisi olmamalıdır. Tam frame golden vektör, CA/COT/IOA,
 VSQ/uzunluk, K=1 ve TX reddi testleri mevcut protocol_scenario içindedir.
 
+`test_iec104_fuzz_scenario`, sabit tohumlu (seed) rastgele akışları parça parça
+`iec104_data_received()` girişine verir. Her gönderilen frame 0x68 ile başlamalı,
+uzunluk alanı tutmalı ve N(S) atlamamalıdır. Kapanan oturum `iec104_reset()`
+sonrası STARTDT ve GI ile yeniden kullanılabilmelidir. K=1/W=1 ve 1281 baytlık
+taşma girdisi ayrıca sınanır. Hata veren akış numarası `failed_stream`
+değişkeninde görülür; aynı tohumla tekrar üretilebilir.
+
+## Eski IEC104 stack'inin bağımsız master ile birlikte çalışması
+
+**Amaç:** Üretimdeki `Application/libiec104/iec104.c` kodunu gerçek TCP
+üzerinden c104 (lib60870) master'ı ve ham soket istemcisiyle sınamak.
+
+**Kullanım yeri:** Repo kökünde `make -C test/integration/iec104_legacy run`
+veya `ruby test/run_all.rb all`. Python ve c104 için
+`test/system/iec104_master/.venv` kullanılır; derleyici
+`IEC104_LEGACY_CC`, yoksa `CC`, yoksa `gcc` ile seçilir ve Python ile aynı
+mimaride (64 bit) olmalıdır.
+
+Paket, üretim kaynaklarını `test/support_sources/iec104_legacy_fixture.c` ile
+paylaşılan kütüphane olarak derler. Fixture, `iec104_process.c` döngüsünü
+taklit eder: 100 ms'de `libiec104_poll()`, 1 s'de `iec104_tick()`, kapanışta
+`iec104_reset()`. Sanal saat ileri alınarak T1/T3 süreleri beklemeden sınanır.
+
+**Kapsam:** STARTDT ve başlatma bitişi, istasyon/grup GI kümeleri ve değerleri,
+saat senkronu, test komutu, röle SBO, DIN olayı ve onayı, K=1/W=1, T3 TESTFR,
+T1 kapanışı, olumsuz onaylar, parçalı/birleşik frame, sıra hatası, ileri ACK,
+STARTDT öncesi I-frame, STOPDT'nin bekleyen ACK'i beklemesi, yeniden bağlantı ve
+reset süreci (QRP=1/2).
+
+**Bilinen fark:** RTU, C_SC_NA_1 execute sonrasında ACT_TERM göndermez. Bu
+nedenle c104 SBO `transmit()` başarısız döner; ilgili test
+`expectedFailure` olarak işaretlidir. Karar verilince bu işaret kaldırılmalıdır.
+
+Host koşusu fiziksel GSM zamanlamasını kanıtlamaz; cihaz kabulü aşağıdaki
+master süitiyle yapılmalıdır.
+
 Python SCADA ve cihaz koşusu
 [master süitinin kullanımına](system/iec104_master/README.md) göre yapılmalıdır.
 

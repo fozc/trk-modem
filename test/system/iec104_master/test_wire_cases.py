@@ -80,7 +80,7 @@ class NegativeCases(unittest.TestCase):
         before, after = (2026, 10, 26, 14, 0, 0), (2026, 10, 26, 12 if jump else 14, 0, 1)
         with patch.object(cases_wire, "_open", return_value=wire):
             with patch.object(cases_wire.console_io, "run_cmd"):
-                with patch.object(cases_wire.console_io, "latest_console_time",
+                with patch.object(cases_wire.console_io, "observe_console_time",
                                   side_effect=[before, after]):
                     return cases_wire.j09_flagged_commands(ctx)[0]
 
@@ -125,7 +125,7 @@ class NegativeCases(unittest.TestCase):
         after = (2026, 10, 19, 12 if jump else 14, 0, 1)
         with patch.object(cases_wire, "_open", return_value=wire):
             with patch.object(cases_wire.console_io, "run_cmd"):
-                with patch.object(cases_wire.console_io, "latest_console_time",
+                with patch.object(cases_wire.console_io, "observe_console_time",
                                   side_effect=[before, after]):
                     return cases_wire.j04_invalid_clock(ctx)[0]
 
@@ -283,6 +283,53 @@ class LinkCases(unittest.TestCase):
             finally:
                 local.close()
                 remote.close()
+
+
+class ConsoleTime(unittest.TestCase):
+    """RTC observations must come from lines printed after the request."""
+
+    class Console:
+        def __init__(self, old_lines, reply):
+            import threading
+            self.lock = threading.Lock()
+            self.lines = [(0, text) for text in old_lines]
+            self.reply = reply
+
+        def send(self, line):
+            for text in self.reply:
+                self.lines.append((0, text))
+
+    def test_old_timestamp_is_not_reported_as_a_fresh_observation(self):
+        console = self.Console(["26/10/19 14:00:00 I old"], ["RF Link: BOSTA"])
+        self.assertIsNone(cases_wire.console_io.observe_console_time(
+            console, timeout_s=0.3))
+
+    def test_newest_timestamp_after_request_is_returned(self):
+        console = self.Console(["26/10/19 14:00:00 I old"],
+                               ["26/10/19 14:05:01 I a", "26/10/19 14:05:02 I b"])
+        self.assertEqual((2026, 10, 19, 14, 5, 2),
+                         cases_wire.console_io.observe_console_time(console, timeout_s=0.3))
+
+    def test_missing_closing_observation_fails_clock_case(self):
+        wire = Mock()
+        wire.wait.return_value = (True, (0, "rx", b"", {"asdu": {"type": 103, "pn": 1}}))
+        ctx = SimpleNamespace(console=object())
+        with patch.object(cases_wire, "_open", return_value=wire):
+            with patch.object(cases_wire.console_io, "observe_console_time",
+                              side_effect=[(2026, 10, 19, 14, 0, 0), None]):
+                self.assertEqual("FAIL", cases_wire.j04_invalid_clock(ctx)[0])
+
+
+class UnexpectedSummary(unittest.TestCase):
+    def test_c104_objections_are_counted_and_clean_runs_stay_silent(self):
+        import run_suite
+        frames = [(0, "rx", b"", {}),
+                  (0, "unexpected", b"", {"unexpected": "Umc.INVALID_COT"}),
+                  (0, "unexpected", b"", {"unexpected": "Umc.INVALID_COT"}),
+                  (0, "unexpected", b"", {"unexpected": "Umc.MISMATCHED_TYPE_ID"})]
+        self.assertEqual("UYARI c104 unexpected: INVALID_COT=2, MISMATCHED_TYPE_ID=1",
+                         run_suite.unexpected_summary(frames))
+        self.assertIsNone(run_suite.unexpected_summary(frames[:1]))
 
 
 if __name__ == "__main__":

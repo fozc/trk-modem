@@ -70,6 +70,11 @@ class WireMaster:
             chunk = self.sock.recv(4096)
         except socket.timeout:
             return
+        except OSError:
+            # RST/abort is a close too; otherwise wait() would raise
+            # instead of reporting the drop that close cases assert.
+            self.disconnect()
+            return
         if not chunk:
             self.disconnect()
             return
