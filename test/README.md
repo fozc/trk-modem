@@ -670,9 +670,10 @@ T1 kapanışı, olumsuz onaylar, parçalı/birleşik frame, sıra hatası, ileri
 STARTDT öncesi I-frame, STOPDT'nin bekleyen ACK'i beklemesi, yeniden bağlantı ve
 reset süreci (QRP=1/2).
 
-**Bilinen fark:** RTU, C_SC_NA_1 execute sonrasında ACT_TERM göndermez. Bu
-nedenle c104 SBO `transmit()` başarısız döner; ilgili test
-`expectedFailure` olarak işaretlidir. Karar verilince bu işaret kaldırılmalıdır.
+**Röle komutu:** C_SC_NA_1 select yalnız ACT_CON ile, kabul edilen execute
+ACT_CON ve ardından ACT_TERM (COT 10) ile yanıtlanmalıdır. Reddedilen komutta
+ACT_TERM gönderilmemelidir. K penceresi doluysa ACT_TERM, ACT_CON'dan sonra
+gönderilir.
 
 Host koşusu fiziksel GSM zamanlamasını kanıtlamaz; cihaz kabulü aşağıdaki
 master süitiyle yapılmalıdır.

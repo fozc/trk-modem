@@ -115,6 +115,8 @@ static struct
     uint16_t length;
     uint32_t queued_at;
     bool request_reboot;
+    /* Kuyruktaki ACT_CON gidince ayni kare ACT_TERM olarak yeniden beklenir. */
+    bool has_termination;
 } command_reply;
  
 static cp56time2a_t last_clock_sync_time = {0};
@@ -390,14 +392,27 @@ static void poll_command_reply(void)
     }
     const i_format_control_t control = make_iframe_control(send_sn, receive_sn);
     (void)memcpy(&command_reply.frame[2], &control, sizeof(control));
-    if (iec104_send(command_reply.frame, command_reply.length))
+    if (!iec104_send(command_reply.frame, command_reply.length))
     {
-        const bool request_reboot = command_reply.request_reboot;
-        command_reply.length = 0U;
-        if (request_reboot)
-        {
-            notify_event(IEC104_EVT_REBOOT_REQUESTED);
-        }
+        return;
+    }
+
+    if (command_reply.has_termination)
+    {
+        /* Bit alani yerlesimine dayanmamak icin COT paket yapisi uzerinden yazilir. */
+        iec104_package_t termination = {0};
+        (void)memcpy(termination.data, command_reply.frame, command_reply.length);
+        termination.frame.asdu_header.cot.cause = COT_ACTIVATION_TERM;
+        (void)memcpy(command_reply.frame, termination.data, command_reply.length);
+        command_reply.has_termination = false;
+        command_reply.queued_at = protocol_tick;
+        return;
+    }
+
+    const bool request_reboot = command_reply.request_reboot;
+    command_reply.length = 0U;
+    if (request_reboot) {
+        notify_event(IEC104_EVT_REBOOT_REQUESTED);
     }
 }
 
@@ -1282,6 +1297,21 @@ static void handle_relay_command(iec104_package_t *request)
     request->frame.asdu_header.cot.cause = COT_ACTIVATION_CON;
     request->frame.asdu_header.cot.pn_bit = !accepted;
     (void)send_command_reply(request->data, length, false);
+    if (!accepted || (sco.se_bit == SE_SELECT)) {
+        return;
+    }
+
+    /* Execute cikisa uygulandi; komut ACT_TERM ile tamamlanir. ACT_CON
+     * kuyrukta bekliyorsa ACT_TERM onun ardindan ayni kareden uretilir. */
+    if (command_reply.length != 0U)
+    {
+        command_reply.has_termination = true;
+        return;
+    }
+
+    request->frame.apci.i_frame = make_iframe_control(send_sn, receive_sn);
+    request->frame.asdu_header.cot.cause = COT_ACTIVATION_TERM;
+    (void)send_command_reply(request->data, length, false);
 }
 
 void iec104_process_i_frame(const i_format_control_t *iframe)
@@ -1525,6 +1555,7 @@ void iec104_reset(void)
     session_started = false;
     initialization_pending = false;
     command_reply.length = 0U;
+    command_reply.has_termination = false;
     (void)memset(relay_selection, 0, sizeof(relay_selection));
 	link_active = false;
     stopdt_pending = false;

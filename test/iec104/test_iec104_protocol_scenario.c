@@ -3184,24 +3184,31 @@ static void setup_local_io(uint8_t window, uint32_t battery_ioa)
     start_link();
 }
 
-static void send_relay_request(uint32_t ioa, uint8_t oa, uint8_t sco, uint8_t cot, bool negative)
+static void feed_relay_request(uint32_t ioa, uint8_t oa, uint8_t sco, uint16_t ack_sn)
 {
     uint8_t frame[16];
-    build_interrogation(frame, iec104_get_receive_sn(), iec104_get_send_sn(),
-                        TEST_COMMON_ADDRESS, sco);
-    frame[6] = C_SC_NA_1;
-    frame[9] = oa;
+    build_interrogation(frame, iec104_get_receive_sn(), ack_sn, TEST_COMMON_ADDRESS, sco);
+    frame[6]  = C_SC_NA_1;
+    frame[9]  = oa;
     frame[12] = (uint8_t)ioa;
     frame[13] = (uint8_t)(ioa >> 8U);
     frame[14] = (uint8_t)(ioa >> 16U);
     tx_clear();
     iec104_data_received(frame, sizeof(frame));
     libiec104_poll();
+}
+
+static void send_relay_request(uint32_t ioa, uint8_t oa, uint8_t sco, uint8_t cot, bool negative)
+{
+    feed_relay_request(ioa, oa, sco, iec104_get_send_sn());
     const int reply = find_asdu(C_SC_NA_1, cot);
     TEST_ASSERT_GREATER_OR_EQUAL_INT(0, reply);
     TEST_ASSERT_EQUAL_UINT8(negative ? 1U : 0U, frame_asdu_pn(tx_log[reply]));
     TEST_ASSERT_EQUAL_UINT8(oa, frame_asdu_oa(tx_log[reply]));
-    TEST_ASSERT_EQUAL_MEMORY(&frame[12], &tx_log[reply][12], 4U);
+    TEST_ASSERT_EQUAL_UINT8(sco, tx_log[reply][15]);
+    TEST_ASSERT_EQUAL_UINT32(ioa, (uint32_t)tx_log[reply][12] |
+                                  ((uint32_t)tx_log[reply][13] << 8U) |
+                                  ((uint32_t)tx_log[reply][14] << 16U));
 }
 
 void test_relay_sbo_requires_matching_unexpired_selection_and_consumes_it(void)
@@ -3230,6 +3237,78 @@ void test_relay_sbo_requires_matching_unexpired_selection_and_consumes_it(void)
     send_relay_request(relay, 5U, 0x00U, COT_ACTIVATION_CON, true);
     TEST_ASSERT_EQUAL_UINT8(2U, relay_calls);
     TEST_ASSERT_EQUAL_HEX8(0x02U, relay_mask);
+}
+
+void test_relay_execute_ends_with_activation_termination(void)
+{
+    setup_local_io(64U, 0U);
+    const uint32_t relay = IEC104_RELAY_IOA_FIRST + 1U;
+
+    send_relay_request(relay, 5U, 0x81U, COT_ACTIVATION_CON, false);
+    TEST_CHECK(find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM) < 0,
+               "select is not a completed command and has no ACT_TERM");
+
+    send_relay_request(relay, 5U, 0x01U, COT_ACTIVATION_CON, false);
+    const int con  = find_asdu(C_SC_NA_1, COT_ACTIVATION_CON);
+    const int term = find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM);
+    TEST_ASSERT_EQUAL_INT(con + 1, term);
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[term]));
+    TEST_ASSERT_EQUAL_UINT8(5U, frame_asdu_oa(tx_log[term]));
+    TEST_ASSERT_EQUAL_MEMORY(&tx_log[con][9], &tx_log[term][9], 7U);
+    TEST_ASSERT_EQUAL_HEX8(0x02U, relay_mask);
+
+    send_relay_request(relay, 5U, 0x01U, COT_ACTIVATION_CON, true);
+    TEST_CHECK(find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM) < 0,
+               "a rejected execute has no ACT_TERM");
+}
+
+void test_relay_termination_waits_for_a_free_window_slot(void)
+{
+    setup_local_io(2U, 0U);
+    const uint32_t relay = IEC104_RELAY_IOA_FIRST;
+
+    send_relay_request(relay, 0U, 0x81U, COT_ACTIVATION_CON, false);
+    /* Select onaylanmaz; execute ACT_CON pencerenin son yerini alir. */
+    feed_relay_request(relay, 0U, 0x01U, (uint16_t)(iec104_get_send_sn() - 1U));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, find_asdu(C_SC_NA_1, COT_ACTIVATION_CON));
+    TEST_CHECK(find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM) < 0,
+               "a full K window holds the ACT_TERM");
+    TEST_ASSERT_EQUAL_HEX8(0x01U, relay_mask);
+
+    tx_clear();
+    feed_s_frame(iec104_get_send_sn());
+    const int term = find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, term);
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[term]));
+    TEST_CHECK(IEC104_EVT_REQUEST_SOCKET_CLOSE != last_event,
+               "the held ACT_TERM does not close the session");
+}
+
+void test_relay_termination_follows_a_queued_confirmation(void)
+{
+    setup_local_io(1U, 0U);
+    const uint32_t relay = IEC104_RELAY_IOA_FIRST;
+
+    send_relay_request(relay, 0U, 0x81U, COT_ACTIVATION_CON, false);
+    feed_relay_request(relay, 0U, 0x01U, (uint16_t)(iec104_get_send_sn() - 1U));
+    TEST_CHECK(find_asdu(C_SC_NA_1, COT_ACTIVATION_CON) < 0,
+               "K=1 is full: the execute confirmation is queued");
+    TEST_ASSERT_EQUAL_HEX8(0x01U, relay_mask);
+
+    feed_s_frame(iec104_get_send_sn());
+    const int con = find_asdu(C_SC_NA_1, COT_ACTIVATION_CON);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, con);
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[con]));
+    TEST_CHECK(find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM) < 0,
+               "ACT_TERM waits for the ACT_CON acknowledgement");
+
+    tx_clear();
+    feed_s_frame(iec104_get_send_sn());
+    const int term = find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, term);
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[term]));
+    TEST_CHECK(IEC104_EVT_REQUEST_SOCKET_CLOSE != last_event,
+               "the queued pair does not close the session");
 }
 
 void test_relay_sbo_selection_does_not_survive_session_reset(void)

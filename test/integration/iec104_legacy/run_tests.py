@@ -399,12 +399,13 @@ class LegacyIntegration(unittest.TestCase):
         self.assertEqual(replies[0][15], 0x81, "Select confirmation must echo S/E=1")
         self.assertEqual(replies[1][15], 0x01, "Execute confirmation must echo S/E=0")
 
-    @unittest.expectedFailure
     def test_c104_relay_select_and_execute_completes_in_master(self):
-        # BILINEN UYUM FARKI: RTU execute sonrasi ACT_TERM gondermez. c104
-        # (lib60870) SELECT_AND_EXECUTE komutunu ACT_TERM gelmeden basarili
-        # saymaz. Davranis karari verilince bu isaret kaldirilmalidir.
+        # lib60870 SELECT_AND_EXECUTE komutunu execute ACT_TERM gelince
+        # basarili sayar; ACT_TERM yalniz execute icin, ACT_CON'dan sonra gelir.
         self.assertTrue(self.select_and_execute_relay())
+        replies = [f for f in asdu_frames(self.device.sent) if f[6] == C_SC_NA_1]
+        self.assertEqual([(f[8], f[15]) for f in replies],
+                         [(COT_ACTCON, 0x81), (COT_ACTCON, 0x01), (COT_ACTTERM, 0x01)])
 
     def test_raw_reset_process_confirms_before_reboot(self):
         self.raw_start()

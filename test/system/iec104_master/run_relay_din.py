@@ -111,6 +111,14 @@ def relay_command(wire, ioa, state, *, select, negative=False):
     if (reply["cot"] != 7 or reply.get("objects") != [expected_object]
             or reply["pn"] != int(negative)):
         raise RuntimeError(f"Unexpected Type 45 confirmation: {reply}")
+    if select or negative:
+        return
+    # Kabul edilen Execute ayni nesneyi tasiyan ACT_TERM ile tamamlanir.
+    _, termination = receive_asdu(
+        wire, lambda asdu: asdu["type"] == SINGLE_COMMAND and asdu["cot"] == 10,
+        started)
+    if termination["pn"] or termination.get("objects") != [expected_object]:
+        raise RuntimeError(f"Unexpected Type 45 termination: {termination}")
 
 
 def check_relays(wire, console, ioas=RELAY_IOAS):
