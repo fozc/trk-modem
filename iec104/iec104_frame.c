@@ -1,0 +1,202 @@
+/*
+ * iec104_frame.c
+ *
+ *  Created on: Dec 10, 2026
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
+ *
+ * APCI kontrol alanini ve ASDU basligini dogrular ve cozer.
+ */
+
+#define CSLOG_MODULE LOG_MOD_IEC104
+
+#include "iec104_frame.h"
+
+#include "console_logger_config.h"
+
+/* Kontrol alaninin ilk baytinda bicim bitleri ve N(R) alt baytinda ayrilmis bit. */
+#define I_FORMAT_BIT       0x01U
+#define FORMAT_MASK        0x03U
+#define RESERVED_BIT       0x01U
+
+/* ASDU basligindaki VSQ ve COT bitleri. */
+#define VSQ_COUNT_MASK     0x7FU
+#define VSQ_SEQUENCE_BIT   0x80U
+#define COT_CAUSE_MASK     0x3FU
+#define COT_NEGATIVE_BIT   0x40U
+#define COT_TEST_BIT       0x80U
+
+/* Baslangic baytini RX dogrular. Cozulen kontrol alanini oturum isler. */
+iec104_apci_result_t iec104_frame_parse_apci(const uint8_t *apdu, size_t apdu_len)
+{
+    iec104_apci_result_t result = { .status = IEC104_APCI_INVALID_ARGUMENT };
+
+    if (apdu == NULL) {
+        return result;
+    }
+
+    result.status = IEC104_APCI_INVALID_LENGTH;
+    if ((apdu_len < IEC104_APCI_LEN) || (apdu_len > IEC104_APDU_MAX_LEN))
+    {
+        CSLOG_WARN("IEC104 APCI: APDU boyu gecersiz, beklenen=6..255 bayt\r\n");
+
+        return result;
+    }
+
+    if (apdu_len != (size_t)apdu[1] + IEC104_APDU_PREFIX_LEN)
+    {
+        CSLOG_WARN("IEC104 APCI: APDU boyu uzunluk alaniyla uyusmuyor, gelen=%u uzunluk_alani=%u\r\n",
+                   (unsigned int)apdu_len, (unsigned int)apdu[1]);
+
+        return result;
+    }
+
+    const uint8_t *control = &apdu[IEC104_APDU_PREFIX_LEN];
+    bool is_i_format       = (control[0] & I_FORMAT_BIT) == 0U;
+    bool is_s_format       = (control[0] & FORMAT_MASK) == IEC104_S_FORMAT_CODE;
+
+    if ((is_i_format && (apdu_len < (IEC104_APCI_LEN + IEC104_ASDU_HEADER_LEN))) ||
+        (!is_i_format && (apdu_len != IEC104_APCI_LEN)))
+    {
+        CSLOG_WARN("IEC104 APCI: Kontrol bicimine uymayan APDU boyu, kontrol=0x%02X boy=%u\r\n",
+                   (unsigned int)control[0], (unsigned int)apdu_len);
+
+        return result;
+    }
+
+    result.status = IEC104_APCI_INVALID_CONTROL;
+    if (is_i_format || is_s_format)
+    {
+        if ((control[2] & RESERVED_BIT) != 0U)
+        {
+            CSLOG_WARN("IEC104 APCI: N(R) alaninda ayrilmis bit 1\r\n");
+
+            return result;
+        }
+
+        if (is_s_format && ((control[0] != IEC104_S_FORMAT_CODE) || (control[1] != 0U)))
+        {
+            CSLOG_WARN("IEC104 APCI: S cercevesinde ayrilmis kontrol bitleri sifir degil\r\n");
+
+            return result;
+        }
+
+        result.receive_sequence = (uint16_t)((((uint32_t)control[3] << 8U) | control[2]) >> 1U);
+        if (is_i_format)
+        {
+            result.format        = IEC104_APCI_I;
+            result.send_sequence = (uint16_t)((((uint32_t)control[1] << 8U) | control[0]) >> 1U);
+            CSLOG("IEC104 APCI: I ns=%u nr=%u\r\n", (unsigned int)result.send_sequence,
+                  (unsigned int)result.receive_sequence);
+        }
+        else
+        {
+            result.format = IEC104_APCI_S;
+            CSLOG("IEC104 APCI: S nr=%u\r\n", (unsigned int)result.receive_sequence);
+        }
+
+        result.status = IEC104_APCI_OK;
+
+        return result;
+    }
+
+    if ((control[1] != 0U) || (control[2] != 0U) || (control[3] != 0U))
+    {
+        CSLOG_WARN("IEC104 APCI: U cercevesinde ayrilmis kontrol baytlari sifir degil\r\n");
+
+        return result;
+    }
+
+    /* U biciminde yalniz alti tanimli kontrol degeri gecerlidir. Ad yalniz log icindir. */
+    const char *command_name = NULL;
+    switch (control[0])
+    {
+        case IEC104_U_STARTDT_ACT:
+            command_name = "STARTDT_ACT";
+        break;
+
+        case IEC104_U_STARTDT_CON:
+            command_name = "STARTDT_CON";
+        break;
+
+        case IEC104_U_STOPDT_ACT:
+            command_name = "STOPDT_ACT";
+        break;
+
+        case IEC104_U_STOPDT_CON:
+            command_name = "STOPDT_CON";
+        break;
+
+        case IEC104_U_TESTFR_ACT:
+            command_name = "TESTFR_ACT";
+        break;
+
+        case IEC104_U_TESTFR_CON:
+            command_name = "TESTFR_CON";
+        break;
+
+        default:
+            CSLOG_WARN("IEC104 APCI: Gecersiz U komutu, kontrol=0x%02X\r\n", (unsigned int)control[0]);
+
+            return result;
+    }
+
+    CSLOG("IEC104 APCI: U %s\r\n", command_name);
+    result.status    = IEC104_APCI_OK;
+    result.format    = IEC104_APCI_U;
+    result.u_command = (iec104_u_command_t)control[0];
+
+    return result;
+}
+
+iec104_asdu_header_result_t iec104_frame_parse_asdu_header(const uint8_t *asdu, size_t asdu_len)
+{
+    iec104_asdu_header_result_t result = { .status = IEC104_ASDU_HEADER_INVALID_ARGUMENT };
+
+    if (asdu == NULL) {
+        return result;
+    }
+
+    if ((asdu_len < IEC104_ASDU_HEADER_LEN) || (asdu_len > IEC104_ASDU_MAX_LEN))
+    {
+        result.status = IEC104_ASDU_HEADER_INVALID_LENGTH;
+        CSLOG_WARN("IEC104 ASDU: Boy gecersiz, beklenen=6..249 bayt\r\n");
+
+        return result;
+    }
+
+    /* APCI'den sonraki ilk alti bayt: Type ID, VSQ, COT, OA ve iki baytlik CA. */
+    uint8_t vsq          = asdu[1];
+    uint8_t cot          = asdu[2];
+    uint8_t object_count = vsq & VSQ_COUNT_MASK;
+    if (object_count == 0U)
+    {
+        result.status = IEC104_ASDU_HEADER_INVALID_COUNT;
+        CSLOG_WARN("IEC104 ASDU: Nesne sayisi sifir, type=%u\r\n", (unsigned int)asdu[0]);
+
+        return result;
+    }
+
+    result.status             = IEC104_ASDU_HEADER_OK;
+    result.type_id            = asdu[0];
+    result.object_count       = object_count;
+    result.is_sequence        = (vsq & VSQ_SEQUENCE_BIT) != 0U;
+    result.cause              = cot & COT_CAUSE_MASK;
+    result.is_test            = (cot & COT_TEST_BIT) != 0U;
+    result.is_negative        = (cot & COT_NEGATIVE_BIT) != 0U;
+    result.originator_address = asdu[3];
+    result.common_address     = (uint16_t)(((uint32_t)asdu[5] << 8U) | asdu[4]);
+
+    /* Govde ayni tamponda kalir. Sonraki katman tipe gore burada okumaya baslar. */
+    result.payload     = &asdu[IEC104_ASDU_HEADER_LEN];
+    result.payload_len = asdu_len - IEC104_ASDU_HEADER_LEN;
+
+    CSLOG("IEC104 ASDU: type=%u count=%u sq=%u cot=%u test=%u pn=%u oa=%u ca=%u\r\n",
+          (unsigned int)result.type_id, (unsigned int)result.object_count, (unsigned int)result.is_sequence,
+          (unsigned int)result.cause, (unsigned int)result.is_test, (unsigned int)result.is_negative,
+          (unsigned int)result.originator_address, (unsigned int)result.common_address);
+
+    return result;
+}
+
+/*** end of file ***/

@@ -1,0 +1,474 @@
+# IEC 104 yazılım tasarımı
+
+**Sürüm:** 0.11  
+**Tarih:** 2026-12-10
+
+**Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
+
+**Kullanım yeri:** Kütüphaneyi geliştirme, kod inceleme, port uyarlama ve test hazırlama çalışmaları.
+
+**Kapsam:** TCP alımı, APCI ve ASDU başlığı çözümleme, tek komut, istasyon sorgusu, zaman etiketli ve etiketsiz tek nokta bilgisi, STARTDT, STOPDT, TESTFR, I/S sıra numaraları, `k`/`w` pencereleri ve `t1`/`t2`/`t3`. `iec104/` kaynakları Ceedling altında çalışır. Cihaz entegrasyonu için taşıma ve zaman portu ürüne bağlanır.
+
+Zaman sırası diyagramlarında olaylar yukarıdan aşağıya okunur. Olaylar arasındaki boşluklar ölçekli süreyi göstermez. Eşikler `t1`, `t2` ve `t3` ile işaretlenmiştir.
+
+## 1. Bileşenler ve çağrı sırası
+
+APDU, TCP üzerinden taşınan tam IEC 104 çerçevesidir. APCI, APDU’nun başlık ve kontrol alanıdır. I çerçevesi ayrıca uygulama verisini (ASDU) taşır. S çerçevesi onay (ACK), U çerçevesi bağlantı kontrolü taşır.
+
+```mermaid
+flowchart LR
+    TCP[TCP baytları] --> ENTRY[iec104_rx_process]
+    ENTRY --> RX[receive_frame]
+    RX -->|Tam APDU| APCI[iec104_frame_parse_apci]
+    APCI -->|Geçerli I| ASDU[iec104_frame_parse_asdu_header]
+    APCI -->|Geçerli S veya U| SESSION[iec104_session_handle_apci]
+    ASDU -->|Geçerli başlık| SESSION
+    SESSION -->|Kabul edilen C_IC_NA_1| OBJECT[iec104_asdu_parse_interrogation]
+    SESSION -->|Kabul edilen C_SC_NA_1| COMMAND[iec104_asdu_parse_single_command]
+    OBJECT --> RESULT[APDU sonucu]
+    COMMAND --> RESULT
+    SESSION -->|Kabul edilen diğer I tipleri| RESULT
+    RESULT --> APP[Üst uygulama katmanı]
+    SESSION -->|Bekleyen işlem| POLL[iec104_session_poll]
+    APP -->|Kodlanmış ASDU| SEND[iec104_session_send_asdu]
+    POLL --> TX[iec104_send_frame]
+    SEND --> TX
+    CLOCK[iec104_get_time_ms] --> SESSION
+    CLOCK --> POLL
+```
+
+| Blok | Sorumluluk | Sahip olduğu veri |
+|---|---|---|
+| [RTU alım girişi](iec104_rx.c) | TCP parçalarını birleştirip APDU sınırını bulur (`receive_frame`). Çağrı başına en fazla bir APDU'yu APCI, oturum ve tip adımlarından geçirir ve alım sonucunu döndürür. | Çağıranın `iec104_rx_t` nesnesindeki APDU tamponu ve alım durumu, oturum nesnesi. |
+| [Çerçeve](iec104_frame.c) | APDU tel sabitlerini ve üç baytlık IOA okumasını tanımlar. I, S ve U biçimlerini doğrular, sıra alanlarını veya komutu çözer. I çerçevesindeki ASDU başlığını çözer ve gövdeyi işaret eder. | APCI ve başlık sonucu çağırana döner. Gövde RX tamponunda kalır. |
+| [Oturum](iec104_session.c) | Veri aktarım durumunu, sıra numaralarını, bekleyen yanıtları ve zaman aşımını yönetir. | Oturum durumu ve uygulamanın ayırdığı gönderim zamanı dizisi. |
+| [Komut nesneleri](iec104_asdu_command.c) | Komut Type ID listesini ve oturumdan önceki komut başlığı denetimini tutar. `C_IC_NA_1` için IOA ve QOI, `C_SC_NA_1` için IOA ve SCO alanlarını çözer. | Sonuçlar değer olarak çağırana döner. |
+| [Tek nokta bilgisi](iec104_asdu_single_point.c) | `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kaliteyi; zamanlı tip için CP56Time2a etiketini çözer. | Noktalar çağıranın ayırdığı diziye yazılır. |
+| [Port](iec104_port.h) | TX ile monoton zamanı platforma bağlar. Alınan TCP baytlarını uygulama doğrudan `iec104_rx_process()` işlevine verir. | Platform tamponları ve saat kaynağı uygulamaya aittir. |
+
+Çağıran, `iec104_rx_process()` sonucunu okuduktan sonra aynı TCP parçasında `data + consumed` konumundan devam eder. `consumed` sıfırsa ya da oturum `CLOSED` ise ilerlemeyi bırakır. Eksik APDU sonraki TCP parçasından tamamlanır. `M_SP_NA_1` ve `M_SP_TB_1` çözücüleri bağımsız arayüzlerdir. [Alım girişi testleri](../test/iec104/test_iec104_rx.c)
+
+Çağıran, dönen ASDU’yu yineleme içinde, RX tamponunu tekrar kullanmadan önce işlemelidir. Oturum zaten `CLOSED` iken yapılan çağrı kalan baytları RX tamponuna yazmadan atar ve `DISCARDED` ile `consumed = length` döner. Bağlantının kapanıp kapanmadığı oturum durumundan okunur.
+
+```c
+for (size_t offset = 0U; (offset < length) && (session.state != IEC104_SESSION_CLOSED); ) {
+    iec104_rx_result_t result = iec104_rx_process(&rx, &session, data + offset, length - offset);
+    if (result.consumed == 0U) { break; }
+    offset += result.consumed;
+}
+```
+
+## 2. TCP alım bloğu
+
+| RX durumu | İşlem |
+|---|---|
+| `FRAMESTART` | Başlangıç baytı `0x68` doğrulanır. |
+| `FRAMELENGTH` | Uzunluk alanı okunur. Dört kontrol baytını ve varsa ASDU’yu sayan alan 4–253 aralığındadır. Başlangıç ve uzunluk baytlarıyla toplam APDU boyu 6–255 bayttır. |
+| `FRAMEBODY` | Tampondaki APDU’yu tamamlayacak kadar bayt alınır. Eksik kısım sonraki TCP parçasından tamamlanır. |
+
+```mermaid
+sequenceDiagram
+    participant T as TCP
+    participant C as Çağıran kod
+    participant R as iec104_rx_process
+    participant A as APCI
+    T->>C: İlk parça, 68 04 07
+    C->>R: Parçayı ver
+    R-->>C: INCOMPLETE, consumed=3
+    Note over R: receive_frame: FRAMEBODY, 3/6 bayt
+    T->>C: İkinci parça, 00 00 00 ve sonraki APDU
+    C->>R: Parçayı ver
+    R->>A: Tam APDU, 6 bayt
+    A-->>R: U, STARTDT_ACT
+    R-->>C: COMPLETE, consumed=3, oturum sonucu
+    C->>R: Kalan girdiyi data + consumed ile ver
+```
+
+`consumed` yalnızca o çağrıdaki girdiden alınan bayt sayısıdır. Çağıran, tamamlanmış APDU’yu okuduktan sonra aynı TCP parçasındaki `data + consumed` konumundan devam eder. Geçersiz başlangıç veya uzunlukta alım hata döndürür ve oturum `INVALID_FRAME` ile kapanır. Çağıran ilgili TCP akışını işlemeyi bırakır. [Alım sözleşmesi](iec104_rx.h) · [Parçalı ve birleşik alım testleri](../test/iec104/test_iec104_rx.c)
+
+## 3. APCI çözümleme bloğu
+
+APCI çözümleme, tam APDU elde edildiğinde tek çağrıda yapılır. I ve S biçimlerindeki çok baytlı sıra alanları little-endian (düşük bayt önce) okunur. Bit 0 en düşük anlamlı bittir.
+
+```mermaid
+flowchart TD
+    IN[Tam APDU] --> SIZE{Toplam boy ve uzunluk alanı geçerli mi?}
+    SIZE -->|Hayır| BADLEN[INVALID_LENGTH]
+    SIZE -->|Evet| FORMAT{Kontrol biçimi}
+    FORMAT -->|I| I["ASDU başlığına yer var mı ve N(R) ayrılmış biti sıfır mı?"]
+    FORMAT -->|S| S[Altı bayt ve geçerli S kontrol alanı mı?]
+    FORMAT -->|U| U[Altı bayt ve tanımlı U kodu mu?]
+    I -->|Geçerli| OKI[I ve iki sıra numarası]
+    S -->|Geçerli| OKS[S ve alım sıra numarası]
+    U -->|Geçerli| OKU[U ve komut]
+    I -->|Hata| ERR[Uzunluk veya kontrol alanı hatası]
+    S -->|Hata| ERR
+    U -->|Hata| ERR
+```
+
+Çağıran, çözülmüş alanları yalnız `IEC104_APCI_OK` sonucunda kullanır. `iec104_frame_parse_apci()` ile `iec104_session_handle_apci()` ayrı çağrılardır. Bu sınır sayesinde çerçevenin biçimi, oturum ve TX durumundan bağımsız olarak sınanabilir. [Çerçeve sözleşmesi](iec104_frame.h) · [Referans çerçeve testleri](../test/iec104/test_iec104_frame.c)
+
+### 3.1 ASDU başlığı ve oturum kabulü
+
+I çerçevesinde ASDU, APDU’nun 6. ofsetinde başlar. Başlık çözümleyicisi 6–249 bayt aralığındaki girdinin ilk altı baytını okur. VSQ alanında nesne sayısı sıfırsa başlığı reddeder.
+
+| Başlık alanı | Çözümlenen alanlar |
+|---|---|
+| Type ID | `type_id` |
+| VSQ | `object_count` ve dizilim bayrağı `is_sequence` (`SQ`) |
+| COT | `cause`, `is_test` ve `is_negative` |
+| OA ve CA | `originator_address` ve little-endian ortak adres `common_address` |
+
+```mermaid
+sequenceDiagram
+    participant T as Çağıran kod
+    participant C as iec104_rx_process
+    participant R as receive_frame
+    participant A as APCI
+    participant H as ASDU başlığı
+    participant O as Oturum
+    T->>C: TCP parçası
+    C->>R: Baytları APDU tamponunda birleştir
+    R-->>C: consumed ve alım durumu
+    Note over C: Yalnız tam APDU için APCI adımına geçilir
+    C->>A: Tam APDU
+    A-->>C: Çerçeve biçimi veya hata
+    alt APCI geçersiz
+        C->>O: iec104_session_handle_apci, APCI biçim hatası
+        O-->>C: REJECTED, durum CLOSED
+    else I çerçevesi
+        C->>H: iec104_frame_parse_asdu_header, APDU ofset 6
+        H-->>C: Başlık alanları ve gövde görünümü veya hata
+        C->>H: iec104_asdu_validate_command_header
+        alt Yapısal başlık uygun
+            C->>O: iec104_session_handle_apci
+            O-->>C: ACCEPTED veya REJECTED
+            C->>O: Oturum açıksa poll
+            Note over C: ACCEPTED ise tip işleme adımına geçilir
+        else ASDU başlığı geçersiz
+            C->>O: iec104_session_close, INVALID_FRAME
+            Note over O: Sayaçlar ilerlemez
+        end
+    else S veya U çerçevesi
+        C->>O: iec104_session_handle_apci
+        O-->>C: ACCEPTED veya REJECTED
+        C->>O: Oturum açıksa poll
+    end
+    C-->>T: consumed, oturum sonucu ve varsa ASDU başlığı ile tip sonucu
+```
+
+`IEC104_ASDU_HEADER_OK` sonucunda başlık alanları değer olarak döner. `payload` ve `payload_len` ASDU’nun kalan bölümünü gösterir. Bu adres aynı RX tamponuyla yapılacak bir sonraki alım çağrısına kadar geçerlidir. Kapanış bilgisi `session.state` ve `session.close_reason` alanlarından okunur. [Alım sonucu sözleşmesi](iec104_rx.h)
+
+| Girdi | Karar |
+|---|---|
+| Komut tipinde nesne sayısı `!= 1` | `INVALID_FRAME` ile sıra denetiminden önce kapanış. Bu kontrol `C_SC_NA_1`, `C_DC_NA_1`, `C_IC_NA_1`, `C_CS_NA_1`, `C_RP_NA_1` ve `C_TS_TA_1` için geçerlidir. |
+| `C_TS_TA_1`, `SQ != 0` veya APDU uzunluk alanı `!= 22` | `INVALID_FRAME` ile sıra denetiminden önce kapanış. Uzunluk alanındaki 22 bayt, 4 kontrol, 6 ASDU başlığı ve 12 gövde baytından oluşur. |
+| Yapısal başlığı geçerli, fakat Type ID desteklenmiyor | APCI kabul ederse oturum açık kalır ve alım sırası ilerler. Alım girişi `UNSUPPORTED_TYPE` sonucu verir. `COT=44` yanıtı tip işleme katmanına aittir. |
+| Yapısal başlığı geçerli, fakat komutun tipe özgü gövde boyu hatalı | APCI kabul ederse oturum açık kalır ve alım sırası ilerler. Eski ürünün olumsuz `COT=44` yanıtı tip işleme katmanına aittir. `C_TS_TA_1` için yukarıdaki erken kapanış kuralı uygulanır. |
+
+Komut başlığı denetimi `IEC104_ASDU_TYPE_*` sabitlerini kullanır. Tip işleme `switch`’i aynı sabitleri kullanmalıdır. [Komut başlığı denetimi](iec104_asdu_command.c) · [Üründeki erken başlık ve gövde kontrolleri](../Application/libiec104/iec104.c)
+
+`C_SC_NA_1` için üç bayt IOA ve bir bayt SCO okunur. Tek nesne için `SQ=0` ve `SQ=1` aynı gövde düzeniyle çözülür. Sonuçta komut değeri, QU, S/E ve SCO’nun ayrılmış biti ayrı alanlardır. `C_IC_NA_1` için mevcut sorgu çözücüsünün sonucu döner. [Tek komut sözleşmesi](iec104_asdu_command.h) · [İstasyon sorgusu sözleşmesi](iec104_asdu_command.h)
+
+Komutu kullanan katman, aşağıdaki kontrolleri ürünün komut davranışına göre yapmalıdır. Alım girişi bu kararlar için ASDU başlığını ve çözülen nesneyi birlikte verir. [Üründeki adres ve komut denetimleri](../Application/libiec104/iec104.c)
+
+| Çağıranın denetimi | Ürün yanıtı |
+|---|---|
+| CA geçersiz | `COT=46` |
+| `COT != ACT` | `COT=45` |
+| T veya P/N biti set | Olumsuz `ACT_CON` (`COT=7`, `P/N=1`) |
+| IOA geçersiz | `COT=47` |
+| `C_SC_NA_1` için SCO ayrılmış biti set veya QU desteklenmiyor | Olumsuz `ACT_CON` (`COT=7`, `P/N=1`) |
+| `C_SC_NA_1` gövde boyu hatalı | `COT=44` |
+
+### 3.2 Oturum kabulünden istasyon sorgusu nesnesine
+
+`C_IC_NA_1` (Type ID 100) tek nesne taşır. RTU çözücüsü `SQ=0` ve `SQ=1` için aynı gövde düzenini kullanır. ASDU başlığından sonraki dört bayt, sırasıyla üç baytlık bilgi nesnesi adresi (Information Object Address, IOA) ve bir baytlık sorgu niteleyicisidir (Qualifier of Interrogation, QOI). IOA düşük bayt önce okunur ve sıfır olmalıdır. Örneğin `00 00 00 14` gövdesi genel istasyon sorgusunu gösterir (`IOA=0`, `QOI=20`). [C_IC_NA_1 tel biçimi](https://infosys.beckhoff.com/content/1033/tf6500_tc3_iec60870_5_10x/984526987.html)
+
+```mermaid
+sequenceDiagram
+    participant C as Çağıran kod
+    participant O as Oturum
+    participant D as İstasyon sorgusu çözücüsü
+    C->>O: iec104_session_handle_apci
+    O-->>C: I çerçevesinin kabul sonucu
+    alt Oturum kabul etti ve Type ID 100
+        C->>D: iec104_asdu_parse_interrogation
+        Note over D: Önce SQ, nesne sayısı ve tam gövde boyu
+        alt Gövde geçerli ve IOA sıfır
+            D-->>C: OK, IOA ve QOI
+        else Tip veya nesne sayısı (INVALID_ARGUMENT), boy veya IOA hatası
+            D-->>C: Çözümleme hatası
+            Note over C: Daha önce kabul edilen sıra ve ACK geçerliliğini korur
+        end
+    else Oturum kabul etmedi veya Type ID farklı
+        Note over C: C_IC_NA_1 çözümleyicisi çağrılmaz
+    end
+```
+
+Başarılı sonuçta QOI teldeki değeriyle döner. Desteklenen sorgu grupları, COT denetimi ve ASDU yanıtı çağıran katmanın sorumluluğundadır. Başarılı çözümleme `CSLOG` ile IOA ve QOI’yi, nesne reddi `CSLOG_WARN` ile nedenini gösterir. [İstasyon sorgusu sözleşmesi](iec104_asdu_command.h) · [Nesne çözümleme testleri](../test/iec104/test_iec104_asdu_command.c)
+
+### 3.3 Çok nesneli tek nokta bilgisi
+
+Çağıran, oturumun kabul ettiği `M_SP_NA_1` (Type ID 1) ASDU’sunun başlığını ve çıktı dizisini `iec104_asdu_parse_single_points()` işlevine verir. Her noktanın bir baytlık SIQ alanında bit 0 değeri, üst dört bit ise kaliteyi taşır. Kalite bitleri teldeki konumlarında döner. [M_SP_NA_1 tel biçimi](https://infosys.beckhoff.com/content/1033/tf6500_tc3_iec60870_5_10x/984450827.html)
+
+| SQ | ASDU gövdesi | Beklenen gövde boyu |
+|---|---|---|
+| `0` | Her nokta için üç bayt IOA, ardından bir bayt SIQ. IOA’lar teldeki sırayla okunur. | `4 × object_count` bayt |
+| `1` | İlk IOA üç bayt. Ardından yalnız SIQ baytları gelir. Her sonraki noktanın IOA’sı bir artar. | `3 + object_count` bayt |
+
+```mermaid
+flowchart TD
+    ACCEPT[Oturum I çerçevesini kabul eder] --> DECODE[M_SP_NA_1 çözümleyicisini çağır]
+    DECODE --> CHECK{Başlık, tam gövde boyu ve çıktı kapasitesi geçerli mi?}
+    CHECK -->|Hayır| ERROR[Hata dön, çıktı dizisi korunur]
+    CHECK -->|Evet| SQ{SQ değeri}
+    SQ -->|0| EACH[Her nokta için IOA ve SIQ oku]
+    SQ -->|1| FIRST[İlk IOA'yı oku]
+    FIRST --> RANGE{Son IOA 0xFFFFFF sınırına sığıyor mu?}
+    RANGE -->|Hayır| ERROR
+    RANGE -->|Evet| NEXT[Her SIQ için IOA'yı ilk adres ve indeksten hesapla]
+    EACH --> POINT[Her noktanın IOA, değer ve kalite alanlarını yaz]
+    NEXT --> POINT
+    POINT --> DONE[OK döndür]
+```
+
+İlk nokta yazılmadan önce bütün gövde ve çıktı kapasitesi denetlenir. `SQ=1` için son IOA da bu aşamada kontrol edilir. Başarıda dizinin ilk `object_count` elemanı doldurulur. Hata durumunda dizi korunur ve oturumun kabul ettiği sıra ile ACK geçerli kalır. `CSLOG` başarıda SQ ve nesne sayısını, `CSLOG_WARN` gövde reddinin nedenini gösterir. [Tek nokta çözümleme sözleşmesi](iec104_asdu_single_point.h) · [İki SQ biçiminin testleri](../test/iec104/test_iec104_asdu_single_point.c)
+
+### 3.4 Zaman etiketli tek nokta bilgisi
+
+`M_SP_TB_1` (Type ID 30) için her SIQ baytını o noktaya ait yedi baytlık CP56Time2a etiketi izler. `SQ=0` gövdesi `11 × object_count` bayttır. `SQ=1` gövdesi `3 + 8 × object_count` bayttır. Her iki biçimde de önce [3.3 bölümündeki](#33-çok-nesneli-tek-nokta-bilgisi) gövde boyu, çıktı kapasitesi ve IOA aralığı denetimleri uygulanır. [M_SP_TB_1 tel biçimi](https://infosys.beckhoff.com/content/1033/tf6500_tc3_iec60870_5_10x/984452363.html)
+
+```mermaid
+flowchart TD
+    ACCEPT[Oturum I çerçevesini kabul eder] --> CHECK{Gövde boyu, kapasite ve IOA aralığı geçerli mi?}
+    CHECK -->|Hayır| ERROR[Hata dön, çıktı dizisini koru]
+    CHECK -->|Evet| READ[SQ biçimine göre IOA al, SIQ ve 7 bayt zaman etiketi oku]
+    READ --> IV{Zaman IV biti bir mi?}
+    IV -->|Evet| SOURCE[Zaman durumu SOURCE_INVALID]
+    IV -->|Hayır| CLOCK{Zaman alanları ve tarih geçerli mi?}
+    CLOCK -->|Evet| VALID[Zaman durumu VALID]
+    CLOCK -->|Hayır| FIELDS[Zaman durumu INVALID_FIELDS, CSLOG_WARN]
+    SOURCE --> WRITE[IOA, değer, kalite ve zaman sonucunu yaz]
+    VALID --> WRITE
+    FIELDS --> WRITE
+    WRITE --> MORE{Sonraki nokta var mı?}
+    MORE -->|Evet| READ
+    MORE -->|Hayır| DONE[OK döndür]
+```
+
+CP56Time2a sonucu dakika içindeki milisaniyeyi, dakika, saat, ayın günü, haftanın günü, ay, iki basamaklı yıl ve yaz saati (`SU`) alanlarını içerir. Haftanın günü `0` ise kullanılmıyor demektir. Artık gün kontrolünde mevcut takvimle uyumlu olarak 2000–2099 aralığı kullanılır. UTC veya epoch dönüşümü çağırana aittir. [CP56Time2a alanları](https://infosys.beckhoff.com/content/1033/tf6500_tc3_iec60870_5_10x/983926923.html)
+
+SIQ içindeki `IV`, noktanın kalite alanında kalır. CP56Time2a içindeki `IV`, yalnız zaman durumunu belirler. `IV=1` durumunda zamanın takvim alanları sıfır gelebilir. `IV=0` ile gelen hatalı zaman alanları ilgili IOA ile loglanır. Her iki zaman durumunda da nokta ve sonraki nesneler döndürülür. [Zamanlı nokta çözümleme sözleşmesi](iec104_asdu_single_point.h) · [SQ ve zaman testleri](../test/iec104/test_iec104_asdu_timed_single_point.c)
+
+## 4. Oturum ve U çerçeveleri
+
+```mermaid
+stateDiagram-v2
+    [*] --> CLOSED: Sıfırlanmış oturum
+    STOPPED --> STARTED: STARTDT_CON TX kabulü
+    STOPPED --> STOPPING: STOPDT_ACT
+    STARTED --> STOPPING: STOPDT_ACT
+    STOPPING --> STOPPED: STOPDT_CON TX kabulü
+    STOPPED --> CLOSED: t1 veya protokol hatası
+    STARTED --> CLOSED: t1 veya protokol hatası
+    STOPPING --> CLOSED: t1 veya protokol hatası
+    CLOSED --> STOPPED: Yeni TCP için iec104_session_open
+```
+
+| Durum | Davranış |
+|---|---|
+| `STOPPED` | TCP açık olabilir. STARTDT ve bağlantı testi işlenir. |
+| `STARTED` | I ve S trafiği işlenir. Bekleyen U yanıtları gönderim sırasına göre ele alınır. |
+| `STOPPING` | Yeni I trafiği durur. Önceden gönderilmiş I çerçeveleri için S onayları işlenir. Bekleyen alım onayı `w` veya `t2` beklenmeden gönderime sunulur. |
+| `CLOSED` | Enum'un sıfır değeridir. Sıfırlanmış ama açılmamış oturum da bu durumdadır, nedeni `NONE`'dır ve her isteği reddeder. Kapanışta ilk neden `close_reason` alanında kalır ve çağıran TCP bağlantısını kapatır. |
+
+`iec104_session_handle_apci()` sonucu `ACCEPTED` veya `REJECTED` olur. Beklenmeyen `TESTFR_CON` `REJECTED` döner ve oturum açık kalır. Hatalı `N(S)` oturumu `SEQUENCE_ERROR`, hatalı `N(R)` ise `INVALID_ACK` ile kapatır. Veri aktarımı kapalıyken gelen I/S `NOT_STARTED` ile kapanışa gider. `STOPPING` sırasında daha önce gönderilen I çerçevelerinin S onayları kabul edilir. Yeni TCP bağlantısı açıldığında neden `NONE` olur. [Oturum sözleşmesi](iec104_session.h)
+
+```mermaid
+sequenceDiagram
+    participant S as SCADA
+    participant O as Oturum
+    participant T as TX portu
+    S->>O: STARTDT_ACT
+    O->>T: poll: STARTDT_CON
+    T-->>O: Çerçeve kabul edildi
+    Note over O: STARTED
+    S->>O: STOPDT_ACT
+    Note over O: STOPPING, yeni I trafiği durur
+    opt RTU alım onayı bekliyor
+        O->>T: poll: S onayı
+        T-->>O: Çerçeve kabul edildi
+    end
+    opt SCADA onayı bekleniyor
+        S->>O: Son S onayı
+    end
+    O->>T: poll: STOPDT_CON
+    T-->>O: Çerçeve kabul edildi
+    Note over O: STOPPED, sıra numaraları korunur
+```
+
+`STOPDT_ACT`, henüz TX’e kabul edilmemiş `STARTDT_CON` yanıtını iptal eder. `STOPDT_CON` iki yöndeki onaylar tamamlanınca gönderime verilir. RX tarafında gelen `TESTFR_ACT`, oturum durumunu koruyarak `TESTFR_CON` yanıtı bekletir. Oturumun kendi TESTFR isteği §6’dadır. [Oturum geçişleri](iec104_session.c) · [STARTDT ve gelen TESTFR testleri](../test/iec104/test_iec104_session.c)
+
+`poll()` süresi dolmuş işlemleri denetledikten sonra sırasıyla `TESTFR_CON`, `STARTDT_CON`, S onayı ve `STOPDT_CON` yanıtlarına bakar. Yerel bağlantı testi bu işlemlerden sonra değerlendirilir.
+
+## 5. I/S sıraları ve onay zamanı
+
+| Alan | Anlamı |
+|---|---|
+| `send_sequence` | Bir sonraki giden I çerçevesinin `N(S)` değeri. TX kabul ettiğinde ilerler. |
+| `oldest_unacked_sequence` | Gönderilmiş ve onayı beklenen ilk I çerçevesinin sıra numarası. Geçerli `N(R)` ile ilerler. |
+| `receive_sequence` | Alınması beklenen bir sonraki I sıra numarası. Geçerli I çerçevesiyle ilerler ve giden I/S çerçevelerine `N(R)` olarak yazılır. |
+| `unacked_tx_count` | Gönderilmiş ve karşı taraftan onay bekleyen I çerçevesi sayısı. |
+| `unacked_rx_count` | Alınmış ve yerel TX üzerinden onaylanmayı bekleyen I çerçevesi sayısı. |
+| `first_unacked_rx_ms` | Onayı bekleyen ilk I çerçevesinin alınma zamanı. |
+| `k`, `w` | `k` giden onaysız I çerçevesi sınırı, `w` alım onayının gönderim eşiği. |
+
+Sıra numaraları `32767 → 0` biçiminde sarar. `N(R)=1`, `N(S)=0` olan çerçeveyi onaylar. Gelen I çerçevesinde `N(S)` ve `N(R)` denetimleri bitmeden sayaçlar güncellenmez.
+
+```mermaid
+sequenceDiagram
+    participant S as SCADA
+    participant O as Oturum
+    participant T as TX portu
+    S->>O: İlk geçerli I, N(S)=0
+    Note over O: İlk alım onayının saati kaydedilir
+    S->>O: Sonraki geçerli I, N(S)=1
+    Note over O: İlk zaman damgası korunur
+    alt w eşiği veya t2 doldu
+        O->>T: S onayı, N(R)=2
+    else Bu arada uygulama I gönderiyor
+        O->>T: I ve beraberinde N(R)=2
+    end
+    T-->>O: Çerçevenin tamamı kabul edildi
+    Note over O: Bekleyen alım onayı tamamlandı
+```
+
+Gönderilen her I çerçevesinin zaman damgası TX kabulünde `send_times_ms` halka dizisine yazılır. Kısmi ACK, `oldest_send_time_index` indeksini ilerletir. Kalan zaman damgaları korunur. Dizi en az `k` adet `uint32_t` yuva içerir. Örneğin `k=64` için 256 bayt gerekir.
+
+`t1` denetimi gelen ACK işlenmeden önce yapılır. Tam sınırda gelen ACK reddedilir. İlk bekleyen kontrol yanıtı ve ilk bekleyen alım onayı da `t1` ile sınırlandırılır. TX reddinde bekleyen alım onayı korunur ve yeniden denemede güncel `N(R)` kullanılır. [Sıra ve zaman aşımı testleri](../test/iec104/test_iec104_session_sequence.c)
+
+## 6. Bağlantı testi ve zamanlayıcılar
+
+`iec104_session_open()` yeni TCP bağlantısında oturum durumunu sıfırlar ve `last_rx_ms` değerini başlatır. Oturumun kabul ettiği her APDU bu değeri yeniler. Bu süre boyunca başka bir APDU kabul edilmezse `send_testfr_act_if_idle()` `TESTFR_ACT` gönderime sunar. `t3_ms=0` olduğunda oturum kendi bağlantı testini başlatmaz.
+
+```mermaid
+sequenceDiagram
+    participant S as SCADA
+    participant O as Oturum
+    participant T as TX portu
+    Note over O: TCP açılışı veya son kabul edilen APDU
+    Note over O: Alım olmadan t3 doldu
+    O->>T: poll: TESTFR_ACT
+    alt TX hemen kabul eder veya t1 süresi içinde açılır
+        T-->>O: Çerçeve kabul edildi
+        Note over O: testfr_sent_ms kaydedilir ve yanıt için t1 başlar
+        alt TESTFR_CON t1 dolmadan gelir
+            S->>O: TESTFR_CON
+            Note over O: Test tamamlanır, yeni t3 aralığı başlar
+        else TESTFR_CON gelmez veya tam sınırda gelir
+            Note over O: CLOSED, TESTFR_TIMEOUT
+        end
+    else TESTFR_ACT t3 artı t1 sınırına kadar kabul edilmez
+        Note over O: CLOSED, TESTFR_TIMEOUT
+    end
+```
+
+`should_send_testfr_con`, karşı tarafın testine verilecek yanıtı tutar. `is_waiting_testfr_con`, yerel testin sonucunu bekler. Başka bir geçerli APDU alım boşluğunu yeniler ve yerel testin `t1` süresi işlemeye devam eder. Eşleşen `TESTFR_CON`, yerel testi tamamlar.
+
+| Süre | Başlangıç | Sınırda yapılan işlem |
+|---|---|---|
+| `t1_ms` | Giden I’nin veya yerel `TESTFR_ACT` isteğinin TX kabulü. İlk bekleyen alım onayı ve kontrol yanıtı için beklemenin başladığı an. | Oturum `CLOSED` olur. Neden aşağıdaki `t1` tablosundan belirlenir. |
+| `t2_ms` | İlk onaysız I çerçevesinin alındığı an. | `w` eşiğine ulaşılmamışsa S onayı gönderime sunulur. |
+| `t3_ms` | TCP açılışı veya son kabul edilen APDU. | Yerel `TESTFR_ACT` gönderime sunulur. TX kabulüne en fazla bir `t1` süresi verilir. |
+
+| `t1` denetimi | `close_reason` | Eski ürün ve olay kaydı karşılığı |
+|---|---|---|
+| Gönderilen en eski I için ACK gelmedi | `ACK_TIMEOUT` | `libiec104_poll()` gönderim ACK süresi. `IEC104_ELOG_DISC_ACK_TIMEOUT`. |
+| Gönderilen `TESTFR_ACT` için `TESTFR_CON` gelmedi | `TESTFR_TIMEOUT` | `libiec104_poll()` bağlantı testi yanıt süresi. `IEC104_ELOG_DISC_TESTFR_TIMEOUT`. |
+| Bekleyen `STARTDT_CON`, `STOPDT_CON` veya `TESTFR_CON` gönderilemedi | `REPLY_TIMEOUT` | `poll_command_reply()` ile aynı yerel yanıt bekleme sınıfı. `IEC104_ELOG_DISC_REPLY_TIMEOUT`. |
+| Alınan I için yerel S onayı TX’e verilemedi | `REPLY_TIMEOUT` | Yerel yanıt bekleme sınıfı. Ürün olay kaydında `IEC104_ELOG_DISC_REPLY_TIMEOUT`. |
+| Yerel `TESTFR_ACT`, `t3 + t1` sınırına kadar TX’e verilemedi | `TESTFR_TIMEOUT` | Bağlantı testi başlamadan süre doldu. Ürün olay kaydında `IEC104_ELOG_DISC_TESTFR_TIMEOUT`. |
+
+Yeni kütüphanede `REPLY_TIMEOUT`, eski üründeki bekleyen komut yanıtı sınıfına ek olarak, TX’e verilemeyen yerel U yanıtlarını ve S onayını kapsar. `INIT_TIMEOUT`, `RX_OVERFLOW` ve `REPLY_OVERLOAD` eski üründeki diğer kapanış nedenleridir. [Eski zaman aşımı yolları](../Application/libiec104/iec104.c) · [Ürün olay kodları](../Application/iec104_process.c)
+
+Saat ölçümü `iec104_get_time_ms()` ile yapılır. Geçen süre işaretsiz milisaniye farkıyla hesaplanır, böylece 32 bit saatin sıfıra dönmesi zamanlayıcıyı yeniden başlatmaz. [t3 ve TESTFR sınır testleri](../test/iec104/test_iec104_session_sequence.c)
+
+## 7. Port ve bağlantı yaşam döngüsü
+
+```mermaid
+sequenceDiagram
+    participant A as Uygulama
+    participant O as IEC 104 oturumu
+    participant P as Port
+    A->>O: Yeni TCP için iec104_session_open
+    alt Yapılandırma geçerli
+        O->>P: iec104_get_time_ms
+        P-->>O: Monoton milisaniye
+        O-->>A: true
+    else Yapılandırma hatalı
+        O-->>A: false, oturum CLOSED
+    end
+    A->>O: Başarılı açılıştan sonra iec104_rx_process veya periyodik poll
+    O->>P: iec104_send_frame, APDU ve boy
+    P-->>O: Tam kabul veya sıfır bayt kabul
+```
+
+**Kurallar:**
+
+- Uygulama, yeni TCP bağlantısı için RX nesnesini sıfırlamalı ve `iec104_session_open(&session, &config)` çağırmalıdır. Sıfırlanmayan RX, önceki bağlantıdan kalan yarım APDU'ya yeni baytları ekler.
+- Açılış bütün ayarları bir kez denetler: `k` ve `w` 1–32.767 aralığında, `0 < t2_ms < t1_ms`, `send_times_ms` boş değil ve `send_time_capacity >= k`. `t3_ms=0` bağlantı testini kapatır. Ayarlar oturuma kopyalanır, zaman dizisinin adresi TCP bağlantısı boyunca geçerli kalmalıdır.
+- Açılış `false` döndürürse oturum `CLOSED` olur ve uygulama alımı başlatmamalıdır. Önceki kapanış nedeni ve sayaçlar okunabilir kalır.
+- Aynı oturum tek yürütme bağlamından kullanılmalıdır. Port işlevleri beklemeden dönmeli ve aynı oturuma çağrı içinden yeniden girilmemelidir.
+- TX portu bütün APDU’yu kabul ettiğinde `true`, sıfır bayt kabul ettiğinde `false` döndürmelidir. Gönderim tamponu çağrı süresince geçerlidir. Karşı tarafın protokol onayı §5’te işlenir.
+- Zaman portu duvar saati ayarlarından bağımsız monoton milisaniye döndürmelidir.
+
+Şablon TX için `false`, zaman için `0` döndürür. Ürün portu bu iki gövdeyi doldurur. [Port sözleşmesi](iec104_port.h) · [Port şablonu](iec104_port.c)
+
+## 8. Teşhis ve doğrulama
+
+Konsolda `LOG_MOD_IEC104` altında önce `IEC104 RX`, sonra `IEC104 APCI` ve `IEC104 Oturum` mesajları izlenebilir. `CSLOG` akış adımlarını, `CSLOG_WARN` geçersiz girdiyi, `CSLOG_ERR` zaman aşımı gibi oturum hatalarını gösterir.
+
+```powershell
+cd test
+ruby -S ceedling 'test:pattern[iec104]'
+```
+
+Çağrı akışı, durum geçişi, zaman sınırı veya port sözleşmesi değiştiğinde ilgili bölüm, diyagram ve değişiklik geçmişi aynı değişiklikte güncellenmelidir. Kaynakta açıklama, kararın gerekçesini veya sıradaki çağrının sorumluluğunu göstermelidir.
+
+### 8.1 lib60870 ile farklar
+
+Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 referansı yalnız davranış karşılaştırması için kullanılır. Kod aktarımı yapılmaz. Tablodaki COT yanıtları RTU’nun uygulama katmanı kararlarıdır. Yeni alım girişi karar için gerekli başlığı ve çözümleme sonucunu döndürür. Yanıtın tel kodlaması gönderim adımına aittir. [lib60870 projesi](https://github.com/mz-automation/lib60870) · [Sunucu kaynağı](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c)
+
+| Durum | lib60870 davranışı | RTU davranışı | Gerekçe |
+|---|---|---|---|
+| `C_IC_NA_1`, `COT=8` (`DEACT`) | `ACT` ve `DEACT` isteklerini sorgu işleyicisine iletir. [Sorgu işleyicisi](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c) | Eski ürün gibi yalnız `ACT` (`COT=6`) kabul edilir. `DEACT`, `COT=45` ile reddedilir. | **Ertelenmiş özellik.** Sorgu iptali, ilgili oturum akışı ve `DEACT_CON` (`COT=9`) yanıtıyla birlikte eklenebilir. |
+| Tek nesneli komutta nesne sayısı `> 1` | Bildirilen nesneler için asgari boy sağlanırsa, yerleşik istasyon sorgusu gibi komut yolları ilk nesneyi işler ve kalanlarını yok sayar. [Boy doğrulaması](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs101/cs101_asdu.c#L362-L382) · [Komut yolu](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c) | Komut başlığı sıra denetiminden önce `INVALID_FRAME` ile bağlantıyı kapatır. | Eski ürünün sıkı kontrolü korunur. İkinci komutun sessizce kaybolması önlenir. |
+| Komut gövdesinde fazla bayt | ASDU oluşturucu asgari boyu denetler. Nesne çözücüsü kendi alanlarını okur ve sondaki fazla baytları işlemez. [ASDU oluşturucu](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs101/cs101_asdu.c#L362-L382) · [Nesne çözücüleri](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs101/cs101_information_objects.c) | Tam gövde boyu aranır ve fazla bayt varsa komut reddedilir. | Eski ürünün sıkı kontrolü korunur. Örneğin sonuna çöp bayt eklenmiş `C_RP_NA_1` cihazı yeniden başlatmamalıdır. [Eski ürünün boy denetimi](../Application/libiec104/iec104.c) |
+| Tipe göre eksik gövde | Sabit boylu tipte asgari gövde eksikse `CS101_ASDU_createFromBufferEx()` `NULL` döndürür. IEC 104 sunucusu `Invalid ASDU` kaydıyla bağlantıyı kapatır. [ASDU oluşturucu](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs101/cs101_asdu.c#L362-L382) · [Bağlantı akışı](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c) | Başlık geçerliyse ve oturum I çerçevesini kabul etmişse, tip katmanı `COT=44` ile olumsuz yanıt verir ve oturum açık kalır. `C_TS_TA_1` için 3.1’deki erken boy denetimi uygulanır. | **Kayıtlı karar `36ca192`.** SCADA reddi görür ve bağlantı açık kalır. [Eski ürünün karar notu](../Application/libiec104/iec104.c) |
+| Uyumlu davranışlar | `N(S)` / `N(R)` hatası ve aktarım başlamadan gelen I çerçevesi bağlantıyı kapatır. Bilinmeyen tip `COT=44`, bilinmeyen CA `COT=46`, genel sorguda `IOA != 0` ise `COT=47` ile reddedilir. [Sunucu kaynağı](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c) | Aynı kapanış kuralları ve COT kararları geçerlidir. | Mevcut sıra, aktarım durumu ve adres denetimleri korunur. [Oturum kodu](iec104_session.c) · [Eski ürünün COT kararları](../Application/libiec104/iec104.c) |
+
+**Sonraki adımlar için kurallar:**
+
+- Her davranış önerisi hem eski ürün koduyla hem lib60870 ile karşılaştırılmalıdır. Eski üründe bulunmayan referans davranışı, uygulama kararı verilmeden önce öneriye eklenmelidir.
+- Referans daha gevşekse eski ürünün sıkı denetimi korunmalı ve fark, gerekçesiyle bu tabloya yazılmalıdır.
+- Referans davranışı kayıtlı kullanıcı kararıyla çelişirse uygulamadan önce kullanıcıya sorulmalıdır.
+
+## 9. Değişiklik geçmişi
+
+| Tarih | Sürüm | Etkilenen bölüm |
+|---|---|---|
+| 2026-12-10 | 0.1 | İlk akış rehberi. RX, APCI, oturum, sıra numaraları ve `t1`/`t2`. |
+| 2026-12-10 | 0.2 | Yazılım tasarımı, blok ve zaman diyagramları, TCP açılışı ve `t3` bağlantı testi. |
+| 2026-12-10 | 0.3 | Gönderim ve alım onayı alanlarının, ilk alım zamanının ve `TESTFR_ACT` işlevinin adları güncellendi. |
+| 2026-12-10 | 0.4 | ASDU başlık çözümlemesi ve APCI’den oturum kabulüne kadar çağrı sırası eklendi. |
+| 2026-12-10 | 0.5 | İstasyon sorgusunun IOA ve QOI çözümlemesi ile oturum sonrası çağrı sırası eklendi. |
+| 2026-12-10 | 0.6 | `M_SP_NA_1` için iki SQ biçiminde çok nesneli çözümleme akışı eklendi. |
+| 2026-12-10 | 0.7 | `M_SP_TB_1` için SIQ, CP56Time2a ve zaman geçerliği akışı eklendi. |
+| 2026-12-10 | 0.8 | Tek kapanış durumu, kapanış nedenleri ve oturum öncesi komut başlığı denetimi eklendi. |
+| 2026-12-10 | 0.9 | Çağrı başına tek APDU işleyen RTU alım girişi, tek komut çözümlemesi ve açılışta alım ayarı denetimi eklendi. |
+| 2026-12-10 | 0.10 | Kapalı oturumda kalan baytları atma, çağıran döngüsü ve istasyon sorgusunda `SQ=1` kabulü eklendi. |
+| 2026-12-10 | 0.11 | lib60870 davranış farkları, kayıtlı kararlar ve sonraki adımların karşılaştırma kuralları eklendi. |
+| 2026-12-10 | 0.12 | Oturum ayarları ayrı yapılandırma tipine alındı ve açılışta denetlenir. Açılmamış oturum `CLOSED` sayılır. APCI ve ASDU başlığı `iec104_frame` modülünde birleşti. Kullanılmayan RX port işlevi kaldırıldı. |
+| 2026-12-10 | 0.13 | RX bayt birleştirmesi ve alım akışı tek `iec104_rx` modülünde birleşti. Bayt birleştirme `static receive_frame()` adımı oldu, tek giriş noktası `iec104_process_rx_data()`. |
+| 2026-12-10 | 0.14 | İsim ve biçim adımı: giriş `iec104_rx_process()`, çerçeve çözücüleri `iec104_frame_parse_*`, nesne çözücüleri `iec104_asdu_parse_*`, oturum sonucu `iec104_session_result_t`. İstasyon sorgusu ve tek komut `iec104_asdu_command` modülünde birleşti; komut durumları `OK`, `INVALID_ARGUMENT`, `INVALID_LENGTH`, `INVALID_IOA` oldu. IOA okuması `iec104_frame.h` içinde ortak. Test dosyaları modüllere göre birleşti. Oturum yardımcıları ve alanları ne yaptıklarını söyleyen adlar aldı (`update_sequence_numbers`, `close_if_t1_expired`, `should_send_*_con`, `oldest_unacked_sequence` ...). |

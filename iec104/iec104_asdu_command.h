@@ -1,0 +1,89 @@
+/*
+ * iec104_asdu_command.h
+ *
+ *  Created on: Dec 10, 2026
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
+ *
+ * RTU'nun aldigi komut ASDU'larinin baslik denetimini ve nesne cozumlemesini tanimlar.
+ */
+
+#ifndef IEC104_ASDU_COMMAND_H
+#define IEC104_ASDU_COMMAND_H
+
+#include "iec104_frame.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/** @brief RTU'nun komut olarak tanidigi ASDU tipleri (Type ID). */
+typedef enum
+{
+    IEC104_ASDU_TYPE_C_SC_NA_1 = 45,
+    IEC104_ASDU_TYPE_C_DC_NA_1 = 46,
+    IEC104_ASDU_TYPE_C_IC_NA_1 = 100,
+    IEC104_ASDU_TYPE_C_CS_NA_1 = 103,
+    IEC104_ASDU_TYPE_C_RP_NA_1 = 105,
+    IEC104_ASDU_TYPE_C_TS_TA_1 = 107
+} iec104_command_type_t;
+
+/** @brief Komut nesnesi cozumleme durumu. */
+typedef enum
+{
+    IEC104_ASDU_COMMAND_OK,
+    IEC104_ASDU_COMMAND_INVALID_ARGUMENT,
+    IEC104_ASDU_COMMAND_INVALID_LENGTH,
+    IEC104_ASDU_COMMAND_INVALID_IOA
+} iec104_asdu_command_status_t;
+
+/** @brief C_IC_NA_1 nesnesindeki IOA ve QOI alanlari. */
+typedef struct
+{
+    iec104_asdu_command_status_t status;
+    uint32_t                     ioa;
+    uint8_t                      qoi;
+} iec104_asdu_interrogation_result_t;
+
+/** @brief C_SC_NA_1 nesnesindeki IOA ve SCO alanlari. */
+typedef struct
+{
+    iec104_asdu_command_status_t status;
+    uint32_t                     ioa;
+    uint8_t                      qualifier;
+    bool                         value;
+    bool                         is_select;
+    bool                         is_reserved_set;
+} iec104_asdu_single_command_result_t;
+
+/**
+ * @brief I cercevesinin yapisal ASDU kosullarini oturumdan once denetler.
+ * @param[in] header ASDU basligi cozumleme sonucu.
+ * @return true ise baslik oturum islemine uygun, false ise INVALID_FRAME ile kapatilmali.
+ * @note Komut tipinde nesne sayisi 1 olmalidir. C_TS_TA_1 icin ayrica SQ=0 ve 12 bayt govde gerekir.
+ * @note Bilinmeyen tip ve tipe ozel govde hatalari tip isleme katmanina aittir.
+ */
+bool iec104_asdu_validate_command_header(const iec104_asdu_header_result_t *header);
+
+/**
+ * @brief C_IC_NA_1 nesnesinin IOA ve QOI alanlarini cozer.
+ * @param[in] header Komut basligi denetiminden gecmis ASDU basligi. Govde tamponu cagri boyunca okunabilir olmalidir.
+ * @return Cozumleme durumu. IOA ve QOI yalniz OK sonucunda gecerlidir.
+ * @note Tip veya nesne sayisi uymazsa INVALID_ARGUMENT doner. Tek nesnede iki SQ degeri de ayni govde
+ *       duzeniyle okunur.
+ * @note COT, desteklenen QOI degerleri ve ASDU yaniti cagirana aittir.
+ */
+iec104_asdu_interrogation_result_t iec104_asdu_parse_interrogation(const iec104_asdu_header_result_t *header);
+
+/**
+ * @brief Tek nesneli C_SC_NA_1 govdesinin IOA ve SCO alanlarini cozer.
+ * @param[in] header Komut basligi denetiminden gecmis ASDU basligi. Govde tamponu cagri boyunca okunabilir olmalidir.
+ * @return Cozumleme durumu. Diger alanlar yalniz OK sonucunda gecerlidir.
+ * @note Tip veya nesne sayisi uymazsa INVALID_ARGUMENT doner. Tek nesnede iki SQ degeri de ayni govde
+ *       duzeniyle okunur.
+ * @note Ayrilmis SCO biti, QU, COT ve IOA icin uygulama kararini cagiran verir.
+ */
+iec104_asdu_single_command_result_t iec104_asdu_parse_single_command(const iec104_asdu_header_result_t *header);
+
+#endif /* IEC104_ASDU_COMMAND_H */
+
+/*** end of file ***/
