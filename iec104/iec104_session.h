@@ -40,7 +40,8 @@ typedef enum
     IEC104_SESSION_CLOSE_INVALID_ACK,
     IEC104_SESSION_CLOSE_SEQUENCE_ERROR,
     IEC104_SESSION_CLOSE_INVALID_FRAME,
-    IEC104_SESSION_CLOSE_NOT_STARTED
+    IEC104_SESSION_CLOSE_NOT_STARTED,
+    IEC104_SESSION_CLOSE_REPLY_OVERLOAD
 } iec104_session_close_reason_t;
 
 /** @brief APCI cercevesinin kabul sonucu. */
@@ -81,6 +82,10 @@ typedef struct
     uint32_t                      first_unacked_rx_ms;      /**< Onaylanmamis ilk I cercevesinin alindigi zaman. */
     uint32_t                      u_reply_pending_since_ms; /**< U yanitinin beklemeye basladigi zaman. */
     size_t                        oldest_send_time_index;   /**< send_times_ms halkasinda en eski onaysiz I yuvasi. */
+    uint8_t                       reply_asdu[IEC104_ASDU_MAX_LEN]; /**< Henuz gonderilemeyen komut yaniti. */
+    size_t                        reply_len;                /**< Yuvadaki yanitin boyu; sifirsa yuva bostur. */
+    bool                          should_send_act_term;     /**< ACT_CON gidince ayni kare ACT_TERM olarak gidecek. */
+    uint32_t                      reply_pending_since_ms;   /**< Yuvadaki yanitin beklemeye basladigi zaman. */
 } iec104_session_t;
 
 /**
@@ -135,6 +140,25 @@ void iec104_session_poll(iec104_session_t *session);
  * @pre Ayni oturuma tek baglamdan erisilir. ISR icinden cagrilmaz.
  */
 bool iec104_session_send_asdu(iec104_session_t *session, const uint8_t *asdu, size_t asdu_len);
+
+/**
+ * @brief Komut yanitini (ACT_CON veya olumsuz yanit) gonderir; gonderilemezse oturumun tek yanit yuvasinda saklar.
+ * @param[in,out] session Aktarimi baslamis oturum.
+ * @param[in] asdu Kodlanmis yanit ASDU'su.
+ * @param[in] asdu_len ASDU'nun bayt sayisi.
+ * @param[in] should_send_act_term true ise ACT_CON TX'e kabul edilince ayni kare ACT_TERM olarak gonderilir.
+ *            Yalniz olumlu ACT_CON (COT=7, P/N=0) icin gecerlidir.
+ * @return true yanit TX'e kabul edildi veya oturum ASDU'yu yuvasina kopyalayip sorumlulugunu aldi.
+ *         Cagiran bu donusten sonra kaynak tamponu yeniden kullanabilir.
+ *         false ise yanit alinmadi: arguman gecersiz, aktarim baslamamis veya yuva dolu.
+ * @note Yuva doluyken yeni yanit oturumu REPLY_OVERLOAD ile kapatir.
+ * @note Yuvadaki yanit yalniz STARTED durumunda denenir. t1 icinde gonderilemezse oturum
+ *       REPLY_TIMEOUT ile kapanir; sure ACT_CON kabul edilince ACT_TERM icin yeniden baslar.
+ * @note Yuva doluyken iec104_session_send_asdu() olay gondermez; komut yaniti olaylardan once gider.
+ * @pre Ayni oturuma tek baglamdan erisilir. ISR icinden cagrilmaz.
+ */
+bool iec104_session_send_reply(iec104_session_t *session, const uint8_t *asdu, size_t asdu_len,
+                               bool should_send_act_term);
 
 #endif /* IEC104_SESSION_H */
 

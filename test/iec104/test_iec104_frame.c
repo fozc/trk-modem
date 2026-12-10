@@ -5,11 +5,14 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * APCI kontrol alanini ve ASDU basligini referans cercevelerle sinar.
+ * APCI kontrol alanini ve ASDU basligini referans cercevelerle sinar; ASDU kodlayicisini
+ * bayt duzeyinde dogrular.
  */
 
 #include "unity.h"
 #include "iec104_frame.h"
+
+#include <string.h>
 
 static const uint8_t i_frame[] = {
     0x68U, 0x0EU, 0x4EU, 0x14U, 0x7CU, 0x00U, 0x65U, 0x01U,
@@ -253,6 +256,141 @@ void test_parse_accepts_minimum_and_maximum_header_extents(void)
     header = iec104_frame_parse_asdu_header(max_asdu, sizeof(max_asdu));
     TEST_ASSERT_EQUAL(IEC104_ASDU_HEADER_OK, header.status);
     TEST_ASSERT_EQUAL_UINT(243U, header.payload_len);
+}
+
+/**
+ * @brief Cozulen baslik ayni baytlara geri kodlanir.
+ * On kosul: Baslikta SQ, T ve P/N isaretli, CA iki bayta yayilmis, govde 13 bayt.
+ * Yontem:   ASDU'yu coz, sonucu kodlayiciya ver.
+ * Beklenen: Kodlanan 19 bayt girdiyle aynidir.
+ * Kaynak:   IEC 104 referansi bolum 5.1, alan yerlesimi.
+ */
+void test_build_asdu_round_trips_flags_and_addresses(void)
+{
+    const uint8_t asdu[19] = {0x0DU, 0x82U, 0xC3U, 0x5AU, 0x34U, 0x12U, 0x10U, 0x20U, 0x30U};
+    uint8_t encoded[IEC104_ASDU_MAX_LEN] = {0};
+    size_t encoded_len = 0U;
+    iec104_asdu_header_result_t header = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+
+    TEST_ASSERT_TRUE(iec104_frame_build_asdu(&header, encoded, sizeof(encoded), &encoded_len));
+    TEST_ASSERT_EQUAL_UINT(sizeof(asdu), encoded_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(asdu, encoded, sizeof(asdu));
+}
+
+/**
+ * @brief Govdesi kisa komut olumsuz yanitta oldugu gibi geri gonderilir.
+ * On kosul: C_SC_NA_1 istegi SCO baytini tasimiyor; baslik gecerli.
+ * Yontem:   Basligi coz, COT=44 ve P/N=1 yapip kodla.
+ * Beklenen: Yalniz COT bayti 0x6C olur; Type ID, VSQ, OA, CA ve uc baytlik govde degismez.
+ * Kaynak:   Eski iec104.c olumsuz yanit yolu (36ca192) ve IEC 60870-5-101 bolum 7.2.3.
+ */
+void test_build_negative_reply_echoes_malformed_command_body(void)
+{
+    const uint8_t request[]  = {0x2DU, 0x01U, 0x06U, 0x00U, 0x01U, 0x00U, 0x01U, 0x00U, 0x00U};
+    const uint8_t expected[] = {0x2DU, 0x01U, 0x6CU, 0x00U, 0x01U, 0x00U, 0x01U, 0x00U, 0x00U};
+    uint8_t reply[IEC104_ASDU_MAX_LEN] = {0};
+    size_t reply_len = 0U;
+    iec104_asdu_header_result_t header = iec104_frame_parse_asdu_header(request, sizeof(request));
+
+    header.cause       = IEC104_FRAME_COT_UNKNOWN_TYPE;
+    header.is_negative = true;
+
+    TEST_ASSERT_TRUE(iec104_frame_build_asdu(&header, reply, sizeof(reply), &reply_len));
+    TEST_ASSERT_EQUAL_UINT(sizeof(expected), reply_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, sizeof(expected));
+}
+
+/**
+ * @brief Bir bayt kisa hedef tampon reddedilir ve degismez.
+ * On kosul: Kodlanacak ASDU dokuz bayt.
+ * Yontem:   Hedef tampon boyunu sekiz bayt ver.
+ * Beklenen: false; tampon ve cikis boyu onceki degerlerini korur.
+ * Kaynak:   CS-9.13 tampon sinir kurali.
+ */
+void test_build_rejects_buffer_one_byte_short_without_writing(void)
+{
+    const uint8_t request[] = {0x2DU, 0x01U, 0x06U, 0x00U, 0x01U, 0x00U, 0x01U, 0x00U, 0x00U};
+    uint8_t reply[sizeof(request)];
+    uint8_t untouched[sizeof(request)];
+    size_t reply_len = 77U;
+    iec104_asdu_header_result_t header = iec104_frame_parse_asdu_header(request, sizeof(request));
+
+    (void)memset(reply, 0xA5, sizeof(reply));
+    (void)memset(untouched, 0xA5, sizeof(untouched));
+
+    TEST_ASSERT_FALSE(iec104_frame_build_asdu(&header, reply, sizeof(reply) - 1U, &reply_len));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(untouched, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_UINT(77U, reply_len);
+}
+
+/**
+ * @brief Alanina sigmayan deger ve gecersiz girdi reddedilir.
+ * On kosul: Gecerli bir baslik sonucu hazir.
+ * Yontem:   COT=64, nesne sayisi 0 ve 128, 244 baytlik govde, NULL govde ve NULL isaretciler ver.
+ * Beklenen: Hepsi false; hedef tampon degismez.
+ * Kaynak:   IEC 104 referansi bolum 5.1 (COT alti bit, VSQ yedi bit, ASDU en fazla 249 bayt).
+ */
+void test_build_rejects_out_of_range_fields(void)
+{
+    const uint8_t request[] = {0x64U, 0x01U, 0x06U, 0x00U, 0x01U, 0x00U, 0x00U, 0x00U, 0x00U, 0x14U};
+    uint8_t reply[IEC104_ASDU_MAX_LEN + 1U];
+    uint8_t untouched[sizeof(reply)];
+    size_t reply_len = 0U;
+    const iec104_asdu_header_result_t valid = iec104_frame_parse_asdu_header(request, sizeof(request));
+    iec104_asdu_header_result_t header = valid;
+
+    (void)memset(reply, 0xA5, sizeof(reply));
+    (void)memset(untouched, 0xA5, sizeof(untouched));
+
+    header.cause = 64U;
+    TEST_ASSERT_FALSE(iec104_frame_build_asdu(&header, reply, sizeof(reply), &reply_len));
+
+    header = valid;
+    header.object_count = 0U;
+    TEST_ASSERT_FALSE(iec104_frame_build_asdu(&header, reply, sizeof(reply), &reply_len));
+
+    header = valid;
+    header.object_count = 128U;
+    TEST_ASSERT_FALSE(iec104_frame_build_asdu(&header, reply, sizeof(reply), &reply_len));
+
+    header = valid;
+    header.payload_len = (IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN) + 1U;
+    TEST_ASSERT_FALSE(iec104_frame_build_asdu(&header, reply, sizeof(reply), &reply_len));
+
+    header = valid;
+    header.payload = NULL;
+    TEST_ASSERT_FALSE(iec104_frame_build_asdu(&header, reply, sizeof(reply), &reply_len));
+
+    TEST_ASSERT_FALSE(iec104_frame_build_asdu(NULL, reply, sizeof(reply), &reply_len));
+    TEST_ASSERT_FALSE(iec104_frame_build_asdu(&valid, NULL, sizeof(reply), &reply_len));
+    TEST_ASSERT_FALSE(iec104_frame_build_asdu(&valid, reply, sizeof(reply), NULL));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(untouched, reply, sizeof(reply));
+}
+
+/**
+ * @brief En buyuk ASDU ve govdesiz baslik kodlanir.
+ * On kosul: Govde 243 bayt veya sifir bayt.
+ * Yontem:   249 baytlik ASDU'yu tam boy tampona, alti baytlik basligi kodla.
+ * Beklenen: Ikisi de true; boylar 249 ve 6, baytlar girdiyle ayni.
+ * Kaynak:   IEC 104 referansi bolum 2.1 ve 5.1.
+ */
+void test_build_accepts_maximum_and_header_only_asdu(void)
+{
+    uint8_t max_asdu[IEC104_ASDU_MAX_LEN] = {0x0DU, 0xB0U, 3U, 0U, 1U, 0U, 0x10U};
+    const uint8_t header_only[] = {0x65U, 1U, 0x0AU, 0U, 0x0CU, 0U};
+    uint8_t encoded[IEC104_ASDU_MAX_LEN] = {0};
+    size_t encoded_len = 0U;
+
+    max_asdu[IEC104_ASDU_MAX_LEN - 1U] = 0x5EU;
+    iec104_asdu_header_result_t header = iec104_frame_parse_asdu_header(max_asdu, sizeof(max_asdu));
+    TEST_ASSERT_TRUE(iec104_frame_build_asdu(&header, encoded, sizeof(encoded), &encoded_len));
+    TEST_ASSERT_EQUAL_UINT(IEC104_ASDU_MAX_LEN, encoded_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(max_asdu, encoded, sizeof(max_asdu));
+
+    header = iec104_frame_parse_asdu_header(header_only, sizeof(header_only));
+    TEST_ASSERT_TRUE(iec104_frame_build_asdu(&header, encoded, sizeof(header_only), &encoded_len));
+    TEST_ASSERT_EQUAL_UINT(sizeof(header_only), encoded_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(header_only, encoded, sizeof(header_only));
 }
 
 /*** end of file ***/

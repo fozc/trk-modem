@@ -206,7 +206,16 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
         return result;
     }
 
-    /* Adim 4: Bu satirdan sonra ASDU hatalari kabul edilmis I cercevesinin sirasini degistirmez. */
+    /* Adim 4: Onceki komutun yaniti poll sonrasinda hala yuvadaysa yeni komut uygulamaya verilmez. */
+    if (session->reply_len != 0U)
+    {
+        CSLOG_ERR("IEC104 RX: Onceki komut yaniti gonderilemedi, yeni I cercevesi islenmiyor\r\n");
+        iec104_session_close(session, IEC104_SESSION_CLOSE_REPLY_OVERLOAD);
+
+        return result;
+    }
+
+    /* Adim 5: Bu satirdan sonra ASDU hatalari kabul edilmis I cercevesinin sirasini degistirmez. */
     switch (result.asdu_header.type_id)
     {
         case IEC104_ASDU_TYPE_C_SC_NA_1:

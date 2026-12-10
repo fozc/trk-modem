@@ -14,17 +14,17 @@
 
 #include "console_logger_config.h"
 
+#include <string.h>
+
 /* Kontrol alaninin ilk baytinda bicim bitleri ve N(R) alt baytinda ayrilmis bit. */
 #define I_FORMAT_BIT       0x01U
 #define FORMAT_MASK        0x03U
 #define RESERVED_BIT       0x01U
 
-/* ASDU basligindaki VSQ ve COT bitleri. */
+/* ASDU basligindaki VSQ bitleri. */
 #define VSQ_COUNT_MASK     0x7FU
 #define VSQ_SEQUENCE_BIT   0x80U
-#define COT_CAUSE_MASK     0x3FU
-#define COT_NEGATIVE_BIT   0x40U
-#define COT_TEST_BIT       0x80U
+#define CA_LOW_BYTE_MASK   0xFFU
 
 /* Baslangic baytini RX dogrular. Cozulen kontrol alanini oturum isler. */
 iec104_apci_result_t iec104_frame_parse_apci(const uint8_t *apdu, size_t apdu_len)
@@ -181,9 +181,9 @@ iec104_asdu_header_result_t iec104_frame_parse_asdu_header(const uint8_t *asdu, 
     result.type_id            = asdu[0];
     result.object_count       = object_count;
     result.is_sequence        = (vsq & VSQ_SEQUENCE_BIT) != 0U;
-    result.cause              = cot & COT_CAUSE_MASK;
-    result.is_test            = (cot & COT_TEST_BIT) != 0U;
-    result.is_negative        = (cot & COT_NEGATIVE_BIT) != 0U;
+    result.cause              = cot & IEC104_COT_CAUSE_MASK;
+    result.is_test            = (cot & IEC104_COT_TEST_BIT) != 0U;
+    result.is_negative        = (cot & IEC104_COT_NEGATIVE_BIT) != 0U;
     result.originator_address = asdu[3];
     result.common_address     = (uint16_t)(((uint32_t)asdu[5] << 8U) | asdu[4]);
 
@@ -197,6 +197,65 @@ iec104_asdu_header_result_t iec104_frame_parse_asdu_header(const uint8_t *asdu, 
           (unsigned int)result.originator_address, (unsigned int)result.common_address);
 
     return result;
+}
+
+bool iec104_frame_build_asdu(const iec104_asdu_header_result_t *header, uint8_t *asdu, size_t asdu_size,
+                             size_t *asdu_len)
+{
+    if ((header == NULL) || (asdu == NULL) || (asdu_len == NULL)) {
+        return false;
+    }
+
+    if ((header->payload == NULL) && (header->payload_len != 0U)) {
+        return false;
+    }
+
+    /* Nesne sayisi cozucudeki gibi 1..127 araligindadir; sifir sayili ASDU karsi tarafta reddedilir. */
+    if ((header->cause > IEC104_COT_CAUSE_MASK) || (header->object_count == 0U) ||
+        (header->object_count > VSQ_COUNT_MASK))
+    {
+        return false;
+    }
+
+    /* Govde boyu ust sinirla karsilastirilarak toplamada tasma onlenir. */
+    if (header->payload_len > (IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN)) {
+        return false;
+    }
+
+    size_t total_len = IEC104_ASDU_HEADER_LEN + header->payload_len;
+    if (total_len > asdu_size) {
+        return false;
+    }
+
+    uint8_t vsq = header->object_count;
+    if (header->is_sequence) {
+        vsq |= VSQ_SEQUENCE_BIT;
+    }
+
+    uint8_t cot = header->cause;
+    if (header->is_negative) {
+        cot |= IEC104_COT_NEGATIVE_BIT;
+    }
+
+    if (header->is_test) {
+        cot |= IEC104_COT_TEST_BIT;
+    }
+
+    asdu[0] = header->type_id;
+    asdu[1] = vsq;
+    asdu[2] = cot;
+    asdu[3] = header->originator_address;
+    asdu[4] = (uint8_t)(header->common_address & CA_LOW_BYTE_MASK);
+    asdu[5] = (uint8_t)(header->common_address >> 8U);
+    if (header->payload_len != 0U) {
+        (void)memcpy(&asdu[IEC104_ASDU_HEADER_LEN], header->payload, header->payload_len);
+    }
+
+    *asdu_len = total_len;
+    CSLOG("IEC104 ASDU: Kodlandi type=%u cot=%u pn=%u len=%u\r\n", (unsigned int)header->type_id,
+          (unsigned int)header->cause, (unsigned int)header->is_negative, (unsigned int)total_len);
+
+    return true;
 }
 
 /*** end of file ***/

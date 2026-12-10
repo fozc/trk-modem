@@ -29,6 +29,12 @@
 #define IEC104_S_FORMAT_CODE      0x01U
 #define IEC104_IOA_LEN            3U
 
+/* ASDU basligindaki COT baytinin yeri ve bitleri: neden[0..5], P/N[6], T[7]. */
+#define IEC104_ASDU_COT_OFFSET     2U
+#define IEC104_COT_CAUSE_MASK      0x3FU
+#define IEC104_COT_NEGATIVE_BIT    0x40U
+#define IEC104_COT_TEST_BIT        0x80U
+
 /** @brief APCI cozumleme durumu. */
 typedef enum
 {
@@ -77,6 +83,22 @@ typedef struct
  */
 iec104_apci_result_t iec104_frame_parse_apci(const uint8_t *apdu, size_t apdu_len);
 
+/**
+ * @brief Iletim nedeni (COT) degerleri; IEC 60870-5-101 bolum 7.2.3.
+ * @note Kodlayici 0..63 araligindaki tanimsiz degerleri de oldugu gibi yazar.
+ */
+typedef enum
+{
+    IEC104_FRAME_COT_ACT           = 6U,
+    IEC104_FRAME_COT_ACT_CON       = 7U,
+    IEC104_FRAME_COT_DEACT         = 8U,
+    IEC104_FRAME_COT_ACT_TERM      = 10U,
+    IEC104_FRAME_COT_UNKNOWN_TYPE  = 44U,
+    IEC104_FRAME_COT_UNKNOWN_CAUSE = 45U,
+    IEC104_FRAME_COT_UNKNOWN_CA    = 46U,
+    IEC104_FRAME_COT_UNKNOWN_IOA   = 47U
+} iec104_frame_cot_t;
+
 /** @brief ASDU basligi cozumleme durumu. */
 typedef enum
 {
@@ -111,6 +133,21 @@ typedef struct
  * @note Bilgi nesnelerinin boyu ve icerigi, ASDU tipini isleyen katmanda dogrulanir.
  */
 iec104_asdu_header_result_t iec104_frame_parse_asdu_header(const uint8_t *asdu, size_t asdu_len);
+
+/**
+ * @brief ASDU basligini verilen alanlardan kodlar ve govdeyi arkasina kopyalar.
+ * @param[in]  header    Kodlanacak alanlar; govde payload ve payload_len alanlarindan okunur.
+ *                       status alani kullanilmaz.
+ * @param[out] asdu      Hedef tampon; govdenin kaynak tamponuyla cakismamalidir.
+ * @param[in]  asdu_size Hedef tamponun bayt sayisi.
+ * @param[out] asdu_len  Yazilan ASDU boyu.
+ * @return Basarida true. Bir isaretci NULL ise, cause 63'u asarsa, object_count 1..127 disindaysa
+ *         veya ASDU hedef tampona ya da 249 bayta sigmazsa false; bu durumda tampona yazilmaz.
+ * @note Yanitin COT, P/N ve CA degerlerine cagiran karar verir. Cozulen istek basligi
+ *       kopyalanip bu alanlari degistirilerek ayni govdeyle geri gonderilebilir.
+ */
+bool iec104_frame_build_asdu(const iec104_asdu_header_result_t *header, uint8_t *asdu, size_t asdu_size,
+                             size_t *asdu_len);
 
 /**
  * @brief Bilgi nesnesi adresini (IOA) uc bayttan, dusuk anlamli bayt once okur.

@@ -68,6 +68,12 @@ static bool close_if_t1_expired(iec104_session_t *session, uint32_t now_ms)
         reason = IEC104_SESSION_CLOSE_REPLY_TIMEOUT;
         CSLOG_ERR("IEC104 Oturum: t1 doldu, U yaniti gonderilemedi\r\n");
     }
+    else if ((session->reply_len != 0U) &&
+             has_elapsed(now_ms, session->reply_pending_since_ms, session->config.t1_ms))
+    {
+        reason = IEC104_SESSION_CLOSE_REPLY_TIMEOUT;
+        CSLOG_ERR("IEC104 Oturum: t1 doldu, komut yaniti gonderilemedi\r\n");
+    }
     else if ((session->unacked_rx_count > 0U) &&
              has_elapsed(now_ms, session->first_unacked_rx_ms, session->config.t1_ms))
     {
@@ -154,6 +160,86 @@ static bool update_sequence_numbers(iec104_session_t *session, const iec104_apci
     }
 
     return true;
+}
+
+/* U yanitlari I cercevelerinden once gider; aktarim baslamadan I gonderilmez. */
+static bool can_send_i_frame(const iec104_session_t *session)
+{
+    return (session->state == IEC104_SESSION_STARTED) && !session->should_send_startdt_con &&
+           !session->should_send_testfr_con;
+}
+
+static bool has_send_window(const iec104_session_t *session)
+{
+    return sequence_distance(session->oldest_unacked_sequence, session->send_sequence) < session->config.k;
+}
+
+/* ASDU'yu I cercevesi olarak TX'e verir. Cagiran aktarim durumunu ve gonderim penceresini denetlemistir. */
+static bool send_i_frame(iec104_session_t *session, const uint8_t *asdu, size_t asdu_len)
+{
+    uint16_t unacked_tx_count = sequence_distance(session->oldest_unacked_sequence, session->send_sequence);
+
+    /* Sira numaralari kontrol alanina bir bit sola kaydirilarak yazilir. */
+    uint16_t send_control    = (uint16_t)((uint32_t)session->send_sequence << 1U);
+    uint16_t receive_control = (uint16_t)((uint32_t)session->receive_sequence << 1U);
+    uint8_t frame[IEC104_APDU_MAX_LEN];
+    frame[0] = IEC104_START_BYTE;
+    frame[1] = (uint8_t)(asdu_len + IEC104_CONTROL_LEN);
+    frame[2] = (uint8_t)send_control;
+    frame[3] = (uint8_t)(send_control >> 8U);
+    frame[4] = (uint8_t)receive_control;
+    frame[5] = (uint8_t)(receive_control >> 8U);
+    (void)memcpy(&frame[IEC104_APCI_LEN], asdu, asdu_len);
+
+    if (!iec104_send_frame(session->config.tx_context, frame, asdu_len + IEC104_APCI_LEN))
+    {
+        CSLOG("IEC104 Oturum: TX I cercevesini kabul etmedi, ns=%u\r\n", (unsigned int)session->send_sequence);
+
+        return false;
+    }
+
+    /* t1 suresi I cercevesi TX'e kabul edilince baslar. */
+    size_t send_time_index = (session->oldest_send_time_index + unacked_tx_count) % session->config.k;
+    session->config.send_times_ms[send_time_index] = iec104_get_time_ms();
+    CSLOG("IEC104 Oturum: I cercevesi gonderime kabul edildi, ns=%u nr=%u\r\n",
+          (unsigned int)session->send_sequence, (unsigned int)session->receive_sequence);
+
+    session->send_sequence    = (uint16_t)(((uint32_t)session->send_sequence + 1U) & SEQUENCE_MASK);
+    session->unacked_rx_count = 0U;
+
+    return true;
+}
+
+/*
+ * Yuvadaki komut yanitini gonderir. ACT_CON gidince ayni kare ACT_TERM'e cevrilir ve suresi yeniden baslar.
+ * Pencere dolu veya TX kabul etmezse yanit yuvada kalir; t1 denetimi close_if_t1_expired() icindedir.
+ */
+static void send_pending_reply(iec104_session_t *session)
+{
+    if ((session->reply_len == 0U) || !can_send_i_frame(session) || !has_send_window(session)) {
+        return;
+    }
+
+    if (!send_i_frame(session, session->reply_asdu, session->reply_len)) {
+        return;
+    }
+
+    if (session->should_send_act_term)
+    {
+        /* T biti korunur, P/N sifirlanir: ACT_TERM olumlu tamamlamadir.
+         * Sure, I cercevesindeki t1 gibi ACT_CON TX'e kabul edildikten sonra okunan saatle baslar. */
+        uint8_t test_bit = session->reply_asdu[IEC104_ASDU_COT_OFFSET] & (uint8_t)IEC104_COT_TEST_BIT;
+        session->reply_asdu[IEC104_ASDU_COT_OFFSET] = (uint8_t)(test_bit | (uint8_t)IEC104_FRAME_COT_ACT_TERM);
+        session->should_send_act_term               = false;
+        session->reply_pending_since_ms             = iec104_get_time_ms();
+        CSLOG("IEC104 Oturum: ACT_CON gonderildi, ACT_TERM siraya alindi\r\n");
+
+        if (!has_send_window(session) || !send_i_frame(session, session->reply_asdu, session->reply_len)) {
+            return;
+        }
+    }
+
+    session->reply_len = 0U;
 }
 
 bool iec104_session_open(iec104_session_t *session, const iec104_session_config_t *config)
@@ -370,6 +456,9 @@ void iec104_session_poll(iec104_session_t *session)
         }
     }
 
+    /* Komut yaniti, STARTDT_CON kabul edildikten sonra ve S onayindan once denenir; I cercevesi onayi da tasir. */
+    send_pending_reply(session);
+
     /* STOPDT_CON oncesi alinan I'lar w veya t2 beklenmeden onaylanir. */
     bool is_stopping = (session->state == IEC104_SESSION_STOPPING);
     if ((session->unacked_rx_count > 0U) &&
@@ -421,47 +510,71 @@ bool iec104_session_send_asdu(iec104_session_t *session, const uint8_t *asdu, si
         return false;
     }
 
-    if ((session->state != IEC104_SESSION_STARTED) || session->should_send_startdt_con ||
-        session->should_send_testfr_con)
-    {
+    if (!can_send_i_frame(session)) {
         return false;
     }
 
-    uint16_t unacked_tx_count = sequence_distance(session->oldest_unacked_sequence, session->send_sequence);
-    if (unacked_tx_count >= session->config.k)
+    /* Bekleyen komut yaniti olaylardan once gider. */
+    if (session->reply_len != 0U)
+    {
+        CSLOG("IEC104 Oturum: Olay bekliyor, once komut yaniti gonderilecek\r\n");
+
+        return false;
+    }
+
+    if (!has_send_window(session))
     {
         CSLOG("IEC104 Oturum: I gonderimi bekliyor, pencere dolu (k=%u)\r\n", (unsigned int)session->config.k);
 
         return false;
     }
 
-    /* Sira numaralari kontrol alanina bir bit sola kaydirilarak yazilir. */
-    uint16_t send_control    = (uint16_t)((uint32_t)session->send_sequence << 1U);
-    uint16_t receive_control = (uint16_t)((uint32_t)session->receive_sequence << 1U);
-    uint8_t frame[IEC104_APDU_MAX_LEN];
-    frame[0] = IEC104_START_BYTE;
-    frame[1] = (uint8_t)(asdu_len + IEC104_CONTROL_LEN);
-    frame[2] = (uint8_t)send_control;
-    frame[3] = (uint8_t)(send_control >> 8U);
-    frame[4] = (uint8_t)receive_control;
-    frame[5] = (uint8_t)(receive_control >> 8U);
-    (void)memcpy(&frame[IEC104_APCI_LEN], asdu, asdu_len);
+    return send_i_frame(session, asdu, asdu_len);
+}
 
-    if (!iec104_send_frame(session->config.tx_context, frame, asdu_len + IEC104_APCI_LEN))
+bool iec104_session_send_reply(iec104_session_t *session, const uint8_t *asdu, size_t asdu_len,
+                               bool should_send_act_term)
+{
+    if ((session == NULL) || (asdu == NULL) || (asdu_len < IEC104_ASDU_HEADER_LEN) || (asdu_len > IEC104_ASDU_MAX_LEN))
     {
-        CSLOG("IEC104 Oturum: TX I cercevesini kabul etmedi, ns=%u\r\n", (unsigned int)session->send_sequence);
+        return false;
+    }
+
+    /* ACT_TERM yalniz yurutulen komutun olumlu ACT_CON'unu tamamlar. */
+    uint8_t cause_and_sign = asdu[IEC104_ASDU_COT_OFFSET] & (uint8_t)(IEC104_COT_CAUSE_MASK | IEC104_COT_NEGATIVE_BIT);
+    if (should_send_act_term && (cause_and_sign != (uint8_t)IEC104_FRAME_COT_ACT_CON))
+    {
+        CSLOG_WARN("IEC104 Oturum: ACT_TERM yalniz olumlu ACT_CON ile istenebilir\r\n");
 
         return false;
     }
 
-    /* t1 suresi I cercevesi TX'e kabul edilince baslar. */
-    size_t send_time_index = (session->oldest_send_time_index + unacked_tx_count) % session->config.k;
-    session->config.send_times_ms[send_time_index] = iec104_get_time_ms();
-    CSLOG("IEC104 Oturum: I cercevesi gonderime kabul edildi, ns=%u nr=%u\r\n",
-          (unsigned int)session->send_sequence, (unsigned int)session->receive_sequence);
+    uint32_t now_ms = iec104_get_time_ms();
+    if (close_if_t1_expired(session, now_ms)) {
+        return false;
+    }
 
-    session->send_sequence    = (uint16_t)(((uint32_t)session->send_sequence + 1U) & SEQUENCE_MASK);
-    session->unacked_rx_count = 0U;
+    if (session->state != IEC104_SESSION_STARTED)
+    {
+        CSLOG_WARN("IEC104 Oturum: Veri aktarimi kapaliyken komut yaniti istendi\r\n");
+
+        return false;
+    }
+
+    if (session->reply_len != 0U)
+    {
+        CSLOG_ERR("IEC104 Oturum: Onceki komut yaniti gonderilmeden yeni yanit istendi\r\n");
+        iec104_session_close(session, IEC104_SESSION_CLOSE_REPLY_OVERLOAD);
+
+        return false;
+    }
+
+    /* Yanit once yuvaya alinir; cagiranin tamponu bu donusten sonra serbesttir. */
+    (void)memcpy(session->reply_asdu, asdu, asdu_len);
+    session->reply_len              = asdu_len;
+    session->should_send_act_term   = should_send_act_term;
+    session->reply_pending_since_ms = now_ms;
+    send_pending_reply(session);
 
     return true;
 }
