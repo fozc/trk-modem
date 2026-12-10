@@ -152,6 +152,7 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
 {
     iec104_rx_result_t result = {
         .rx_status   = IEC104_RX_INVALID_ARGUMENT,
+        .apci        = { .status = IEC104_APCI_INVALID_ARGUMENT },
         .asdu_header = { .status = IEC104_ASDU_HEADER_INVALID_ARGUMENT }
     };
 
@@ -179,8 +180,8 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
     }
 
     /* Adim 2: Tam APDU'nun kontrol alani, I cercevesinde ASDU basligi cozulur. */
-    iec104_apci_result_t apci = iec104_frame_parse_apci(rx->buffer, received.frame_len);
-    bool is_i_frame = (apci.status == IEC104_APCI_OK) && (apci.format == IEC104_APCI_I);
+    result.apci = iec104_frame_parse_apci(rx->buffer, received.frame_len);
+    bool is_i_frame = (result.apci.status == IEC104_APCI_OK) && (result.apci.format == IEC104_APCI_I);
     if (is_i_frame)
     {
         /* Komut basligi, I cercevesi alim sirasini ilerletmeden once dogrulanir. */
@@ -195,7 +196,7 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
     }
 
     /* Adim 3: Oturum sira numaralarini ve kontrol isteklerini isler, bekleyen onaylari gonderir. */
-    result.session_result = iec104_session_handle_apci(session, &apci);
+    result.session_result = iec104_session_handle_apci(session, &result.apci);
     if (session->state != IEC104_SESSION_CLOSED) {
         iec104_session_poll(session);
     }

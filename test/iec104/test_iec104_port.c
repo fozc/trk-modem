@@ -25,5 +25,18 @@ void test_unimplemented_tx_does_not_accept_a_frame(void)
     TEST_ASSERT_FALSE(iec104_send_frame(NULL, frame, sizeof(frame)));
 }
 
+/**
+ * @brief Bos tek komut portu hicbir IOA'yi tanimaz ve komut kabul etmez.
+ * On kosul: Tek komut portu sablon uygulamasiyla derlenmis.
+ * Yontem:   IOA=100 icin destek sorgula ve deger 1 ile uygulamayi dene.
+ * Beklenen: Iki sonuc da false.
+ * Kaynak:   iec104_is_single_command_supported ve iec104_execute_single_command sozlesmesi.
+ */
+void test_unimplemented_single_command_port_rejects_commands(void)
+{
+    TEST_ASSERT_FALSE(iec104_is_single_command_supported(100U));
+    TEST_ASSERT_FALSE(iec104_execute_single_command(100U, true));
+}
+
 /*** end of file ***/
 

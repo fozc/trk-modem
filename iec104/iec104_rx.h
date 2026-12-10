@@ -63,6 +63,7 @@ typedef struct
     size_t                        consumed;
     iec104_rx_status_t            rx_status;
     iec104_session_result_t       session_result;
+    iec104_apci_result_t          apci;
     iec104_asdu_header_result_t   asdu_header;
     iec104_rx_asdu_kind_t         asdu_kind;
     union
@@ -91,6 +92,8 @@ typedef struct
  *       oturum REPLY_OVERLOAD ile kapanir ve asdu_kind NONE olur.
  * @note rx veya session NULL ise ya da alici durumu bozuksa consumed sifir olabilir. Cagiran
  *       dongu bu durumda durur; aksi halde ayni girdi tekrar tekrar verilir.
+ * @note apci, tamamlanan APDU'nun cozulen kontrol alanidir. Kabul edilen U komutunu (ornegin STOPDT_ACT)
+ *       uygulama bu alandan okur. APDU tamamlanmadiysa apci.status INVALID_ARGUMENT olur.
  * @note asdu_kind, union icindeki gecerli uyeyi belirtir. Uyenin status alani komutun sonucunu verir.
  *       asdu_kind NONE ise komut sonucu yoktur. Desteklenmeyen tip icin asdu_header kullanilir.
  */

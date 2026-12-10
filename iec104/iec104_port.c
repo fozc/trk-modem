@@ -5,7 +5,7 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Tasima ve zaman portunun uygulamaya uyarlanacak baslangic islevleri.
+ * Tasima, zaman ve tek komut portunun uygulamaya uyarlanacak baslangic islevleri.
  */
 
 #include "iec104_port.h"
@@ -23,6 +23,23 @@ bool iec104_send_frame(void *tx_context, const uint8_t *frame, size_t frame_len)
 uint32_t iec104_get_time_ms(void)
 {
     return 0U;
+}
+
+/* Bu govde port edilirken uygulamanin tek komut IOA listesine ve cakisma denetimine baglanir. */
+bool iec104_is_single_command_supported(uint32_t ioa)
+{
+    (void)ioa;
+
+    return false;
+}
+
+/* Bu govde port edilirken IOA'ya gore role, dijital cikis veya diger islemlere baglanir. */
+bool iec104_execute_single_command(uint32_t ioa, bool value)
+{
+    (void)ioa;
+    (void)value;
+
+    return false;
 }
 
 /*** end of file ***/

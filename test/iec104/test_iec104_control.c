@@ -1,0 +1,944 @@
+/*
+ * test_iec104_control.c
+ *
+ *  Created on: Dec 10, 2026
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
+ *
+ * Kontrol katmaninin ret sirasini, SBO ve dogrudan execute yollarini ve tek komut yanitlarini sinar.
+ */
+
+#include "unity.h"
+#include "mock_iec104_port.h"
+#include "iec104_frame.h"
+#include "iec104_asdu_command.h"
+#include "iec104_rx.h"
+#include "iec104_session.h"
+#include "iec104_control.h"
+
+#include <string.h>
+
+#define MAX_TX_FRAMES        8U
+#define T1_MS                1000U
+#define SELECT_TIMEOUT_MS    300U
+#define STATION_ADDRESS      1U
+#define FIRST_IOA            100U
+#define SECOND_IOA           200U
+#define THIRD_IOA            250U
+#define COMMAND_ASDU_LEN     10U
+
+/* SCO degerleri: bit0 deger, bit1 ayrilmis, bit2-6 QU, bit7 select. */
+#define SCO_EXECUTE_ON       0x01U
+#define SCO_EXECUTE_OFF      0x00U
+#define SCO_SELECT_ON        0x81U
+#define SCO_SELECT_OFF       0x80U
+
+/* Yanit COT baytlari: P/N biti 0x40, T biti 0x80. */
+#define COT_ACT_CON          0x07U
+#define COT_ACT_TERM         0x0AU
+#define COT_NEGATIVE_CON     0x47U
+#define COT_UNKNOWN_TYPE     0x6CU
+#define COT_UNKNOWN_CAUSE    0x6DU
+#define COT_UNKNOWN_CA       0x6EU
+#define COT_UNKNOWN_IOA      0x6FU
+
+static const uint8_t startdt_act[] = {0x68U, 4U, 0x07U, 0U, 0U, 0U};
+static const uint8_t stopdt_act[]  = {0x68U, 4U, 0x13U, 0U, 0U, 0U};
+static const uint8_t event_asdu[]  = {0x01U, 1U, 0x03U, 0U, 1U, 0U, 0x10U, 0U, 0U, 0x01U};
+
+typedef struct
+{
+    bool        is_writable;
+    size_t      frame_count;
+    size_t      frame_lens[MAX_TX_FRAMES];
+    uint8_t     frames[MAX_TX_FRAMES][IEC104_APDU_MAX_LEN];
+} transport_t;
+
+typedef struct
+{
+    bool        is_accepted;
+    uint32_t    call_count;
+    uint32_t    ioa;
+    bool        value;
+} command_port_t;
+
+static transport_t          transport;
+static command_port_t      command_port;
+static bool                 is_command_allowed;
+static bool                 should_ack_replies;
+static uint32_t             now_ms;
+static uint16_t             scada_send_sequence;
+static uint32_t             send_times_ms[12];
+static iec104_session_t     session;
+static iec104_rx_t          rx;
+static iec104_control_t     control;
+static iec104_rx_result_t   received;
+
+static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len, int call_count)
+{
+    (void)call_count;
+    TEST_ASSERT_EQUAL_PTR(&transport, tx_context);
+
+    if (!transport.is_writable) {
+        return false;
+    }
+
+    TEST_ASSERT_LESS_THAN_UINT(MAX_TX_FRAMES, transport.frame_count);
+    memcpy(transport.frames[transport.frame_count], frame, frame_len);
+    transport.frame_lens[transport.frame_count] = frame_len;
+    transport.frame_count++;
+
+    return true;
+}
+
+static uint32_t get_time_ms(int call_count)
+{
+    (void)call_count;
+
+    return now_ms;
+}
+
+static bool execute_single_command(uint32_t ioa, bool value, int call_count)
+{
+    (void)call_count;
+    command_port.call_count++;
+    command_port.ioa   = ioa;
+    command_port.value = value;
+
+    return command_port.is_accepted;
+}
+
+/* Uygulamanin nokta listesi: IOA=100, 200 ve 250 tek komut olarak tanimli. */
+static bool is_single_command_supported(uint32_t ioa, int call_count)
+{
+    (void)call_count;
+
+    return is_command_allowed && ((ioa == FIRST_IOA) || (ioa == SECOND_IOA) || (ioa == THIRD_IOA));
+}
+
+void setUp(void)
+{
+    now_ms              = 0U;
+    scada_send_sequence = 0U;
+    is_command_allowed  = true;
+    should_ack_replies  = true;
+    memset(&transport, 0, sizeof(transport));
+    memset(&command_port, 0, sizeof(command_port));
+    memset(&rx, 0, sizeof(rx));
+    memset(&received, 0, sizeof(received));
+    transport.is_writable = true;
+    command_port.is_accepted = true;
+    iec104_send_frame_Stub(send_frame);
+    iec104_get_time_ms_Stub(get_time_ms);
+    iec104_execute_single_command_Stub(execute_single_command);
+    iec104_is_single_command_supported_Stub(is_single_command_supported);
+}
+
+/* Oturumu acar, aktarimi baslatir ve kontrolu verilen SBO ayariyla kurar. t3 kapali, w yuksek tutulur. */
+static void start(uint16_t k, bool is_sbo_active)
+{
+    const iec104_session_config_t session_config = {
+        .k = k, .w = 8U, .t1_ms = T1_MS, .t2_ms = 500U, .t3_ms = 0U,
+        .send_times_ms = send_times_ms, .send_time_capacity = 12U, .tx_context = &transport
+    };
+    const iec104_control_config_t control_config = {
+        .station_address   = STATION_ADDRESS,
+        .is_sbo_active     = is_sbo_active,
+        .select_timeout_ms = SELECT_TIMEOUT_MS
+    };
+
+    TEST_ASSERT_TRUE(iec104_session_open(&session, &session_config));
+    TEST_ASSERT_TRUE(iec104_control_init(&control, &control_config));
+    (void)iec104_rx_process(&rx, &session, startdt_act, sizeof(startdt_act));
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
+    transport.frame_count = 0U;
+}
+
+/* C_SC_NA_1: COT=6, OA=0, CA=1, verilen IOA ve SCO. Testler gerekirse baytlari degistirir. */
+static void make_single_command(uint8_t *asdu, uint32_t ioa, uint8_t sco)
+{
+    const uint8_t command[COMMAND_ASDU_LEN] = {
+        0x2DU, 1U, 0x06U, 0U, STATION_ADDRESS, 0U,
+        (uint8_t)ioa, (uint8_t)(ioa >> 8U), (uint8_t)(ioa >> 16U), sco
+    };
+
+    memcpy(asdu, command, sizeof(command));
+}
+
+/* ASDU'yu SCADA'nin sonraki I cercevesine koyar ve yalniz alim akisindan gecirir. N(R), istenirse
+ * RTU'nun gonderdigi butun I cercevelerini onaylar. */
+static void receive_asdu_only(const uint8_t *asdu, size_t asdu_len)
+{
+    uint8_t  frame[IEC104_APDU_MAX_LEN];
+    uint16_t ack = should_ack_replies ? session.send_sequence : 0U;
+
+    frame[0] = IEC104_START_BYTE;
+    frame[1] = (uint8_t)(asdu_len + IEC104_CONTROL_LEN);
+    frame[2] = (uint8_t)(scada_send_sequence << 1U);
+    frame[3] = (uint8_t)(scada_send_sequence >> 7U);
+    frame[4] = (uint8_t)(ack << 1U);
+    frame[5] = (uint8_t)(ack >> 7U);
+    memcpy(&frame[IEC104_APCI_LEN], asdu, asdu_len);
+    scada_send_sequence++;
+
+    received = iec104_rx_process(&rx, &session, frame, asdu_len + IEC104_APCI_LEN);
+    TEST_ASSERT_EQUAL_UINT(asdu_len + IEC104_APCI_LEN, received.consumed);
+}
+
+static iec104_control_result_t receive_asdu(const uint8_t *asdu, size_t asdu_len)
+{
+    receive_asdu_only(asdu, asdu_len);
+
+    return iec104_control_process(&control, &session, &received);
+}
+
+static iec104_control_result_t receive_single_command(uint32_t ioa, uint8_t sco)
+{
+    uint8_t asdu[COMMAND_ASDU_LEN];
+
+    make_single_command(asdu, ioa, sco);
+    transport.frame_count = 0U;
+
+    return receive_asdu(asdu, sizeof(asdu));
+}
+
+/* Gonderilen I cercevesinin ASDU'su, istegin COT baytinin degistirilmis kopyasi olmalidir. */
+static void assert_reply(size_t index, const uint8_t *request, size_t request_len, uint8_t cot)
+{
+    uint8_t expected[IEC104_ASDU_MAX_LEN];
+
+    memcpy(expected, request, request_len);
+    expected[IEC104_ASDU_COT_OFFSET] = cot;
+    TEST_ASSERT_LESS_THAN_UINT(transport.frame_count, index);
+    TEST_ASSERT_EQUAL_UINT(request_len + IEC104_APCI_LEN, transport.frame_lens[index]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, &transport.frames[index][IEC104_APCI_LEN], request_len);
+}
+
+static void assert_command_reply(size_t index, uint32_t ioa, uint8_t sco, uint8_t cot)
+{
+    uint8_t request[COMMAND_ASDU_LEN];
+
+    make_single_command(request, ioa, sco);
+    assert_reply(index, request, sizeof(request), cot);
+}
+
+/**
+ * @brief SBO kapaliyken execute dogrudan uygulanir ve ACT_TERM ile tamamlanir.
+ * On kosul: SBO kapali, uygulama IOA=100, 200 ve 250 tanimliyor.
+ * Yontem:   Secimsiz execute (deger 1) gonder.
+ * Beklenen: Uygulama bir kez (IOA=100, deger 1) cagrilir; ACT_CON ve ACT_TERM gider; REPLIED.
+ * Kaynak:   WEB_ARAYUZU_KULLANIM_KILAVUZU.md SBO satiri; eski C_SC_NA_1_ENABLED direct execute yolu.
+ */
+void test_execute_with_sbo_off_runs_command_and_completes(void)
+{
+    start(12U, false);
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_TRUE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT32(FIRST_IOA, command_port.ioa);
+    TEST_ASSERT_TRUE(command_port.value);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_ACT_CON);
+    assert_command_reply(1U, FIRST_IOA, SCO_EXECUTE_ON, COT_ACT_TERM);
+}
+
+/**
+ * @brief SBO kapaliyken select uygulamayi cagirmadan reddedilir.
+ * On kosul: SBO kapali.
+ * Yontem:   IOA=200 icin select gonder.
+ * Beklenen: Olumsuz ACT_CON, ACT_TERM yok, uygulama cagrilmaz.
+ * Kaynak:   Eski C_SC_NA_1_ENABLED yolu ve iec104_stack reset komutu: SBO kapaliyken select reddedilir.
+ */
+void test_select_with_sbo_off_is_rejected_without_executing(void)
+{
+    start(12U, false);
+
+    iec104_control_result_t result = receive_single_command(SECOND_IOA, SCO_SELECT_ON);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_FALSE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_command_reply(0U, SECOND_IOA, SCO_SELECT_ON, COT_NEGATIVE_CON);
+}
+
+/**
+ * @brief SBO acikken secimsiz execute reddedilir.
+ * On kosul: SBO acik, secim yok.
+ * Yontem:   IOA=100 icin execute gonder.
+ * Beklenen: Olumsuz ACT_CON, uygulama cagrilmaz.
+ * Kaynak:   Eski iec104.c handle_relay_command() secim kosulu.
+ */
+void test_execute_without_select_is_rejected_when_sbo_on(void)
+{
+    start(12U, true);
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+}
+
+/**
+ * @brief SBO acikken select ve eslesen execute bir kez uygulanir.
+ * On kosul: SBO acik.
+ * Yontem:   Select, ardindan ayni deger ve OA ile execute gonder.
+ * Beklenen: Select yalniz olumlu ACT_CON alir; execute uygulamayi bir kez cagirir, ACT_CON ve ACT_TERM gider.
+ * Kaynak:   Eski iec104.c handle_relay_command().
+ */
+void test_select_then_execute_runs_command_once_when_sbo_on(void)
+{
+    start(12U, true);
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_command_reply(0U, FIRST_IOA, SCO_SELECT_ON, COT_ACT_CON);
+
+    result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_TRUE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_ACT_CON);
+    assert_command_reply(1U, FIRST_IOA, SCO_EXECUTE_ON, COT_ACT_TERM);
+}
+
+/**
+ * @brief Degeri veya OA'si uyusmayan execute reddedilir ve suresi dolmamis secimi korur.
+ * On kosul: SBO acik, IOA=100 deger 1 ile OA=0 tarafindan secildi.
+ * Yontem:   Kapali degerli execute, OA=5 ile execute, ardindan eslesen execute gonder.
+ * Beklenen: Ilk ikisi olumsuz ACT_CON alir ve uygulamayi cagirmaz; eslesen execute uygulanir.
+ * Kaynak:   Eski iec104.c handle_relay_command(): secim yalniz eslesince tuketilir.
+ */
+void test_mismatched_execute_keeps_selection(void)
+{
+    uint8_t asdu[COMMAND_ASDU_LEN];
+
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+
+    (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_OFF);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_OFF, COT_NEGATIVE_CON);
+
+    make_single_command(asdu, FIRST_IOA, SCO_EXECUTE_ON);
+    asdu[3] = 5U;
+    transport.frame_count = 0U;
+    (void)receive_asdu(asdu, sizeof(asdu));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_HEX8(COT_NEGATIVE_CON, transport.frames[0][IEC104_APCI_LEN + IEC104_ASDU_COT_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_TRUE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+}
+
+/**
+ * @brief Secim, select_timeout_ms dolunca gecersiz olur.
+ * On kosul: SBO acik, sure 300 ms.
+ * Yontem:   Select'ten tam 300 ms sonra execute; yeni select'ten 299 ms sonra execute gonder.
+ * Beklenen: Ilk execute reddedilir, ikincisi uygulanir.
+ * Kaynak:   Eski iec104.c: (now - selected_at) >= timeout secimi dusurur.
+ */
+void test_selection_expires_at_timeout(void)
+{
+    start(12U, true);
+    (void)receive_single_command(SECOND_IOA, SCO_SELECT_ON);
+
+    now_ms = SELECT_TIMEOUT_MS;
+    (void)receive_single_command(SECOND_IOA, SCO_EXECUTE_ON);
+    assert_command_reply(0U, SECOND_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+
+    (void)receive_single_command(SECOND_IOA, SCO_SELECT_ON);
+    now_ms = (2U * SELECT_TIMEOUT_MS) - 1U;
+    iec104_control_result_t result = receive_single_command(SECOND_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_TRUE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(SECOND_IOA, command_port.ioa);
+}
+
+/**
+ * @brief Kabul edilen execute secimi tuketir.
+ * On kosul: SBO acik, IOA=100 secildi ve execute edildi.
+ * Yontem:   Ayni execute'u tekrar gonder.
+ * Beklenen: Ikinci execute olumsuz ACT_CON alir; uygulama toplam bir kez cagrilir.
+ * Kaynak:   Eski iec104.c handle_relay_command().
+ */
+void test_execute_consumes_selection(void)
+{
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+    (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_FALSE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+}
+
+/**
+ * @brief Uygulama reddederse olumsuz ACT_CON gider, ACT_TERM gitmez ve secim tuketilmis kalir.
+ * On kosul: SBO acik, uygulama komutu reddediyor.
+ * Yontem:   Select ve execute; ardindan uygulama kabul ederken ayni execute'u tekrar gonder.
+ * Beklenen: Ilk execute tek olumsuz ACT_CON alir; ikinci execute uygulamayi cagirmadan reddedilir.
+ * Kaynak:   Eski iec104.c: secim uygulama cagrisindan once tuketilir.
+ */
+void test_rejected_execute_sends_negative_con_and_consumes_selection(void)
+{
+    start(12U, true);
+    command_port.is_accepted = false;
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_FALSE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+
+    command_port.is_accepted = true;
+    (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+}
+
+/**
+ * @brief Iki etkin secim varken ucuncu IOA'nin select'i reddedilir ve ilk iki secim korunur.
+ * On kosul: SBO acik; IOA=100 ve IOA=200 secildi.
+ * Yontem:   IOA=250 icin select, ardindan IOA=100 ve IOA=200 icin execute gonder.
+ * Beklenen: Ucuncu select olumsuz ACT_CON alir; ilk iki execute ayri ayri uygulanir.
+ * Kaynak:   Eski iec104.c iki bagimsiz role secimi; iec104_control.h secim tablosu notu.
+ */
+void test_third_select_is_rejected_and_keeps_existing_selections(void)
+{
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+    (void)receive_single_command(SECOND_IOA, SCO_SELECT_OFF);
+
+    (void)receive_single_command(THIRD_IOA, SCO_SELECT_ON);
+    assert_command_reply(0U, THIRD_IOA, SCO_SELECT_ON, COT_NEGATIVE_CON);
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_TRUE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(FIRST_IOA, command_port.ioa);
+
+    result = receive_single_command(SECOND_IOA, SCO_EXECUTE_OFF);
+
+    TEST_ASSERT_TRUE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(SECOND_IOA, command_port.ioa);
+    TEST_ASSERT_FALSE(command_port.value);
+    TEST_ASSERT_EQUAL_UINT32(2U, command_port.call_count);
+}
+
+/**
+ * @brief Suresi dolmus secimin yeri baska IOA'ya verilir.
+ * On kosul: SBO acik; IOA=100 ve IOA=200 secildi.
+ * Yontem:   Sureyi doldur, IOA=250 icin select ve execute gonder; sonra IOA=100 icin execute gonder.
+ * Beklenen: IOA=250 secilir ve uygulanir; suresi dolan IOA=100 execute'u reddedilir.
+ * Kaynak:   iec104_control.h secim tablosu notu.
+ */
+void test_expired_selection_slot_is_reused(void)
+{
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+    (void)receive_single_command(SECOND_IOA, SCO_SELECT_ON);
+
+    now_ms = SELECT_TIMEOUT_MS;
+    (void)receive_single_command(THIRD_IOA, SCO_SELECT_ON);
+    assert_command_reply(0U, THIRD_IOA, SCO_SELECT_ON, COT_ACT_CON);
+
+    iec104_control_result_t result = receive_single_command(THIRD_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_TRUE(result.is_command_executed);
+
+    (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+}
+
+/**
+ * @brief Suresi dolmus secim, milisaniye sayaci bir tur attiginda yeniden gecerli olmaz.
+ * On kosul: SBO acik; IOA=100 t=0'da secildi.
+ * Yontem:   t=300'de execute (suresi dolmus), yanit onaylandiktan ve sayac tam tur atip t=100'e
+ *           geldikten sonra ayni execute'u gonder.
+ * Beklenen: Iki execute da olumsuz ACT_CON alir; uygulama cagrilmaz.
+ * Kaynak:   Ajan bulgusu: suresi dolan kayit temizlenmezse 32 bit sayacin turunda (~49,7 gun) canlanir.
+ */
+void test_expired_selection_does_not_revive_after_counter_wrap(void)
+{
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+
+    now_ms = SELECT_TIMEOUT_MS;
+    (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+
+    /* Oturumun t1 suresi sayac turundan etkilenmesin diye gonderilen yanit yalniz alim akisinda onaylanir. */
+    const uint8_t s_frame[] = {0x68U, 4U, 0x01U, 0U, (uint8_t)(session.send_sequence << 1U), 0U};
+    (void)iec104_rx_process(&rx, &session, s_frame, sizeof(s_frame));
+    now_ms = 100U;
+    (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief Komut disi bir APDU da suresi dolan secimi temizler.
+ * On kosul: SBO acik; IOA=100 t=0'da secildi.
+ * Yontem:   t=300'de yalniz S onayi al, sayac tur atip t=100'e geldiginde execute gonder.
+ * Beklenen: Secim S onayiyla temizlenmistir; execute olumsuz ACT_CON alir.
+ * Kaynak:   iec104_control_process(): her alim sonucunda suresi dolan secimler temizlenir.
+ */
+void test_any_apdu_clears_expired_selection(void)
+{
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+
+    now_ms = SELECT_TIMEOUT_MS;
+    const uint8_t s_frame[] = {0x68U, 4U, 0x01U, 0U, (uint8_t)(session.send_sequence << 1U), 0U};
+    received = iec104_rx_process(&rx, &session, s_frame, sizeof(s_frame));
+    (void)iec104_control_process(&control, &session, &received);
+    TEST_ASSERT_FALSE(control.selection[0].is_selected);
+
+    now_ms = 100U;
+    (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief Select'ten sonra izin kalkarsa execute IOA hatasi alir ve uygulanmaz.
+ * On kosul: SBO acik; IOA=100 secildi.
+ * Yontem:   Uygulamanin iznini kaldir, ardindan eslesen execute gonder.
+ * Beklenen: COT=47 ve P/N=1; iec104_execute_single_command() cagrilmaz.
+ * Kaynak:   iec104_port.h: izin select ve execute icin her komutta sorulur.
+ */
+void test_execute_is_rejected_when_permission_is_removed_after_select(void)
+{
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+    is_command_allowed = false;
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_FALSE(result.is_command_executed);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_UNKNOWN_IOA);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief Yeni select ayni IOA'nin onceki seciminin yerine gecer.
+ * On kosul: SBO acik, IOA=100 deger 1 ile secildi.
+ * Yontem:   Kapali degerle yeniden select, sonra kapali execute gonder.
+ * Beklenen: Komut 0 degeriyle uygulanir.
+ * Kaynak:   Eski iec104.c handle_relay_command(): select secimi yeniden yazar.
+ */
+void test_new_select_replaces_previous_selection(void)
+{
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_OFF);
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_OFF);
+
+    TEST_ASSERT_TRUE(result.is_command_executed);
+    TEST_ASSERT_FALSE(command_port.value);
+}
+
+/**
+ * @brief Kabul edilen STOPDT_ACT secimi STOPDT_CON gonderilmeden temizler.
+ * On kosul: SBO acik, IOA=100 secildi; select yaniti onaylanmadigi icin STOPDT_CON bekleyecek.
+ * Yontem:   STOPDT_ACT'i alim akisindan ve kontrolden gecir.
+ * Beklenen: STOPDT_CON gitmez, oturum STOPPING; secim temizlenir.
+ * Kaynak:   Eski iec104.c STOPDT_ACT yolu: relay_selection hemen sifirlanir.
+ */
+void test_stopdt_act_clears_selection_before_stopdt_con(void)
+{
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+    TEST_ASSERT_TRUE(control.selection[0].is_selected);
+    transport.frame_count = 0U;
+
+    received = iec104_rx_process(&rx, &session, stopdt_act, sizeof(stopdt_act));
+    iec104_control_result_t result = iec104_control_process(&control, &session, &received);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_IGNORED, result.status);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STOPPING, session.state);
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_FALSE(control.selection[0].is_selected);
+}
+
+/**
+ * @brief Yeni baglantida reset secimi temizler.
+ * On kosul: SBO acik, IOA=200 secildi.
+ * Yontem:   iec104_control_reset() cagir, sonra execute gonder.
+ * Beklenen: Execute olumsuz ACT_CON alir, uygulama cagrilmaz.
+ * Kaynak:   Eski iec104.c oturum sifirlama yolu: relay_selection temizlenir.
+ */
+void test_reset_clears_selection(void)
+{
+    start(12U, true);
+    (void)receive_single_command(SECOND_IOA, SCO_SELECT_ON);
+
+    iec104_control_reset(&control);
+    (void)receive_single_command(SECOND_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+    assert_command_reply(0U, SECOND_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+}
+
+/**
+ * @brief Port izin vermezse tanimli iki IOA da IOA hatasi alir.
+ * On kosul: SBO kapali; uygulama izni kaldirdi (ornegin DIN IOA cakismasi).
+ * Yontem:   IOA=100 ve IOA=200 icin execute gonder.
+ * Beklenen: Iki yanit da COT=47 ve P/N=1; uygulama cagrilmaz.
+ * Kaynak:   Eski iec104.c configured_ioa_overlaps() denetimi iki roleyi birden kapsar.
+ */
+void test_unsupported_ioa_rejects_both_commands(void)
+{
+    start(12U, false);
+    is_command_allowed = false;
+
+    (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_UNKNOWN_IOA);
+
+    (void)receive_single_command(SECOND_IOA, SCO_EXECUTE_ON);
+    assert_command_reply(0U, SECOND_IOA, SCO_EXECUTE_ON, COT_UNKNOWN_IOA);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief Uygulamanin tanimadigi IOA'ya gelen komut reddedilir.
+ * On kosul: Uygulama IOA=100, 200 ve 250 tanimliyor.
+ * Yontem:   IOA=300 ve IOA=0 ile execute gonder.
+ * Beklenen: Iki yanit da COT=47; uygulama cagrilmaz.
+ * Kaynak:   Eski iec104.c handle_relay_command() IOA eslemesi.
+ */
+void test_unknown_ioa_is_rejected(void)
+{
+    start(12U, false);
+
+    (void)receive_single_command(300U, SCO_EXECUTE_ON);
+    assert_command_reply(0U, 300U, SCO_EXECUTE_ON, COT_UNKNOWN_IOA);
+
+    (void)receive_single_command(0U, SCO_EXECUTE_ON);
+    assert_command_reply(0U, 0U, SCO_EXECUTE_ON, COT_UNKNOWN_IOA);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief Desteklenmeyen tip COT=44 ile geri gonderilir.
+ * On kosul: Aktarim basladi.
+ * Yontem:   M_SP_NA_1 ASDU'sunu COT=6 ile gonder.
+ * Beklenen: Ayni ASDU COT=44 ve P/N=1 ile doner; REPLIED.
+ * Kaynak:   Eski iec104.c bilinmeyen tip yaniti.
+ */
+void test_unsupported_type_is_rejected_with_unknown_type(void)
+{
+    const uint8_t request[] = {0x01U, 1U, 0x06U, 0U, STATION_ADDRESS, 0U, 0x10U, 0U, 0U, 0x01U};
+
+    start(12U, false);
+
+    iec104_control_result_t result = receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_TYPE);
+}
+
+/**
+ * @brief CA hatasi govde boyu hatasindan once raporlanir ve yanitta istekteki CA kalir.
+ * On kosul: Istasyon CA=1.
+ * Yontem:   CA=2 ve 3 baytlik govdeli C_SC_NA_1 gonder.
+ * Beklenen: COT=46 ve P/N=1; CA alani 2 olarak doner.
+ * Kaynak:   Eski iec104.c ret sirasi: CA denetimi govde boyundan once.
+ */
+void test_common_address_is_checked_before_body_length(void)
+{
+    const uint8_t request[] = {0x2DU, 1U, 0x06U, 0U, 2U, 0U, FIRST_IOA, 0U, 0U};
+
+    start(12U, false);
+
+    (void)receive_asdu(request, sizeof(request));
+
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_CA);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief Genel adres tek komutta kabul edilmez.
+ * On kosul: Istasyon CA=1.
+ * Yontem:   CA=65535 ile execute gonder.
+ * Beklenen: COT=46; uygulama cagrilmaz.
+ * Kaynak:   Eski iec104.c: 65535 yalniz C_IC/C_CS/C_RP icin kabul edilir.
+ */
+void test_broadcast_address_is_rejected_for_single_command(void)
+{
+    uint8_t request[COMMAND_ASDU_LEN];
+
+    start(12U, false);
+    make_single_command(request, FIRST_IOA, SCO_EXECUTE_ON);
+    request[4] = 0xFFU;
+    request[5] = 0xFFU;
+
+    (void)receive_asdu(request, sizeof(request));
+
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_CA);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief Kisa govdeli tek komut COT=44 ile reddedilir.
+ * On kosul: CA dogru.
+ * Yontem:   3 baytlik govdeli C_SC_NA_1 gonder.
+ * Beklenen: Govde aynen geri gonderilir, COT=44 ve P/N=1.
+ * Kaynak:   36ca192 karari; eski iec104.c tip boyu denetimi.
+ */
+void test_short_body_is_rejected_with_unknown_type(void)
+{
+    const uint8_t request[] = {0x2DU, 1U, 0x06U, 0U, STATION_ADDRESS, 0U, FIRST_IOA, 0U, 0U};
+
+    start(12U, false);
+
+    (void)receive_asdu(request, sizeof(request));
+
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_TYPE);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief ACT disindaki COT (DEACT dahil) COT=45 ile reddedilir.
+ * On kosul: CA ve govde dogru.
+ * Yontem:   COT=8 ile execute gonder.
+ * Beklenen: COT=45 ve P/N=1; uygulama cagrilmaz.
+ * Kaynak:   Eski iec104.c COT denetimi; DEACT ertelenmis ozellik.
+ */
+void test_deactivation_is_rejected_with_unknown_cause(void)
+{
+    uint8_t request[COMMAND_ASDU_LEN];
+
+    start(12U, false);
+    make_single_command(request, FIRST_IOA, SCO_EXECUTE_ON);
+    request[IEC104_ASDU_COT_OFFSET] = 0x08U;
+
+    (void)receive_asdu(request, sizeof(request));
+
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_CAUSE);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief T veya P/N biti olan komut olumsuz ACT_CON alir; T biti yanitta korunur.
+ * On kosul: CA, govde ve COT dogru.
+ * Yontem:   COT baytini 0x86 (T+ACT), sonra 0x46 (P/N+ACT) yaparak execute gonder.
+ * Beklenen: Yanit COT baytlari 0xC7 ve 0x47; uygulama cagrilmaz.
+ * Kaynak:   Eski iec104.c T/PN denetimi; iec104_send_negative_ack() istegi kopyalar.
+ */
+void test_test_and_negative_bits_are_rejected_with_negative_con(void)
+{
+    uint8_t request[COMMAND_ASDU_LEN];
+
+    start(12U, false);
+    make_single_command(request, FIRST_IOA, SCO_EXECUTE_ON);
+    request[IEC104_ASDU_COT_OFFSET] = 0x86U;
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    assert_reply(0U, request, sizeof(request), 0xC7U);
+
+    request[IEC104_ASDU_COT_OFFSET] = 0x46U;
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    assert_reply(0U, request, sizeof(request), COT_NEGATIVE_CON);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief Darbe nitelikleri ve ayrilmis bit reddedilir; QU=3 kabul edilir.
+ * On kosul: SBO kapali.
+ * Yontem:   QU=1, ayrilmis bit 1 ve QU=3 ile execute gonder.
+ * Beklenen: Ilk ikisi olumsuz ACT_CON alir; QU=3 uygulanir.
+ * Kaynak:   Eski iec104.c: yalniz QOC_NO_PULSE_DEF ve QOC_PERSISTENT_OUTPUT.
+ */
+void test_unsupported_qualifier_and_reserved_bit_are_rejected(void)
+{
+    start(12U, false);
+
+    (void)receive_single_command(FIRST_IOA, 0x05U);
+    assert_command_reply(0U, FIRST_IOA, 0x05U, COT_NEGATIVE_CON);
+
+    (void)receive_single_command(FIRST_IOA, 0x03U);
+    assert_command_reply(0U, FIRST_IOA, 0x03U, COT_NEGATIVE_CON);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, 0x0DU);
+
+    TEST_ASSERT_TRUE(result.is_command_executed);
+    assert_command_reply(1U, FIRST_IOA, 0x0DU, COT_ACT_TERM);
+}
+
+/**
+ * @brief Genel adrese gelen sorgu, istasyon CA'si ve istek alanlariyla uygulamaya verilir.
+ * On kosul: Aktarim basladi.
+ * Yontem:   CA=65535, OA=7, QOI=20 ile C_IC_NA_1 gonder.
+ * Beklenen: INTERROGATION_REQUEST; qoi=20, OA=7, CA=1; kontrol yanit gondermez.
+ * Kaynak:   Eski iec104.c: genel adreste yanit istasyon CA'si ile gider; QOI denetimi uygulamada.
+ */
+void test_interrogation_request_carries_reply_addresses(void)
+{
+    const uint8_t request[] = {0x64U, 1U, 0x06U, 7U, 0xFFU, 0xFFU, 0U, 0U, 0U, 20U};
+
+    start(12U, false);
+
+    iec104_control_result_t result = receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_INTERROGATION_REQUEST, result.status);
+    TEST_ASSERT_EQUAL_UINT8(20U, result.qoi);
+    TEST_ASSERT_EQUAL_UINT8(7U, result.originator_address);
+    TEST_ASSERT_EQUAL_UINT16(STATION_ADDRESS, result.common_address);
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+}
+
+/**
+ * @brief IOA'si sifir olmayan sorgu COT=47 ile reddedilir.
+ * On kosul: CA dogru.
+ * Yontem:   IOA=5 ile C_IC_NA_1 gonder.
+ * Beklenen: COT=47 ve P/N=1; INTERROGATION_REQUEST donmez.
+ * Kaynak:   Eski iec104.c: C_IC_NA_1 IOA sifir olmalidir.
+ */
+void test_interrogation_with_nonzero_ioa_is_rejected(void)
+{
+    const uint8_t request[] = {0x64U, 1U, 0x06U, 0U, STATION_ADDRESS, 0U, 5U, 0U, 0U, 20U};
+
+    start(12U, false);
+
+    iec104_control_result_t result = receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_IOA);
+}
+
+/**
+ * @brief Oturum REPLY_OVERLOAD ile kapanirsa tek komut portu cagrilmaz.
+ * On kosul: SBO kapali, k=1; olay penceresi dolu, SCADA RTU cercevelerini onaylamiyor.
+ * Yontem:   Ilk execute (yaniti yuvada bekler), ardindan ikinci execute gonder.
+ * Beklenen: Ikinci komutta oturum REPLY_OVERLOAD ile kapanir, sonuc IGNORED, uygulama yalniz ilk komutta cagrildi.
+ * Kaynak:   iec104_rx.h REPLY_OVERLOAD sozlesmesi; eski iec104.c dolu yuva yolu.
+ */
+void test_reply_overload_does_not_execute_command(void)
+{
+    start(1U, false);
+    should_ack_replies = false;
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, event_asdu, sizeof(event_asdu)));
+
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+
+    result = receive_single_command(SECOND_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_IGNORED, result.status);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_REPLY_OVERLOAD, session.close_reason);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+}
+
+/**
+ * @brief Komut uygulanip yanit gonderilemezse iki adim ayri raporlanir.
+ * On kosul: SBO kapali; onaylanmamis olayin t1 suresi komut alindiktan sonra doluyor.
+ * Yontem:   Komutu alim akisindan gecir, saati t1'e ilerlet, sonra kontrolu cagir.
+ * Beklenen: REPLY_FAILED ve is_command_executed=true; uygulama bir kez cagrildi, oturum kapandi.
+ * Kaynak:   iec104_session_send_reply() t1 denetimi; iec104_control.h REPLY_FAILED notu.
+ */
+void test_reply_failure_after_execute_is_reported_separately(void)
+{
+    uint8_t asdu[COMMAND_ASDU_LEN];
+
+    start(12U, false);
+    should_ack_replies = false;
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, event_asdu, sizeof(event_asdu)));
+    make_single_command(asdu, FIRST_IOA, SCO_EXECUTE_ON);
+    receive_asdu_only(asdu, sizeof(asdu));
+    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_SINGLE_COMMAND, received.asdu_kind);
+
+    now_ms = T1_MS;
+    iec104_control_result_t result = iec104_control_process(&control, &session, &received);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLY_FAILED, result.status);
+    TEST_ASSERT_TRUE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
+}
+
+/**
+ * @brief Gecersiz ayarlar reddedilir ve basarisiz init komut islemez.
+ * On kosul: Yok.
+ * Yontem:   CA 0 ve 65535 ile SBO acik sure 0 dene;
+ *           ardindan basarisiz init sonrasi komut gonder.
+ * Beklenen: Hepsi false; SBO kapaliyken sure 0 kabul edilir; basarisiz init sonrasi sonuc IGNORED, yanit yok.
+ * Kaynak:   json_config.c validate_common_address(); WEB kilavuzu SBO sure siniri.
+ */
+void test_init_rejects_invalid_config(void)
+{
+    iec104_control_config_t config = {
+        .station_address = STATION_ADDRESS, .is_sbo_active = false, .select_timeout_ms = 0U
+    };
+
+    TEST_ASSERT_TRUE(iec104_control_init(&control, &config));
+
+    config.station_address = 0U;
+    TEST_ASSERT_FALSE(iec104_control_init(&control, &config));
+    config.station_address = 0xFFFFU;
+    TEST_ASSERT_FALSE(iec104_control_init(&control, &config));
+    config.station_address = STATION_ADDRESS;
+
+    config.is_sbo_active = true;
+    TEST_ASSERT_FALSE(iec104_control_init(&control, &config));
+    config.is_sbo_active = false;
+
+    TEST_ASSERT_FALSE(iec104_control_init(&control, NULL));
+    TEST_ASSERT_FALSE(iec104_control_init(NULL, &config));
+
+    start(12U, false);
+    TEST_ASSERT_FALSE(iec104_control_init(&control, NULL));
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_IGNORED, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief NULL argumanlar islenmez.
+ * On kosul: Kontrol init edildi.
+ * Yontem:   Her argumani sirayla NULL ver.
+ * Beklenen: IGNORED; reset NULL ile guvenle doner.
+ * Kaynak:   iec104_control_process() arguman denetimi.
+ */
+void test_null_arguments_are_ignored(void)
+{
+    start(12U, false);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_IGNORED, iec104_control_process(NULL, &session, &received).status);
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_IGNORED, iec104_control_process(&control, NULL, &received).status);
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_IGNORED, iec104_control_process(&control, &session, NULL).status);
+    iec104_control_reset(NULL);
+}
+
+/*** end of file ***/

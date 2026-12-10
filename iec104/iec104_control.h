@@ -1,0 +1,110 @@
+/*
+ * iec104_control.h
+ *
+ *  Created on: Dec 10, 2026
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
+ *
+ * Kabul edilen komut ASDU'larinda ret sirasini uygular, tek komutu yurutur ve yanitini gonderir.
+ */
+
+#ifndef IEC104_CONTROL_H
+#define IEC104_CONTROL_H
+
+#include "iec104_rx.h"
+#include "iec104_session.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Ayni anda etkin olabilecek SBO secimi sayisi; eski urunde iki role bagimsiz secilebiliyordu. */
+#define IEC104_CONTROL_SELECTION_COUNT    2U
+
+/** @brief Kontrol katmaninin istasyon ve SBO ayarlari. */
+typedef struct
+{
+    uint16_t    station_address;        /* CA; 0 ve 65535 kabul edilmez. */
+    bool        is_sbo_active;          /* true: execute oncesi select zorunlu. */
+    uint32_t    select_timeout_ms;      /* Select ile execute arasindaki en uzun sure. */
+} iec104_control_config_t;
+
+/** @brief C_SC_NA_1 select (S/E=1) ile kaydedilen, ayni IOA'ya gelecek execute'u (S/E=0) bekleyen SBO secimi. */
+typedef struct
+{
+    bool        is_selected;
+    bool        value;
+    uint8_t     originator_address;
+    uint32_t    ioa;
+    uint32_t    selected_at_ms;
+} iec104_control_selection_t;
+
+/** @brief Kontrol katmaninin ayarlari ve SBO secimleri. */
+typedef struct
+{
+    iec104_control_config_t     config;
+    iec104_control_selection_t  selection[IEC104_CONTROL_SELECTION_COUNT];
+} iec104_control_t;
+
+/** @brief Bir alim sonucunun kontrol katmanindaki sonucu. */
+typedef enum
+{
+    IEC104_CONTROL_IGNORED = 0,
+    IEC104_CONTROL_REPLIED,
+    IEC104_CONTROL_REPLY_FAILED,
+    IEC104_CONTROL_INTERROGATION_REQUEST
+} iec104_control_status_t;
+
+/** @brief Kontrol sonucu, role kabulu ve sorgu istegi alanlari. */
+typedef struct
+{
+    iec104_control_status_t status;
+    bool                    is_command_executed;    /* Tek komut iec104_execute_single_command() ile kabul edildi. */
+    uint8_t                 qoi;                    /* Yalniz INTERROGATION_REQUEST ile gecerli. */
+    uint8_t                 originator_address;     /* Yalniz INTERROGATION_REQUEST ile gecerli. */
+    uint16_t                common_address;         /* Sorgu yanitinda kullanilacak CA. */
+} iec104_control_result_t;
+
+/**
+ * @brief Kontrol ayarlarini dogrular, kopyalar ve role secimlerini temizler.
+ * @param[out] control Kontrol nesnesi.
+ * @param[in] config Istasyon ve SBO ayarlari.
+ * @return true ayarlar kabul edildi. false ise kontrol sifirlanir ve hicbir komut islenmez.
+ * @note Istasyon adresi 1..65534 olmalidir. SBO aciksa select_timeout_ms sifir olamaz.
+ *       SBO kapaliyken sure kullanilmaz. Tek komut IOA'larini uygulamanin portu belirler.
+ */
+bool iec104_control_init(iec104_control_t *control, const iec104_control_config_t *config);
+
+/**
+ * @brief Yeni TCP baglantisinda onceki baglantidan kalan SBO secimlerini temizler.
+ * @param[in,out] control Kontrol nesnesi.
+ */
+void iec104_control_reset(iec104_control_t *control);
+
+/**
+ * @brief iec104_rx_process() sonucunu kontrol katmaninda isler.
+ * @param[in,out] control Basariyla init edilmis kontrol nesnesi.
+ * @param[in,out] session Sonucu ureten oturum. Yanitlar iec104_session_send_reply() ile gonderilir.
+ * @param[in] received Ayni oturumun iec104_rx_process() sonucu. Govde RX tamponunu gosterir.
+ * @return IGNORED: islenecek komut yok. REPLIED: yanit TX'e verildi veya yuvaya alindi.
+ *         REPLY_FAILED: yanit gonderilemedi. INTERROGATION_REQUEST: C_IC_NA_1 ortak denetimlerden gecti.
+ * @note Kabul edilen STOPDT_ACT, STOPDT_CON beklenmeden SBO secimlerini temizler.
+ * @note asdu_kind NONE ise (ornegin dolu yuva nedeniyle REPLY_OVERLOAD) tek komut portu cagrilmaz.
+ * @note Ret sirasi: tip (44), CA (46), govde boyu (44), COT ACT degil (45), T veya P/N (olumsuz ACT_CON),
+ *       IOA (47). Tek komutta IOA adimi iec104_is_single_command_supported() ile select ve execute icin sorulur.
+ * @note Her alim sonucunda, komut tasimasa da, suresi dolan SBO secimleri silinir.
+ * @note SBO secimleri IOA'ya gore tutulur. Ayni IOA'nin secimi guncellenir, suresi dolmus yer yeniden
+ *       kullanilir. IEC104_CONTROL_SELECTION_COUNT etkin secim varken baska IOA'ya gelen select olumsuz
+ *       ACT_CON alir ve mevcut secimler korunur.
+ * @note REPLY_FAILED ve is_command_executed=true birlikte donerse komut uygulamaya verilmistir. Uygulama ayni
+ *       execute'u tekrar denememelidir; secim tuketildigi icin tekrar olumsuz ACT_CON alir.
+ * @note INTERROGATION_REQUEST, sorgunun kabul edildigi veya yanitlandigi anlamina gelmez. QOI denetimi,
+ *       sorgu yanitlari ve ACT_CON uygulamaya aittir. Alanlar deger olarak doner; sorgu sonraki poll
+ *       cagrilarina yayilacaksa uygulama bu degerleri saklar.
+ * @note Basariyla init edilmemis kontrol hicbir sonucu islemez ve IGNORED dondurur.
+ */
+iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104_session_t *session,
+                                               const iec104_rx_result_t *received);
+
+#endif /* IEC104_CONTROL_H */
+
+/*** end of file ***/
