@@ -20,13 +20,12 @@
 
 /**
  * @brief Butun bir APDU'yu tasimaya sunar. Bu islevi uygulamanin portu saglar.
- * @param[in,out] tx_context Oturumun porta verdigi tasima baglami.
  * @param[in] frame Gonderilecek APDU'nun ilk bayti. Adres cagri boyunca gecerlidir.
  * @param[in] frame_len APDU'nun toplam bayt sayisi.
  * @return true APDU'nun tamami sirayla gonderime kabul edildi, false sifir bayt kabul edildi.
  * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
  */
-bool iec104_send_frame(void *tx_context, const uint8_t *frame, size_t frame_len);
+bool iec104_send_frame(const uint8_t *frame, size_t frame_len);
 
 /**
  * @brief Acilistan beri gecen sureyi monoton milisaniye sayaci olarak okur (uptime).

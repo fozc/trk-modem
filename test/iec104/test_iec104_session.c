@@ -27,10 +27,13 @@ typedef struct
     const uint8_t *next_frame;
 } transport_t;
 
-static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len, int call_count)
+/* Tasima taklidinin yazdigi nesne; oturumu acan yardimci secer. */
+static transport_t *active_transport;
+
+static bool send_frame(const uint8_t *frame, size_t frame_len, int call_count)
 {
     (void)call_count;
-    transport_t *transport = tx_context;
+    transport_t *transport = active_transport;
     const uint8_t *expected_frame = transport->first_frame;
 
     if ((transport->attempts > 0U) && (transport->next_frame != NULL))
@@ -63,8 +66,10 @@ static void open_session(iec104_session_t *session, transport_t *transport)
     static uint32_t send_times_ms[1];
     const iec104_session_config_t config = {
         .k = 1U, .w = 1U, .t1_ms = 100U, .t2_ms = 10U, .send_times_ms = send_times_ms,
-        .send_time_capacity = 1U, .tx_context = transport
+        .send_time_capacity = 1U
     };
+
+    active_transport = transport;
 
     TEST_ASSERT_TRUE(iec104_session_open(session, &config));
 }
@@ -121,7 +126,7 @@ void test_failed_open_leaves_previous_session_unusable(void)
     static uint32_t send_times_ms[1];
     const iec104_session_config_t invalid_config = {
         .k = 0U, .w = 1U, .t1_ms = 100U, .t2_ms = 10U, .send_times_ms = send_times_ms,
-        .send_time_capacity = 1U, .tx_context = &transport
+        .send_time_capacity = 1U
     };
 
     open_session(&session, &transport);

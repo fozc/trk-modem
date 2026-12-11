@@ -11,8 +11,7 @@
 #ifndef IEC104_1_H
 #define IEC104_1_H
 
-#include "iec104_asdu_measured_value.h"
-#include "iec104_asdu_single_point.h"
+#include "iec104_asdu_builder.h"
 #include "iec104_frame.h"
 #include "iec104_session.h"
 
@@ -117,7 +116,7 @@ bool iec104_can_send_data(void);
  *         iec104_can_send_data() false) cagiran kalan noktalari sonraki turda &points[donus] ile yeniden verir.
  * @note Kodlanamayan nokta (IOA 24 biti asiyor, kalitede ayrilmis bit) bulundugu parcayi ve sonrasini durdurur.
  */
-size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_single_point_t *points, size_t point_count);
+size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, size_t point_count);
 
 /**
  * @brief M_SP_TB_1 (zaman etiketli tek nokta) gonderir; diziyi gerekirse birden fazla I cercevesine boler.
@@ -126,7 +125,7 @@ size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_single_point_t *points,
  * @param[in] point_count Nokta sayisi.
  * @return Gonderime kabul edilen nokta sayisi; bkz. iec104_send_m_sp_na_1().
  */
-size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_timed_single_point_t *points, size_t point_count);
+size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, size_t point_count);
 
 /**
  * @brief M_ME_TF_1 (zaman etiketli kisa kayan noktali olcum) gonderir; diziyi gerekirse birden fazla I
@@ -136,7 +135,7 @@ size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_timed_single_point_t *p
  * @param[in] value_count Olcum sayisi.
  * @return Gonderime kabul edilen olcum sayisi; bkz. iec104_send_m_sp_na_1().
  */
-size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_timed_measured_float_t *values, size_t value_count);
+size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count);
 
 #endif /* IEC104_1_H */
 

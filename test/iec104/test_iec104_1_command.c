@@ -17,8 +17,7 @@
 #include <string.h>
 
 TEST_SOURCE_FILE("iec104_session.c")
-TEST_SOURCE_FILE("iec104_asdu_single_point.c")
-TEST_SOURCE_FILE("iec104_asdu_measured_value.c")
+TEST_SOURCE_FILE("iec104_asdu_builder.c")
 
 #define MAX_TX_FRAMES        8U
 #define T1_MS                1000U
@@ -108,10 +107,9 @@ typedef struct
 
 static data_port_t data_port;
 
-static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len, int call_count)
+static bool send_frame(const uint8_t *frame, size_t frame_len, int call_count)
 {
     (void)call_count;
-    (void)tx_context;
 
     if (!transport.is_writable) {
         return false;
@@ -279,7 +277,7 @@ static void receive_s_ack(void)
 /* Olay: M_SP_NA_1, COT=3, IOA=16. Pencereyi doldurmak icin kullanilir. */
 static void send_event(void)
 {
-    const iec104_single_point_t point = { .ioa = 0x10U, .value = true };
+    const iec104_m_sp_na_1_t point = { .ioa = 0x10U, .value = true };
 
     TEST_ASSERT_EQUAL_UINT(1U, iec104_send_m_sp_na_1(IEC104_FRAME_COT_SPONTANEOUS, &point, 1U));
 }

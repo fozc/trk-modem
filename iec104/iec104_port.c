@@ -10,9 +10,8 @@
 
 #include "iec104_port.h"
 
-bool iec104_send_frame(void *tx_context, const uint8_t *frame, size_t frame_len)
+bool iec104_send_frame(const uint8_t *frame, size_t frame_len)
 {
-    (void)tx_context;
     (void)frame;
     (void)frame_len;
 

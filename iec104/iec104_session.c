@@ -190,7 +190,7 @@ static bool send_i_frame(iec104_session_t *session, const uint8_t *asdu, size_t 
     frame[5] = (uint8_t)(receive_control >> 8U);
     (void)memcpy(&frame[IEC104_APCI_LEN], asdu, asdu_len);
 
-    if (!iec104_send_frame(session->config.tx_context, frame, asdu_len + IEC104_APCI_LEN))
+    if (!iec104_send_frame(frame, asdu_len + IEC104_APCI_LEN))
     {
         CSLOG("IEC104 Oturum: TX I cercevesini kabul etmedi, ns=%u\r\n", (unsigned int)session->send_sequence);
 
@@ -396,7 +396,7 @@ static void send_testfr_act_if_idle(iec104_session_t *session, uint32_t now_ms)
         return;
     }
 
-    if (iec104_send_frame(session->config.tx_context, testfr_act, sizeof(testfr_act)))
+    if (iec104_send_frame(testfr_act, sizeof(testfr_act)))
     {
         session->is_waiting_testfr_con = true;
         session->testfr_sent_ms        = iec104_get_uptime_ms();
@@ -427,7 +427,7 @@ void iec104_session_send_pending(iec104_session_t *session)
 
     if (session->should_send_testfr_con)
     {
-        if (iec104_send_frame(session->config.tx_context, testfr_con, sizeof(testfr_con)))
+        if (iec104_send_frame(testfr_con, sizeof(testfr_con)))
         {
             session->should_send_testfr_con = false;
             CSLOG("IEC104 Oturum: TESTFR_CON gonderime kabul edildi\r\n");
@@ -440,7 +440,7 @@ void iec104_session_send_pending(iec104_session_t *session)
 
     if (session->should_send_startdt_con)
     {
-        if (iec104_send_frame(session->config.tx_context, startdt_con, sizeof(startdt_con)))
+        if (iec104_send_frame(startdt_con, sizeof(startdt_con)))
         {
             session->should_send_startdt_con = false;
             CSLOG("IEC104 Oturum: STARTDT_CON gonderime kabul edildi\r\n");
@@ -470,7 +470,7 @@ void iec104_session_send_pending(iec104_session_t *session)
         const uint8_t ack_frame[] = {IEC104_FRAME_START_BYTE, IEC104_CONTROL_LEN, IEC104_S_FORMAT_CODE, 0U,
                                      (uint8_t)receive_control, (uint8_t)(receive_control >> 8U)};
 
-        if (iec104_send_frame(session->config.tx_context, ack_frame, sizeof(ack_frame)))
+        if (iec104_send_frame(ack_frame, sizeof(ack_frame)))
         {
             session->unacked_rx_count = 0U;
             CSLOG("IEC104 Oturum: S onayi gonderime kabul edildi, nr=%u\r\n",
@@ -486,7 +486,7 @@ void iec104_session_send_pending(iec104_session_t *session)
     if (is_stopping && (session->unacked_rx_count == 0U) &&
         (session->oldest_unacked_sequence == session->send_sequence))
     {
-        if (iec104_send_frame(session->config.tx_context, stopdt_con, sizeof(stopdt_con)))
+        if (iec104_send_frame(stopdt_con, sizeof(stopdt_con)))
         {
             session->state = IEC104_SESSION_STOPPED;
             CSLOG("IEC104 Oturum: STOPDT_CON gonderime kabul edildi, veri aktarimi durdu\r\n");

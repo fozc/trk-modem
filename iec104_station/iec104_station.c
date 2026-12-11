@@ -298,7 +298,7 @@ static void send_battery_warning(void)
         return;
     }
 
-    const iec104_single_point_t point = {
+    const iec104_m_sp_na_1_t point = {
         .ioa     = ioa,
         .value   = (siq_byte & SIQ_VALUE_BIT) != 0U,
         .quality = (uint8_t)(siq_byte & SIQ_QUALITY_MASK)
@@ -417,9 +417,8 @@ void iec104_handle_event(iec104_port_event_t event)
     }
 }
 
-bool iec104_send_frame(void *tx_context, const uint8_t *frame, size_t frame_len)
+bool iec104_send_frame(const uint8_t *frame, size_t frame_len)
 {
-    (void)tx_context;
 
     /* Eski io.send sozlesmesi: 0 basari, -1 ret. APDU en fazla 255 bayt oldugu icin uint16_t'ye sigar. */
     if ((station.io.send == NULL) || (frame == NULL) || (frame_len == 0U) || (frame_len > IEC104_APDU_MAX_LEN)) {

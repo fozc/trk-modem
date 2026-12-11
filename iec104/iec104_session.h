@@ -62,7 +62,6 @@ typedef struct
     uint32_t    t3_ms;              /**< Bosluk testi suresi. Sifir bosluk testini kapatir. */
     uint32_t    *send_times_ms;     /**< En az k yuvali gonderim zamani dizisi. Oturum boyunca gecerli kalir. */
     size_t      send_time_capacity; /**< send_times_ms dizisinin yuva sayisi. */
-    void        *tx_context;        /**< iec104_send_frame() cagrisina aynen verilir. NULL olabilir. */
 } iec104_session_config_t;
 
 /** @brief Bir TCP baglantisinin oturum durumu. */

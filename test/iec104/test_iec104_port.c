@@ -22,7 +22,7 @@ void test_unimplemented_tx_does_not_accept_a_frame(void)
 {
     const uint8_t frame[] = {0x68U, 4U, 0x0BU, 0U, 0U, 0U};
 
-    TEST_ASSERT_FALSE(iec104_send_frame(NULL, frame, sizeof(frame)));
+    TEST_ASSERT_FALSE(iec104_send_frame(frame, sizeof(frame)));
 }
 
 /**

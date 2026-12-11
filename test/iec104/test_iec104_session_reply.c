@@ -45,10 +45,9 @@ static uint32_t         now_ms;
 static uint32_t         send_times_ms[2];
 static iec104_session_t session;
 
-static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len, int call_count)
+static bool send_frame(const uint8_t *frame, size_t frame_len, int call_count)
 {
     (void)call_count;
-    TEST_ASSERT_EQUAL_PTR(&transport, tx_context);
 
     if (!transport.is_writable) {
         return false;
@@ -116,7 +115,7 @@ static void start_session(uint16_t k)
 {
     const iec104_session_config_t config = {
         .k = k, .w = 8U, .t1_ms = T1_MS, .t2_ms = 500U, .t3_ms = 0U,
-        .send_times_ms = send_times_ms, .send_time_capacity = 2U, .tx_context = &transport
+        .send_times_ms = send_times_ms, .send_time_capacity = 2U
     };
 
     TEST_ASSERT_TRUE(iec104_session_open(&session, &config));
@@ -460,7 +459,7 @@ void test_send_reply_rejects_invalid_requests(void)
 {
     const iec104_session_config_t config = {
         .k = 2U, .w = 8U, .t1_ms = T1_MS, .t2_ms = 500U,
-        .send_times_ms = send_times_ms, .send_time_capacity = 2U, .tx_context = &transport
+        .send_times_ms = send_times_ms, .send_time_capacity = 2U
     };
 
     TEST_ASSERT_TRUE(iec104_session_open(&session, &config));

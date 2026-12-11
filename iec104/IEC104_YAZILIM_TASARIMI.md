@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.36  
+**Sürüm:** 0.37  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -42,8 +42,7 @@ flowchart LR
 |---|---|---|
 | [Çerçeve](iec104_frame.c) | APDU tel sabitlerini, üç baytlık IOA okumasını ve CP56Time2a çözme, doğrulama ve yazma işlevlerini tanımlar; takvim kuralı tek yerdedir. I, S ve U biçimlerini doğrular, sıra alanlarını veya komutu çözer. I çerçevesindeki ASDU başlığını çözer ve gövdeyi işaret eder. Verilen başlık alanlarını ve gövdeyi yanıt ASDU'su olarak kodlar (`iec104_frame_build_asdu`). | APCI ve başlık sonucu çağırana döner. Gövde RX tamponunda kalır. Kodlanan ASDU çağıranın tamponuna yazılır. |
 | [Oturum](iec104_session.c) | Veri aktarım durumunu, sıra numaralarını, bekleyen yanıtları ve zaman aşımını yönetir. Gönderilemeyen komut yanıtını tek yanıt yuvasında tutar. | Oturum durumu, tek yanıt yuvası (en fazla 249 bayt) ve uygulamanın ayırdığı gönderim zamanı dizisi. |
-| [Tek nokta bilgisi](iec104_asdu_single_point.c) | `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kaliteyi; zamanlı tip için CP56Time2a etiketini çözer ve aynı alanlardan ASDU kodlar (3.6). CP56Time2a işlevleri çerçeve modülünden kullanılır. | Çözülen noktalar çağıranın dizisine, kodlanan ASDU çağıranın tamponuna yazılır. |
-| [Ölçüm değeri](iec104_asdu_measured_value.c) | `M_ME_TF_1` ASDU'sunu IOA, kısa kayan noktalı değer, QDS ve CP56Time2a alanlarından kodlar (3.6). | Kodlanan ASDU çağıranın tamponuna yazılır. |
+| [Veri kodlayıcıları](iec104_asdu_builder.c) | İzleme yönündeki veri ASDU'larını nesne dizilerinden kodlar (3.6): `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kalite, zamanlı tipte CP56Time2a; `M_ME_TF_1` için IOA, kısa kayan noktalı değer, QDS ve CP56Time2a. İşlev ve nesne tipi adları Type ID'yi taşır (`iec104_asdu_build_m_sp_na_1()`, `iec104_m_sp_na_1_t`). | Kodlanan ASDU çağıranın tamponuna yazılır. |
 | [Kütüphane girişi](iec104_1.c) | Uygulamanın çağırdığı tek dosyadır (7.2) ve bir komutun bütün yolu bu dosyada yukarıdan aşağı okunur. TCP parçalarını birleştirip APDU sınırını bulur (`assemble_apdu`). Her APDU'yu APCI, ASDU başlığı, oturum ve komut adımlarından geçirir (`process_apdu`). Komutta ret sırasını (3.1) uygular (`handle_command`): ilk `switch` tipin gövde boyunu ve ret kurallarını verir, ortak zincir tek yerde kalır, ikinci `switch` denetimden geçen komutu Type ID adını taşıyan işleyiciye verir (`handle_c_sc_na_1` gibi). Yeni komut tipi iki `switch`'e birer `case` ekler. Tek komutta QU, SBO ve uygulama çağrısını yürütür (3.5), genel ve grup sorgusunu sürdürür (`run_interrogation`, 3.10). Başlatma sonunu (`M_EI_NA_1`) gönderir, veri gönderim kapısını tutar, reset onayını bekler ve izleme verisi dizilerini ASDU'lara böler. | Dosya kapsamlı tek bağlam: ayarlar, oturum, APDU tamponu ve alım durumu, iki yerlik select tablosu, sorgu durumu ve gönderim zamanı dizisi. |
 | [Port](iec104_port.h) | TX'i, açılıştan beri geçen süreyi (`iec104_get_uptime_ms`), RTC tarih-saatini (`iec104_get_clock`), tek komutları ve saat ayarını (`iec104_set_clock`) platforma bağlar. Tek komut IOA'sının röle, dijital çıkış veya başka bir işlem olduğuna uygulama karar verir. Alınan TCP baytlarını uygulama `iec104_data_received_1()` işlevine verir. | Platform tamponları ve saat kaynağı uygulamaya aittir. |
 
@@ -71,7 +70,7 @@ Eski kütüphanedeki (`Application/libiec104/iec104.c`) işlevlerin yeni kütüp
 | `make_iframe_control` | `send_i_frame()` (static, oturum) | |
 | `iec104_ioa_3byte_to_uint32` | `iec104_frame_read_ioa()`, `iec104_frame_write_ioa()` | |
 | `cp56time2a_*` | `iec104_frame_parse_cp56time2a()`, `iec104_frame_is_cp56time2a_valid()`, `iec104_frame_write_cp56time2a()` | |
-| `make_siq` | `iec104_asdu_build_single_points()` içinde | |
+| `make_siq` | `iec104_asdu_build_m_sp_na_1()` içinde | |
 | `close_protocol_session`, `iec104_get_close_reason` | `iec104_session_close()`, `session.close_reason` | |
 | `iec104_tick` (1 s), `libiec104_poll` zamanlayıcıları | `iec104_session_poll()` | Süreler milisaniye; t1 turda bir kez (6). |
 | `iec104_send_test_frame` | `send_testfr_act_if_idle()` (static, oturum) | |
@@ -79,7 +78,7 @@ Eski kütüphanedeki (`Application/libiec104/iec104.c`) işlevlerin yeni kütüp
 | `iec104_set_common_address` | `iec104_config_1_t.common_address` | Bağlantılar arasında `iec104_init_1()` ile verilir. |
 | `iec104_is_link_active` | `iec104_is_link_active_1()` | İstasyon modülü eski adı korumalıdır; dışarıda çağıranlar vardır. |
 | `notify_event` | Karşılığı yok | Kütüphane sonucu döndürür. `LINK_ACTIVATED`, soket kapatma ve reset olaylarını istasyon modülü oturum durumundan türetir (7.1). |
-| `M_ME_TF_1` gönderimi, `iec104_send_end_of_initialization` | `iec104_asdu_build_timed_measured_floats()` (3.6); M_EI istasyon modülünde (7.1) | Ölçüm kodlayıcısı kütüphanede, başlatma sonu ürün kuralı olarak istasyon modülünde. |
+| `M_ME_TF_1` gönderimi, `iec104_send_end_of_initialization` | `iec104_asdu_build_m_me_tf_1()` (3.6); M_EI istasyon modülünde (7.1) | Ölçüm kodlayıcısı kütüphanede, başlatma sonu ürün kuralı olarak istasyon modülünde. |
 | `make_diq`, arıza kaydı gönderimleri, periyodik yayın | Karşılığı yok | Kodlayıcılar ve istasyon modülü sonraki adımlarda. |
 | `iec104_emit_event_record_tracked` (onaya bağlı teslim) | Karşılığı yok | Oturumda yalnız `oldest_unacked_sequence` var; teslim bildirimi ayrıca tasarlanacak. |
 
@@ -216,56 +215,11 @@ Bu denetimler oturum I çerçevesini kabul ettikten sonra yapılır; ret, daha �
 
 ### 3.3 Çok nesneli tek nokta bilgisi
 
-Çağıran, oturumun kabul ettiği `M_SP_NA_1` (Type ID 1) ASDU’sunun başlığını ve çıktı dizisini `iec104_asdu_parse_single_points()` işlevine verir. Her noktanın bir baytlık SIQ alanında bit 0 değeri, üst dört bit ise kaliteyi taşır. Kalite bitleri teldeki konumlarında döner. [M_SP_NA_1 tel biçimi](https://infosys.beckhoff.com/content/1033/tf6500_tc3_iec60870_5_10x/984450827.html)
-
-| SQ | ASDU gövdesi | Beklenen gövde boyu |
-|---|---|---|
-| `0` | Her nokta için üç bayt IOA, ardından bir bayt SIQ. IOA’lar teldeki sırayla okunur. | `4 × object_count` bayt |
-| `1` | İlk IOA üç bayt. Ardından yalnız SIQ baytları gelir. Her sonraki noktanın IOA’sı bir artar. | `3 + object_count` bayt |
-
-```mermaid
-flowchart TD
-    ACCEPT[Oturum I çerçevesini kabul eder] --> DECODE[M_SP_NA_1 çözümleyicisini çağır]
-    DECODE --> CHECK{Başlık, tam gövde boyu ve çıktı kapasitesi geçerli mi?}
-    CHECK -->|Hayır| ERROR[Hata dön, çıktı dizisi korunur]
-    CHECK -->|Evet| SQ{SQ değeri}
-    SQ -->|0| EACH[Her nokta için IOA ve SIQ oku]
-    SQ -->|1| FIRST[İlk IOA'yı oku]
-    FIRST --> RANGE{Son IOA 0xFFFFFF sınırına sığıyor mu?}
-    RANGE -->|Hayır| ERROR
-    RANGE -->|Evet| NEXT[Her SIQ için IOA'yı ilk adres ve indeksten hesapla]
-    EACH --> POINT[Her noktanın IOA, değer ve kalite alanlarını yaz]
-    NEXT --> POINT
-    POINT --> DONE[OK döndür]
-```
-
-İlk nokta yazılmadan önce bütün gövde ve çıktı kapasitesi denetlenir. `SQ=1` için son IOA da bu aşamada kontrol edilir. Başarıda dizinin ilk `object_count` elemanı doldurulur. Hata durumunda dizi korunur ve oturumun kabul ettiği sıra ile ACK geçerli kalır. `CSLOG` başarıda SQ ve nesne sayısını, `CSLOG_WARN` gövde reddinin nedenini gösterir. [Tek nokta çözümleme sözleşmesi](iec104_asdu_single_point.h) · [İki SQ biçiminin testleri](../test/iec104/test_iec104_asdu_single_point.c)
+Kontrollü istasyon `M_SP_NA_1` almaz; bu tip yalnız gönderilir. Çözücü 0.37 sürümünde kaldırıldı. Tel biçimi ve kodlama kuralları 3.6'dadır.
 
 ### 3.4 Zaman etiketli tek nokta bilgisi
 
-`M_SP_TB_1` (Type ID 30) için her SIQ baytını o noktaya ait yedi baytlık CP56Time2a etiketi izler. `SQ=0` gövdesi `11 × object_count` bayttır. `SQ=1` gövdesi `3 + 8 × object_count` bayttır. Her iki biçimde de önce [3.3 bölümündeki](#33-çok-nesneli-tek-nokta-bilgisi) gövde boyu, çıktı kapasitesi ve IOA aralığı denetimleri uygulanır. [M_SP_TB_1 tel biçimi](https://infosys.beckhoff.com/content/1033/tf6500_tc3_iec60870_5_10x/984452363.html)
-
-```mermaid
-flowchart TD
-    ACCEPT[Oturum I çerçevesini kabul eder] --> CHECK{Gövde boyu, kapasite ve IOA aralığı geçerli mi?}
-    CHECK -->|Hayır| ERROR[Hata dön, çıktı dizisini koru]
-    CHECK -->|Evet| READ[SQ biçimine göre IOA al, SIQ ve 7 bayt zaman etiketi oku]
-    READ --> IV{Zaman IV biti bir mi?}
-    IV -->|Evet| SOURCE[Zaman durumu SOURCE_INVALID]
-    IV -->|Hayır| CLOCK{Zaman alanları ve tarih geçerli mi?}
-    CLOCK -->|Evet| VALID[Zaman durumu VALID]
-    CLOCK -->|Hayır| FIELDS[Zaman durumu INVALID_FIELDS, CSLOG_WARN]
-    SOURCE --> WRITE[IOA, değer, kalite ve zaman sonucunu yaz]
-    VALID --> WRITE
-    FIELDS --> WRITE
-    WRITE --> MORE{Sonraki nokta var mı?}
-    MORE -->|Evet| READ
-    MORE -->|Hayır| DONE[OK döndür]
-```
-
-CP56Time2a sonucu dakika içindeki milisaniyeyi, dakika, saat, ayın günü, haftanın günü, ay, iki basamaklı yıl ve yaz saati (`SU`) alanlarını içerir. Haftanın günü `0` ise kullanılmıyor demektir. Artık gün kontrolünde mevcut takvimle uyumlu olarak 2000–2099 aralığı kullanılır. UTC veya epoch dönüşümü çağırana aittir. [CP56Time2a alanları](https://infosys.beckhoff.com/content/1033/tf6500_tc3_iec60870_5_10x/983926923.html)
-
-SIQ içindeki `IV`, noktanın kalite alanında kalır. CP56Time2a içindeki `IV`, yalnız zaman durumunu belirler. `IV=1` durumunda zamanın takvim alanları sıfır gelebilir. `IV=0` ile gelen hatalı zaman alanları ilgili IOA ile loglanır. Her iki zaman durumunda da nokta ve sonraki nesneler döndürülür. [Zamanlı nokta çözümleme sözleşmesi](iec104_asdu_single_point.h) · [SQ ve zaman testleri](../test/iec104/test_iec104_asdu_timed_single_point.c)
+Kontrollü istasyon `M_SP_TB_1` almaz; bu tip yalnız gönderilir. Çözücü 0.37 sürümünde kaldırıldı. Her SIQ baytını o noktaya ait yedi baytlık CP56Time2a etiketi izler; kodlama kuralları 3.6'dadır.
 
 ### 3.5 Tek komut ve SBO
 
@@ -322,9 +276,9 @@ Bu adımda mevcut reset yolu (`C_RP_NA_1`, olumlu yanıt TX'e kabul edildikten s
 
 ### 3.6 İzleme bilgisinin kodlanması
 
-RTU izleme yönünde `M_SP_NA_1` ve `M_SP_TB_1` gönderir. Kodlayıcılar çözücülerin nokta tiplerini (`iec104_single_point_t`, `iec104_timed_single_point_t`) kullanır; böylece çözme ve kodlama simetriktir. [Kodlayıcı sözleşmesi](iec104_asdu_single_point.h) · [M_SP_NA_1 testleri](../test/iec104/test_iec104_asdu_single_point.c) · [M_SP_TB_1 testleri](../test/iec104/test_iec104_asdu_timed_single_point.c)
+RTU izleme yönünde `M_SP_NA_1` ve `M_SP_TB_1` gönderir. Kodlayıcılar `iec104_asdu_build_m_sp_na_1()` ve `iec104_asdu_build_m_sp_tb_1()`, nesne tipleri `iec104_m_sp_na_1_t` ve `iec104_m_sp_tb_1_t` adını taşır. [Kodlayıcı sözleşmesi](iec104_asdu_builder.h) · [Kodlayıcı testleri](../test/iec104/test_iec104_asdu_builder.c)
 
-Ölçümler `M_ME_TF_1` (zaman etiketli kısa kayan noktalı ölçüm) ile gönderilir. `iec104_asdu_build_timed_measured_floats()` her nesne için IOA, IEEE 754 değeri little-endian, QDS ve CP56Time2a yazar. QDS'nin OV, BL, SB, NT ve IV bitleri korunur, ayrılmış bitler (0x0E) reddedilir. Zaman kuralları `M_SP_TB_1` ile aynıdır. Tek ASDU `SQ=0` ile 16, `SQ=1` ile 20 ölçüm taşır; ürün eski motor gibi `SQ=0` kullanır. Değer aralığı denetlenmez. RTU ölçüm almadığı için çözücü yoktur. `M_ME_NC_1` yalnız istasyon sorgusu verisinde gerekir ve o adımda eklenir. [Ölçüm kodlayıcı sözleşmesi](iec104_asdu_measured_value.h) · [M_ME_TF_1 testleri](../test/iec104/test_iec104_asdu_measured_value.c)
+Ölçümler `M_ME_TF_1` (zaman etiketli kısa kayan noktalı ölçüm) ile gönderilir. `iec104_asdu_build_m_me_tf_1()` her nesne için IOA, IEEE 754 değeri little-endian, QDS ve CP56Time2a yazar. QDS'nin OV, BL, SB, NT ve IV bitleri korunur, ayrılmış bitler (0x0E) reddedilir. Zaman kuralları `M_SP_TB_1` ile aynıdır. Tek ASDU `SQ=0` ile 16, `SQ=1` ile 20 ölçüm taşır; ürün eski motor gibi `SQ=0` kullanır. Değer aralığı denetlenmez. RTU ölçüm almadığı için çözücü yoktur. `M_ME_NC_1` yalnız istasyon sorgusu verisinde gerekir ve o adımda eklenir. [Kodlayıcı sözleşmesi](iec104_asdu_builder.h) · [Kodlayıcı testleri](../test/iec104/test_iec104_asdu_builder.c)
 
 ```mermaid
 flowchart LR
@@ -760,3 +714,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.34 | Kendiliğinden gönderimlerin ortak kapısı ve batarya uyarısı (7.1): eski motorun koşulları ve tetik kuralı, gönderim bağlantı durumu işlendikten sonra. |
 | 2026-12-11 | 0.35 | Kütüphane girişi (`iec104_1.c`, 7.2): çağrı sırası, M_EI, gönderim kapısı ve reset onayı istasyon modülünden kütüphaneye taşındı; dizi alan `iec104_send_m_sp_na_1()`, `iec104_send_m_sp_tb_1()` ve `iec104_send_m_me_tf_1()` eklendi. Porta `iec104_handle_event()` eklendi. Sorgu kabulü artık çerçeve göndermez; kabul edilen sorgunun çerçeveleri (olumlu `ACT_CON` dahil) M_EI kapısından geçer. IOA'sı 0 bırakılmış röle IOA=0 komutuyla sürülmez. Oturum kapanış nedenlerine `INIT_TIMEOUT` eklendi. |
 | 2026-12-11 | 0.36 | Alım, kontrol ve komut çözücü modülleri kütüphane girişinde (`iec104_1.c`) birleşti; `iec104_rx`, `iec104_control` ve `iec104_asdu_command` dosyaları kalktı. Bir komutun yolu tek dosyada okunur: `assemble_apdu()`, `process_apdu()`, `handle_command()` ve Type ID adını taşıyan işleyiciler (`handle_c_sc_na_1` gibi). `iec104_reset_1()` adı `iec104_close()` oldu, `iec104_set_sbo()` girişe eklendi. Alım sonucu ve kontrol sonucu yapıları kalktı; uygulama durumu olaylardan ve `iec104_get_close_reason_1()` ile okur. Hattaki baytlar değişmedi. Testler `test_iec104_1_receive.c` ve `test_iec104_1_command.c` dosyalarına taşındı. |
+| 2026-12-11 | 0.37 | Kodlayıcılar tek modülde (`iec104_asdu_builder`) birleşti; işlev ve nesne tipi adları Type ID'yi taşır (`iec104_asdu_build_m_sp_na_1()`, `iec104_m_sp_na_1_t` gibi). Kullanılmayan `M_SP_NA_1` ve `M_SP_TB_1` çözücüleri kaldırıldı (3.3, 3.4). `iec104_send_frame()` portundan ve oturum ayarından taşıma bağlamı parametresi kaldırıldı; kütüphane tek bağlantıyı destekler. Hattaki baytlar değişmedi. |

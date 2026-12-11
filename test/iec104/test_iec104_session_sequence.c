@@ -34,10 +34,13 @@ typedef struct
     uint32_t send_times_ms[2];
 } transport_t;
 
-static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len, int call_count)
+/* Tasima taklidinin yazdigi nesne; oturumu acan yardimci secer. */
+static transport_t *active_transport;
+
+static bool send_frame(const uint8_t *frame, size_t frame_len, int call_count)
 {
     (void)call_count;
-    transport_t *transport = tx_context;
+    transport_t *transport = active_transport;
 
     TEST_ASSERT_LESS_OR_EQUAL_UINT(sizeof(transport->frame), frame_len);
     memcpy(transport->frame, frame, frame_len);
@@ -80,7 +83,7 @@ static bool open_session(iec104_session_t *session, transport_t *transport, cons
 
     config.send_times_ms      = transport->send_times_ms;
     config.send_time_capacity = sizeof(transport->send_times_ms) / sizeof(transport->send_times_ms[0]);
-    config.tx_context         = transport;
+    active_transport          = transport;
 
     return iec104_session_open(session, &config);
 }
@@ -884,8 +887,7 @@ void test_open_requires_k_slots_for_send_times(void)
     transport_t transport = { .writable = true };
     iec104_session_config_t config = {
         .k = 3U, .w = 1U, .t1_ms = 100U, .t2_ms = 10U, .send_times_ms = transport.send_times_ms,
-        .send_time_capacity = sizeof(transport.send_times_ms) / sizeof(transport.send_times_ms[0]),
-        .tx_context = &transport
+        .send_time_capacity = sizeof(transport.send_times_ms) / sizeof(transport.send_times_ms[0])
     };
     iec104_session_t session = {0};
 

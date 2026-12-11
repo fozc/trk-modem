@@ -1071,7 +1071,7 @@ static iec104_asdu_header_result_t make_data_header(uint8_t cause)
     };
 }
 
-size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_single_point_t *points, size_t point_count)
+size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, size_t point_count)
 {
     size_t sent_count = 0U;
 
@@ -1091,7 +1091,7 @@ size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_single_point_t *points,
             chunk_count = IEC104_M_SP_NA_1_MAX_POINTS;
         }
 
-        size_t asdu_len = iec104_asdu_build_single_points(&header, &points[sent_count], chunk_count, asdu,
+        size_t asdu_len = iec104_asdu_build_m_sp_na_1(&header, &points[sent_count], chunk_count, asdu,
                                                           sizeof(asdu));
         /* Kodlanamayan nesne yeniden denemeyle duzelmez; pencere dolmasindan ayirt edilsin diye loglanir. */
         if (asdu_len == 0U)
@@ -1111,7 +1111,7 @@ size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_single_point_t *points,
     return sent_count;
 }
 
-size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_timed_single_point_t *points, size_t point_count)
+size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, size_t point_count)
 {
     size_t sent_count = 0U;
 
@@ -1130,7 +1130,7 @@ size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_timed_single_point_t *p
             chunk_count = IEC104_M_SP_TB_1_MAX_POINTS;
         }
 
-        size_t asdu_len = iec104_asdu_build_timed_single_points(&header, &points[sent_count], chunk_count, asdu,
+        size_t asdu_len = iec104_asdu_build_m_sp_tb_1(&header, &points[sent_count], chunk_count, asdu,
                                                                 sizeof(asdu));
         /* Kodlanamayan nesne yeniden denemeyle duzelmez; pencere dolmasindan ayirt edilsin diye loglanir. */
         if (asdu_len == 0U)
@@ -1150,7 +1150,7 @@ size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_timed_single_point_t *p
     return sent_count;
 }
 
-size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_timed_measured_float_t *values, size_t value_count)
+size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count)
 {
     size_t sent_count = 0U;
 
@@ -1169,7 +1169,7 @@ size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_timed_measured_float_t 
             chunk_count = IEC104_M_ME_TF_1_MAX_VALUES;
         }
 
-        size_t asdu_len = iec104_asdu_build_timed_measured_floats(&header, &values[sent_count], chunk_count, asdu,
+        size_t asdu_len = iec104_asdu_build_m_me_tf_1(&header, &values[sent_count], chunk_count, asdu,
                                                                   sizeof(asdu));
         /* Kodlanamayan nesne yeniden denemeyle duzelmez; pencere dolmasindan ayirt edilsin diye loglanir. */
         if (asdu_len == 0U)

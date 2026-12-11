@@ -17,8 +17,7 @@
 #include <string.h>
 
 TEST_SOURCE_FILE("iec104_session.c")
-TEST_SOURCE_FILE("iec104_asdu_single_point.c")
-TEST_SOURCE_FILE("iec104_asdu_measured_value.c")
+TEST_SOURCE_FILE("iec104_asdu_builder.c")
 
 #define MAX_TX_FRAMES       8U
 #define STATION_ADDRESS     1U
@@ -44,9 +43,8 @@ static uint32_t executed_ioas[4];
 static size_t   executed_count;
 static uint32_t close_event_count;
 
-static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len, int call_count)
+static bool send_frame(const uint8_t *frame, size_t frame_len, int call_count)
 {
-    (void)tx_context;
     (void)call_count;
     TEST_ASSERT_LESS_THAN_UINT(MAX_TX_FRAMES, frame_count);
     memcpy(frames[frame_count], frame, frame_len);

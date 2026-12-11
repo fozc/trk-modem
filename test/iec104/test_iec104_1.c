@@ -19,8 +19,7 @@
 
 TEST_SOURCE_FILE("iec104_session.c")
 TEST_SOURCE_FILE("iec104_frame.c")
-TEST_SOURCE_FILE("iec104_asdu_single_point.c")
-TEST_SOURCE_FILE("iec104_asdu_measured_value.c")
+TEST_SOURCE_FILE("iec104_asdu_builder.c")
 
 #define MAX_TX_FRAMES       16U
 #define MAX_EVENTS          8U
@@ -67,9 +66,8 @@ static const uint8_t interrogation[] = {
     0x00U, 0x00U, 0x00U, 20U
 };
 
-static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len, int call_count)
+static bool send_frame(const uint8_t *frame, size_t frame_len, int call_count)
 {
-    (void)tx_context;
     (void)call_count;
 
     bool is_i_frame = (frame_len > IEC104_APCI_LEN) && ((frame[2] & 0x01U) == 0U);
@@ -118,9 +116,9 @@ static iec104_interrogation_data_status_t build_interrogation_asdu(const iec104_
         return IEC104_INTERROGATION_DATA_END;
     }
 
-    const iec104_single_point_t point = { .ioa = 1000U + (uint32_t)request->asdu_index, .value = true };
+    const iec104_m_sp_na_1_t point = { .ioa = 1000U + (uint32_t)request->asdu_index, .value = true };
 
-    *asdu_len = iec104_asdu_build_single_points(&request->response_header, &point, 1U, asdu, asdu_size);
+    *asdu_len = iec104_asdu_build_m_sp_na_1(&request->response_header, &point, 1U, asdu, asdu_size);
 
     return (*asdu_len != 0U) ? IEC104_INTERROGATION_DATA_OK : IEC104_INTERROGATION_DATA_ERROR;
 }
@@ -333,11 +331,11 @@ void test_interrogation_waits_for_end_of_initialization(void)
  */
 void test_send_m_me_tf_1_splits_values_into_frames(void)
 {
-    iec104_timed_measured_float_t values[20];
+    iec104_m_me_tf_1_t values[20];
 
     for (size_t i = 0U; i < 20U; i++)
     {
-        values[i] = (iec104_timed_measured_float_t){
+        values[i] = (iec104_m_me_tf_1_t){
             .ioa       = 5000U + (uint32_t)(i * 3U),
             .value     = (float)i,
             .timestamp = { .status = IEC104_CP56TIME2A_SOURCE_INVALID }
@@ -369,11 +367,11 @@ void test_send_m_me_tf_1_splits_values_into_frames(void)
  */
 void test_send_m_sp_tb_1_splits_points_into_frames(void)
 {
-    iec104_timed_single_point_t points[23];
+    iec104_m_sp_tb_1_t points[23];
 
     for (size_t i = 0U; i < 23U; i++)
     {
-        points[i] = (iec104_timed_single_point_t){
+        points[i] = (iec104_m_sp_tb_1_t){
             .ioa       = 300U + (uint32_t)i,
             .value     = true,
             .timestamp = { .status = IEC104_CP56TIME2A_SOURCE_INVALID }
@@ -401,10 +399,10 @@ void test_send_m_sp_tb_1_splits_points_into_frames(void)
  */
 void test_send_reports_accepted_count_when_window_fills(void)
 {
-    iec104_single_point_t points[70];
+    iec104_m_sp_na_1_t points[70];
 
     for (size_t i = 0U; i < 70U; i++) {
-        points[i] = (iec104_single_point_t){ .ioa = 100U + (uint32_t)i, .value = (i % 2U) == 0U };
+        points[i] = (iec104_m_sp_na_1_t){ .ioa = 100U + (uint32_t)i, .value = (i % 2U) == 0U };
     }
 
     start(2U);
@@ -436,7 +434,7 @@ void test_send_reports_accepted_count_when_window_fills(void)
 void test_send_is_gated_before_start_and_during_interrogation(void)
 {
     const iec104_config_1_t     config = make_config(2U);
-    const iec104_single_point_t point  = { .ioa = 100U, .value = true };
+    const iec104_m_sp_na_1_t point  = { .ioa = 100U, .value = true };
 
     TEST_ASSERT_TRUE(iec104_init_1(&config));
     TEST_ASSERT_TRUE(iec104_open());
@@ -464,10 +462,10 @@ void test_send_is_gated_before_start_and_during_interrogation(void)
  */
 void test_send_stops_at_chunk_with_unencodable_point(void)
 {
-    iec104_single_point_t points[62];
+    iec104_m_sp_na_1_t points[62];
 
     for (size_t i = 0U; i < 62U; i++) {
-        points[i] = (iec104_single_point_t){ .ioa = 100U + (uint32_t)i, .value = true };
+        points[i] = (iec104_m_sp_na_1_t){ .ioa = 100U + (uint32_t)i, .value = true };
     }
 
     points[60].ioa = 0x01000000U;
