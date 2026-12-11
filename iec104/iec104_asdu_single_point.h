@@ -36,28 +36,6 @@ typedef struct
     uint8_t  quality;
 } iec104_single_point_t;
 
-/** @brief CP56Time2a zaman etiketinin dogrulama durumu. */
-typedef enum
-{
-    IEC104_CP56TIME2A_VALID,
-    IEC104_CP56TIME2A_SOURCE_INVALID,
-    IEC104_CP56TIME2A_INVALID_FIELDS
-} iec104_cp56time2a_status_t;
-
-/** @brief CP56Time2a zaman etiketinin cozulmus alanlari. */
-typedef struct
-{
-    iec104_cp56time2a_status_t status;
-    uint16_t                  milliseconds;
-    uint8_t                   minute;
-    uint8_t                   hour;
-    uint8_t                   day;
-    uint8_t                   day_of_week;
-    uint8_t                   month;
-    uint8_t                   year;
-    bool                      summer_time;
-} iec104_cp56time2a_t;
-
 /** @brief M_SP_TB_1 nesnesindeki IOA, deger, kalite ve zaman etiketi. */
 typedef struct
 {

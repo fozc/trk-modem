@@ -51,7 +51,7 @@ void setUp(void)
 {
     tx_count      = 0U;
     is_tx_checked = false;
-    iec104_get_time_ms_IgnoreAndReturn(0U);
+    iec104_get_uptime_ms_IgnoreAndReturn(0U);
     iec104_send_frame_Stub(send_frame);
 }
 

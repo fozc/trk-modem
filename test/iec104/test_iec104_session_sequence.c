@@ -58,7 +58,7 @@ void setUp(void)
 {
     now_ms = 0U;
     iec104_send_frame_Stub(send_frame);
-    iec104_get_time_ms_Stub(get_time_ms);
+    iec104_get_uptime_ms_Stub(get_time_ms);
 }
 
 /* Testin vermedigi zorunlu ayarlar en kucuk gecerli degerle doldurulur ve oturum acilir. */

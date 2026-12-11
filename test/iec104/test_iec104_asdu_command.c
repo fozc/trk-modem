@@ -232,6 +232,39 @@ void test_parse_test_command_checks_ioa_and_layout(void)
 }
 
 /**
+ * @brief C_CS_NA_1 cozucusu IOA, boy ve zamani ayri sonuclarla dondurur.
+ * On kosul: 10 baytlik govde.
+ * Yontem:   Gecerli zaman, IV bitli zaman, IOA=1, eksik govde ve baska tip ile coz.
+ * Beklenen: OK/VALID, OK/SOURCE_INVALID, INVALID_IOA, INVALID_LENGTH ve INVALID_ARGUMENT.
+ * Kaynak:   Eski iec104.c: IOA 0 olmali; gecersiz zaman ret durumu degil, olumsuz ACT_CON nedenidir.
+ */
+void test_parse_clock_sync_separates_body_and_time_status(void)
+{
+    uint8_t asdu[16] = {
+        IEC104_ASDU_TYPE_C_CS_NA_1, 1U, 6U, 0U, 1U, 0U, 0U, 0U, 0U, 0x24U, 0x77U, 20U, 10U, 0xEFU, 3U, 26U
+    };
+    iec104_asdu_header_result_t header = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+    iec104_asdu_clock_sync_result_t result = iec104_asdu_parse_clock_sync(&header);
+
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, result.status);
+    TEST_ASSERT_EQUAL(IEC104_CP56TIME2A_VALID, result.time.status);
+    TEST_ASSERT_EQUAL_UINT16(30500U, result.time.milliseconds);
+    asdu[11] = (uint8_t)(20U | 0x80U);
+    header   = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+    result   = iec104_asdu_parse_clock_sync(&header);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, result.status);
+    TEST_ASSERT_EQUAL(IEC104_CP56TIME2A_SOURCE_INVALID, result.time.status);
+    asdu[6] = 1U;
+    header  = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_IOA, iec104_asdu_parse_clock_sync(&header).status);
+    header = iec104_frame_parse_asdu_header(asdu, sizeof(asdu) - 1U);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_LENGTH, iec104_asdu_parse_clock_sync(&header).status);
+    asdu[0] = IEC104_ASDU_TYPE_C_TS_TA_1;
+    header  = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_ARGUMENT, iec104_asdu_parse_clock_sync(&header).status);
+}
+
+/**
  * @brief Baslik oturumdan once, sorgu nesnesi oturumdan sonra cozulur.
  * On kosul: Aktarim STARTDT ile acilmis.
  * Yontem:   Ilk I cercevesini adim adim coz, ardindan QOI'si eksik bir I cercevesi ver.
@@ -249,7 +282,7 @@ void test_i_header_is_decoded_before_session_accepts_sequence(void)
     };
     iec104_session_t session = {0};
 
-    iec104_get_time_ms_IgnoreAndReturn(0U);
+    iec104_get_uptime_ms_IgnoreAndReturn(0U);
     iec104_send_frame_Stub(send_startdt_con);
     TEST_ASSERT_TRUE(iec104_session_open(&session, &session_config));
     iec104_apci_result_t apci = iec104_frame_parse_apci(startdt_act, sizeof(startdt_act));
@@ -305,7 +338,7 @@ void test_unknown_type_with_valid_header_advances_session_sequence(void)
     const uint8_t frame[] = {0x68U, 14U, 0U, 0U, 0U, 0U, 200U, 2U, 6U, 0U, 1U, 0U, 0U, 0U, 0U, 0U};
     iec104_session_t session = {0};
 
-    iec104_get_time_ms_IgnoreAndReturn(0U);
+    iec104_get_uptime_ms_IgnoreAndReturn(0U);
     iec104_send_frame_Stub(send_startdt_con);
     TEST_ASSERT_TRUE(iec104_session_open(&session, &session_config));
     iec104_apci_result_t apci = iec104_frame_parse_apci(startdt_act, sizeof(startdt_act));

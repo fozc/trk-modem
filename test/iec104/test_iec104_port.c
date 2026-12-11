@@ -38,5 +38,31 @@ void test_unimplemented_single_command_port_rejects_commands(void)
     TEST_ASSERT_FALSE(iec104_execute_single_command(100U, true));
 }
 
+/**
+ * @brief Port edilmemis saat islevi saati ayarlamaz.
+ * On kosul: Sablon port derlenir.
+ * Yontem:   Gecerli bir zamanla iec104_set_clock() cagir.
+ * Beklenen: false doner; kontrol katmani olumsuz ACT_CON gonderir.
+ * Kaynak:   iec104_port.h sozlesmesi.
+ */
+void test_unimplemented_clock_port_rejects_time(void)
+{
+    const iec104_cp56time2a_t time = { .status = IEC104_CP56TIME2A_VALID, .day = 1U, .month = 1U, .year = 26U };
+
+    TEST_ASSERT_FALSE(iec104_set_clock(&time));
+}
+
+/**
+ * @brief Port edilmemis RTC okumasi gecersiz kaynak zamani dondurur.
+ * On kosul: Sablon port derlenir.
+ * Yontem:   iec104_get_clock() cagir.
+ * Beklenen: status SOURCE_INVALID; kodlayici bu zamani IV=1 ile yazar.
+ * Kaynak:   iec104_port.h sozlesmesi.
+ */
+void test_unimplemented_clock_read_returns_invalid_source(void)
+{
+    TEST_ASSERT_EQUAL(IEC104_CP56TIME2A_SOURCE_INVALID, iec104_get_clock().status);
+}
+
 /*** end of file ***/
 

@@ -20,7 +20,7 @@ bool iec104_send_frame(void *tx_context, const uint8_t *frame, size_t frame_len)
 }
 
 /* Bu govde port edilirken monoton milisaniye sayacina baglanir. */
-uint32_t iec104_get_time_ms(void)
+uint32_t iec104_get_uptime_ms(void)
 {
     return 0U;
 }
@@ -38,6 +38,22 @@ bool iec104_execute_single_command(uint32_t ioa, bool value)
 {
     (void)ioa;
     (void)value;
+
+    return false;
+}
+
+/* Bu govde port edilirken urunun RTC okumasina (cp56time2a_now ile ayni kaynak) baglanir. */
+iec104_cp56time2a_t iec104_get_clock(void)
+{
+    iec104_cp56time2a_t time = { .status = IEC104_CP56TIME2A_SOURCE_INVALID };
+
+    return time;
+}
+
+/* Bu govde port edilirken urunun RTC esitleme islevine (rtc_sync_with_source) baglanir. */
+bool iec104_set_clock(const iec104_cp56time2a_t *time)
+{
+    (void)time;
 
     return false;
 }

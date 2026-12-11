@@ -82,7 +82,7 @@ void setUp(void)
     memset(&rx, 0, sizeof(rx));
     transport.is_writable = true;
     iec104_send_frame_Stub(send_frame);
-    iec104_get_time_ms_Stub(get_time_ms);
+    iec104_get_uptime_ms_Stub(get_time_ms);
 }
 
 /* Bos olay gonderimi, sira testi icin pencereyi doldurur. t3 kapali, w yuksek tutulur. */

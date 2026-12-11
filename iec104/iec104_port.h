@@ -11,6 +11,8 @@
 #ifndef IEC104_PORT_H
 #define IEC104_PORT_H
 
+#include "iec104_frame.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -26,11 +28,12 @@
 bool iec104_send_frame(void *tx_context, const uint8_t *frame, size_t frame_len);
 
 /**
- * @brief Protokol zamanlayicilari icin monoton milisaniye sayacini okur.
- * @return 32 bitlik milisaniye sayaci. UINT32_MAX sonrasinda sifira doner.
- * @note Islevi uygulamanin portu saglar. Saat ayarlari sayaci etkilemez.
+ * @brief Acilistan beri gecen sureyi monoton milisaniye sayaci olarak okur (uptime).
+ * @return 32 bitlik milisaniye sayaci. UINT32_MAX sonrasinda (yaklasik 49,7 gun) sifira doner.
+ * @note Yalniz t1/t2/t3, SBO suresi gibi gecen sure olcumleri icindir; tarih-saat yerine kullanilmaz.
+ *       Islevi uygulamanin portu saglar. RTC ayarlari sayaci etkilemez.
  */
-uint32_t iec104_get_time_ms(void);
+uint32_t iec104_get_uptime_ms(void);
 
 /**
  * @brief IOA'nin bu istasyonda tek komut (C_SC_NA_1) olarak tanimli ve su an izinli olup olmadigini sorar.
@@ -53,6 +56,27 @@ bool iec104_is_single_command_supported(uint32_t ioa);
  * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
  */
 bool iec104_execute_single_command(uint32_t ioa, bool value);
+
+/**
+ * @brief RTC'den guncel tarih-saati CP56Time2a alanlari olarak okur. Bu islevi uygulamanin portu saglar.
+ * @return Guncel zaman. RTC ayarlanmamis veya gecersizse status SOURCE_INVALID olur; bu durumda kodlayici
+ *         zaman etiketini IV=1 ile yazar.
+ * @note Zaman etiketli izleme verisi (ornegin M_SP_TB_1) ve sorgu yanitlari icindir. Gecen sure olcumu
+ *       icin iec104_get_uptime_ms() kullanilir.
+ * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
+ */
+iec104_cp56time2a_t iec104_get_clock(void);
+
+/**
+ * @brief Saati C_CS_NA_1 ile gelen zamana ayarlar. Bu islevi uygulamanin portu saglar.
+ * @param[in] time Takvim olarak dogrulanmis zaman; status her zaman VALID'dir.
+ * @return true saat ayarlandi, olumlu ACT_CON gider. false ise olumsuz ACT_CON gider.
+ * @note IV=1 veya hatali takvim alaninda kontrol katmani bu islevi cagirmaz. Urun kurallari (ornegin
+ *       2026 alt siniri) ve son esitleme kaydi uygulamaya aittir.
+ * @note Yanit istekteki govdeyi aynen tasir; uygulamanin yanittaki zamani degistirmesi ertelenmistir.
+ * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
+ */
+bool iec104_set_clock(const iec104_cp56time2a_t *time);
 
 #endif /* IEC104_PORT_H */
 

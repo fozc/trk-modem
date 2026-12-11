@@ -26,6 +26,16 @@
 #define VSQ_SEQUENCE_BIT   0x80U
 #define CA_LOW_BYTE_MASK   0xFFU
 
+/* CP56Time2a: ms[0..1], IV[2] bit 7, SU[3] bit 7, haftanin gunu[4] bit 5..7. */
+#define CP56TIME2A_IV_BIT        0x80U
+#define CP56TIME2A_SU_BIT        0x80U
+#define CP56TIME2A_MINUTE_MASK   0x3FU
+#define CP56TIME2A_HOUR_MASK     0x1FU
+#define CP56TIME2A_DAY_MASK      0x1FU
+#define CP56TIME2A_WEEKDAY_POS   5U
+#define CP56TIME2A_MONTH_MASK    0x0FU
+#define CP56TIME2A_YEAR_MASK     0x7FU
+
 /* Baslangic baytini RX dogrular. Cozulen kontrol alanini oturum isler. */
 iec104_apci_result_t iec104_frame_parse_apci(const uint8_t *apdu, size_t apdu_len)
 {
@@ -256,6 +266,73 @@ bool iec104_frame_build_asdu(const iec104_asdu_header_result_t *header, uint8_t 
           (unsigned int)header->cause, (unsigned int)header->is_negative, (unsigned int)total_len);
 
     return true;
+}
+
+iec104_cp56time2a_t iec104_frame_parse_cp56time2a(const uint8_t *data)
+{
+    /* Ilk iki bayt dakika icindeki milisaniyeyi, kalan baytlar takvim alanlarini tasir. */
+    iec104_cp56time2a_t timestamp = {
+        .status       = IEC104_CP56TIME2A_VALID,
+        .milliseconds = (uint16_t)((uint32_t)data[0] | ((uint32_t)data[1] << 8U)),
+        .minute       = data[2] & CP56TIME2A_MINUTE_MASK,
+        .hour         = data[3] & CP56TIME2A_HOUR_MASK,
+        .day          = data[4] & CP56TIME2A_DAY_MASK,
+        .day_of_week  = data[4] >> CP56TIME2A_WEEKDAY_POS,
+        .month        = data[5] & CP56TIME2A_MONTH_MASK,
+        .year         = data[6] & CP56TIME2A_YEAR_MASK,
+        .summer_time  = (data[3] & CP56TIME2A_SU_BIT) != 0U
+    };
+
+    /* Kaynak saati gecersizse takvim alanlari sifir olarak gelebilir. */
+    if ((data[2] & CP56TIME2A_IV_BIT) != 0U) {
+        timestamp.status = IEC104_CP56TIME2A_SOURCE_INVALID;
+    } else if (!iec104_frame_is_cp56time2a_valid(&timestamp)) {
+        timestamp.status = IEC104_CP56TIME2A_INVALID_FIELDS;
+    } else {
+        /* Zaman gecerli. */
+    }
+
+    return timestamp;
+}
+
+bool iec104_frame_is_cp56time2a_valid(const iec104_cp56time2a_t *timestamp)
+{
+    static const uint8_t month_days[] = {31U, 28U, 31U, 30U, 31U, 30U, 31U, 31U, 30U, 31U, 30U, 31U};
+
+    if ((timestamp->milliseconds > 59999U) || (timestamp->minute > 59U) || (timestamp->hour > 23U) ||
+        (timestamp->day == 0U) || (timestamp->day_of_week > 7U) || (timestamp->month == 0U) ||
+        (timestamp->month > 12U) || (timestamp->year > 99U))
+    {
+        return false;
+    }
+
+    /* Artik gun kontrolunde, mevcut takvim kodundaki 2000-2099 yorumu kullanilir. */
+    uint8_t days = month_days[timestamp->month - 1U];
+    if ((timestamp->month == 2U) && ((timestamp->year % 4U) == 0U)) {
+        days++;
+    }
+
+    return timestamp->day <= days;
+}
+
+void iec104_frame_write_cp56time2a(const iec104_cp56time2a_t *timestamp, uint8_t *data)
+{
+    /* Gecersiz kaynak saati eski urunle ayni bicimde yazilir: alanlar sifir, IV=1, SU=0. */
+    if (timestamp->status == IEC104_CP56TIME2A_SOURCE_INVALID)
+    {
+        (void)memset(data, 0, IEC104_CP56TIME2A_LEN);
+        data[2] = CP56TIME2A_IV_BIT;
+
+        return;
+    }
+
+    data[0] = (uint8_t)(timestamp->milliseconds & 0xFFU);
+    data[1] = (uint8_t)(timestamp->milliseconds >> 8U);
+    data[2] = timestamp->minute;
+    data[3] = (uint8_t)(timestamp->hour | (timestamp->summer_time ? CP56TIME2A_SU_BIT : 0U));
+    data[4] = (uint8_t)(timestamp->day | (uint8_t)(timestamp->day_of_week << CP56TIME2A_WEEKDAY_POS));
+    data[5] = timestamp->month;
+    data[6] = timestamp->year;
 }
 
 /*** end of file ***/

@@ -39,19 +39,19 @@ flowchart LR
     REPLY --> TX
     POLL --> TX[iec104_send_frame]
     SEND --> TX
-    CLOCK[iec104_get_time_ms] --> SESSION
+    CLOCK[iec104_get_uptime_ms] --> SESSION
     CLOCK --> POLL
 ```
 
 | Blok | Sorumluluk | Sahip olduğu veri |
 |---|---|---|
 | [RTU alım girişi](iec104_rx.c) | TCP parçalarını birleştirip APDU sınırını bulur (`receive_frame`). Çağrı başına en fazla bir APDU'yu APCI, oturum ve tip adımlarından geçirir ve alım sonucunu döndürür. | Çağıranın `iec104_rx_t` nesnesindeki APDU tamponu ve alım durumu, oturum nesnesi. |
-| [Çerçeve](iec104_frame.c) | APDU tel sabitlerini ve üç baytlık IOA okumasını tanımlar. I, S ve U biçimlerini doğrular, sıra alanlarını veya komutu çözer. I çerçevesindeki ASDU başlığını çözer ve gövdeyi işaret eder. Verilen başlık alanlarını ve gövdeyi yanıt ASDU'su olarak kodlar (`iec104_frame_build_asdu`). | APCI ve başlık sonucu çağırana döner. Gövde RX tamponunda kalır. Kodlanan ASDU çağıranın tamponuna yazılır. |
+| [Çerçeve](iec104_frame.c) | APDU tel sabitlerini, üç baytlık IOA okumasını ve CP56Time2a çözme, doğrulama ve yazma işlevlerini tanımlar; takvim kuralı tek yerdedir. I, S ve U biçimlerini doğrular, sıra alanlarını veya komutu çözer. I çerçevesindeki ASDU başlığını çözer ve gövdeyi işaret eder. Verilen başlık alanlarını ve gövdeyi yanıt ASDU'su olarak kodlar (`iec104_frame_build_asdu`). | APCI ve başlık sonucu çağırana döner. Gövde RX tamponunda kalır. Kodlanan ASDU çağıranın tamponuna yazılır. |
 | [Oturum](iec104_session.c) | Veri aktarım durumunu, sıra numaralarını, bekleyen yanıtları ve zaman aşımını yönetir. Gönderilemeyen komut yanıtını tek yanıt yuvasında tutar. | Oturum durumu, tek yanıt yuvası (en fazla 249 bayt) ve uygulamanın ayırdığı gönderim zamanı dizisi. |
 | [Komut nesneleri](iec104_asdu_command.c) | Komut Type ID listesini ve oturumdan önceki komut başlığı denetimini tutar. `C_IC_NA_1` için IOA ve QOI, `C_SC_NA_1` için IOA ve SCO alanlarını çözer. | Sonuçlar değer olarak çağırana döner. |
 | [Kontrol](iec104_control.c) | Alım sonucundaki komutta ret sırasını (3.1) uygular. İlk `switch` her tipin ret alanlarını (gövde durumu, genel adres izni) doldurur, ortak zincir tek yerde kalır, ikinci `switch` denetimden geçen komutu tipine göre işler. Yeni komut tipi iki `switch`'e birer `case` ekler; IOA'sını uygulamaya soran bir tip ayrıca `is_ioa_supported()` içine `case` ekler (varsayılan `true`, yani yalnız çözücünün `INVALID_IOA` sonucu denetlenir). Tip ayrımı alım sonucundaki `asdu_type` (Type ID) ile yapılır. Tek komutta QU, SBO ve uygulama çağrısı adımlarını yürütür, yanıtı kodlayıp oturuma verir (3.5). Kabul edilen `STOPDT_ACT` ile SBO seçimlerini temizler. `C_IC_NA_1` için yalnız ortak denetimleri yapar ve sorgu isteğini uygulamaya verir. `C_TS_TA_1` için ortak denetimlerden sonra isteğin kopyasını olumlu `ACT_CON` olarak gönderir (3.7). | İstasyon adresi, SBO ayarı ve IOA'ya göre tutulan iki yerlik SBO seçim tablosu. IOA'nın neye karşılık geldiğini bilmez. |
-| [Tek nokta bilgisi](iec104_asdu_single_point.c) | `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kaliteyi; zamanlı tip için CP56Time2a etiketini çözer ve aynı alanlardan ASDU kodlar (3.6). Takvim doğrulaması çözücü ve kodlayıcıda ortaktır. | Çözülen noktalar çağıranın dizisine, kodlanan ASDU çağıranın tamponuna yazılır. |
-| [Port](iec104_port.h) | TX'i, monoton zamanı ve tek komutları platforma bağlar. Tek komut IOA'sının röle, dijital çıkış veya başka bir işlem olduğuna uygulama karar verir. Alınan TCP baytlarını uygulama doğrudan `iec104_rx_process()` işlevine verir. | Platform tamponları ve saat kaynağı uygulamaya aittir. |
+| [Tek nokta bilgisi](iec104_asdu_single_point.c) | `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kaliteyi; zamanlı tip için CP56Time2a etiketini çözer ve aynı alanlardan ASDU kodlar (3.6). CP56Time2a işlevleri çerçeve modülünden kullanılır. | Çözülen noktalar çağıranın dizisine, kodlanan ASDU çağıranın tamponuna yazılır. |
+| [Port](iec104_port.h) | TX'i, açılıştan beri geçen süreyi (`iec104_get_uptime_ms`), RTC tarih-saatini (`iec104_get_clock`), tek komutları ve saat ayarını (`iec104_set_clock`) platforma bağlar. Tek komut IOA'sının röle, dijital çıkış veya başka bir işlem olduğuna uygulama karar verir. Alınan TCP baytlarını uygulama doğrudan `iec104_rx_process()` işlevine verir. | Platform tamponları ve saat kaynağı uygulamaya aittir. |
 
 Çağıran, `iec104_rx_process()` sonucunu okuduktan sonra aynı TCP parçasında `data + consumed` konumundan devam eder. `consumed` sıfırsa ya da oturum `CLOSED` ise ilerlemeyi bırakır. Eksik APDU sonraki TCP parçasından tamamlanır. `M_SP_NA_1` ve `M_SP_TB_1` çözücüleri ve kodlayıcıları alım akışından bağımsız arayüzlerdir. [Alım girişi testleri](../test/iec104/test_iec104_rx.c)
 
@@ -358,6 +358,17 @@ Gövde IOA[3], TSC[2] ve CP56Time2a[7] olmak üzere 12 bayttır; APDU uzunluk al
 | Yanıt | İsteğin kopyası `COT=7` ile gönderilir; IOA, TSC ve yedi zaman baytı aynen döner. Zaman alanları doğrulanmaz, saat ayarlanmaz, `ACT_TERM` gönderilmez. |
 | Uygulama | Uygulama komut portu çağrılmaz; yanıt TX portundan gider. Sonuç `REPLIED` veya `REPLY_FAILED` olur. Gönderilemeyen yanıt tek yanıt yuvasında bekler (5.1). |
 
+### 3.8 Saat senkronu (C_CS_NA_1)
+
+Gövde IOA[3] ve CP56Time2a[7] olmak üzere 10 bayttır. [Komut çözücüsü](iec104_asdu_command.c) · [Port sözleşmesi](iec104_port.h) · [Kontrol testleri](../test/iec104/test_iec104_control.c)
+
+| Konu | Kural |
+|---|---|
+| Ret | Ortak sıra uygulanır. Genel adres (65535) kabul edilir ve yanıtta istasyon adresi kullanılır. `COT != ACT` (SPONT dahil) `45`, kısa veya uzun gövde `44`, `IOA != 0` `47` alır; bu durumlarda saat ayarlanmaz. |
+| Zaman | Zaman ret durumu değildir. IV=1 veya hatalı takvim alanında saat portu çağrılmaz ve olumsuz `ACT_CON` gider. |
+| Uygulama | Geçerli zaman `iec104_set_clock()` ile verilir. `true` olumlu, `false` olumsuz `ACT_CON` üretir. Ürün kuralları (örneğin 2026 alt sınırı) ve son eşitleme kaydı uygulamaya aittir. |
+| Yanıt | Olumlu ve olumsuz `ACT_CON` istekteki gövdeyi aynen taşır; yalnız COT, P/N ve gerekirse CA değişir. `ACT_TERM` yoktur. Uygulamanın yanıttaki zamanı değiştirmesi ertelenmiştir (lib60870 tablosu). |
+
 ## 4. Oturum ve U çerçeveleri
 
 ```mermaid
@@ -524,7 +535,7 @@ sequenceDiagram
 
 Yeni kütüphanede `REPLY_TIMEOUT`, eski üründeki bekleyen komut yanıtı sınıfına ek olarak, TX’e verilemeyen yerel U yanıtlarını ve S onayını kapsar. `REPLY_OVERLOAD` (5.1) eski ürünle aynı anlamda eklendi. `INIT_TIMEOUT` ve `RX_OVERFLOW` eski üründeki diğer kapanış nedenleridir. [Eski zaman aşımı yolları](../Application/libiec104/iec104.c) · [Ürün olay kodları](../Application/iec104_process.c)
 
-Saat ölçümü `iec104_get_time_ms()` ile yapılır. Geçen süre işaretsiz milisaniye farkıyla hesaplanır, böylece 32 bit saatin sıfıra dönmesi zamanlayıcıyı yeniden başlatmaz. [t3 ve TESTFR sınır testleri](../test/iec104/test_iec104_session_sequence.c)
+Saat ölçümü `iec104_get_uptime_ms()` ile yapılır. Geçen süre işaretsiz milisaniye farkıyla hesaplanır, böylece 32 bit saatin sıfıra dönmesi zamanlayıcıyı yeniden başlatmaz. [t3 ve TESTFR sınır testleri](../test/iec104/test_iec104_session_sequence.c)
 
 ## 7. Port ve bağlantı yaşam döngüsü
 
@@ -535,7 +546,7 @@ sequenceDiagram
     participant P as Port
     A->>O: Yeni TCP için iec104_session_open
     alt Yapılandırma geçerli
-        O->>P: iec104_get_time_ms
+        O->>P: iec104_get_uptime_ms
         P-->>O: Monoton milisaniye
         O-->>A: true
     else Yapılandırma hatalı
@@ -553,9 +564,11 @@ sequenceDiagram
 - Açılış `false` döndürürse oturum `CLOSED` olur ve uygulama alımı başlatmamalıdır. Önceki kapanış nedeni ve sayaçlar okunabilir kalır.
 - Aynı oturum tek yürütme bağlamından kullanılmalıdır. Port işlevleri beklemeden dönmeli ve aynı oturuma çağrı içinden yeniden girilmemelidir.
 - TX portu bütün APDU’yu kabul ettiğinde `true`, sıfır bayt kabul ettiğinde `false` döndürmelidir. Gönderim tamponu çağrı süresince geçerlidir. Karşı tarafın protokol onayı §5’te işlenir.
-- Zaman portu duvar saati ayarlarından bağımsız monoton milisaniye döndürmelidir.
+- `iec104_get_uptime_ms()` RTC ayarlarından bağımsız, açılıştan beri geçen monoton milisaniyeyi döndürmelidir; yalnız geçen süre (t1, t2, t3, SBO süresi) için kullanılır. Tarih-saat `iec104_get_clock()` ile RTC'den okunur; RTC geçersizse `SOURCE_INVALID` döner ve zaman etiketi IV=1 ile yazılır.
 - Tek komut portu (`iec104_execute_single_command`) beklemeden dönmeli ve `true` ile yalnız komutun kabul edildiğini bildirmelidir. IOA'ya göre röle, dijital çıkış veya başka bir işlem seçilir.
+- Saat portu (`iec104_set_clock`) beklemeden dönmeli ve yalnız takvim olarak geçerli zamanla çağrılır. `true` saatin ayarlandığını bildirir.
 - Uygulama, yeni TCP bağlantısında `iec104_control_reset()` çağırmalıdır. Kontrol ayarları `iec104_control_init()` ile verilir; başarısız init sonrasında kontrol hiçbir komutu işlemez.
+- **Entegrasyonda yapılacak (saat):** `iec104_set_clock()`, eski `apply_clock_time()` gibi zamanı `rtc_t` yapısına çevirip `rtc_sync_with_source(..., RTC_SOURCE_IEC104)` çağırmalıdır. 2026 alt sınırı ve son eşitleme kaydı bu işlevde kalır.
 - **Entegrasyonda yapılacak:** `iec104_is_single_command_supported()`, röle IOA'larını tanımalı ve eski üründeki röle ve DIN IOA çakışma denetimini (`configured_ioa_overlaps`) tek bir uygulama girişinden çağırmalıdır. Çakışma varsa iki röle IOA'sı için de `false` döner. Gerçek bir DIN çakışmasının portu `false` döndürdüğü ürün tarafında ayrıca sınanmalıdır. Eski ürünün `sbo_execute_timeout = 0 → 60 s` dönüşümü uygulamada yapılır. Zaman etiketi RTC'den uygulamada üretilir ve `iec104_cp56time2a_t` yapısına çevrilir; RTC geçerli değilse durum `SOURCE_INVALID` verilir. Eski `cp56time2a.c` modülü `bsp.h` ve RTC'ye bağlı olduğu için kütüphaneye alınmaz.
 
 Şablon TX ve iki tek komut işlevi için `false`, zaman için `0` döndürür. Ürün portu bu gövdeleri doldurur. [Port sözleşmesi](iec104_port.h) · [Port şablonu](iec104_port.c)
@@ -587,6 +600,8 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | `C_SC_NA_1`, `COT=8` (`DEACT`) | Uygulamaya bırakılır. | `COT=45` ile reddedilir. | **Ertelenmiş özellik.** Seçim iptali gerekirse `DEACT_CON` ile birlikte eklenebilir. |
 | İzleme ASDU'sunda SQ ve zaman | `M_SP_NA_1` ve `M_SP_TB_1` nesnelerini SQ'ya göre yazar; SQ=1'de yalnız ilk IOA yazılır, zamanlı tipte her noktanın zamanı ayrı taşınır. Zaman alanlarını kodlarken denetlemez. [Bilgi nesnesi kodlayıcıları](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs101/cs101_information_objects.c) | SQ=1 kodlaması eklendi (eski ürün yalnız SQ=0 gönderiyordu). Hatalı takvim alanı ve kalite alt bitleri reddedilir. | Referanstaki SQ=1 desteği alınır; alan denetiminde sıkı davranış korunur. |
 | `C_TS_TA_1` ret sırası | Genel adresi ilk CA filtresinden geçirir; hatalı COT'u `handleASDU()` içindeki erken denetimde `45` ile reddeder. Tip işleyicisinde IOA'yı COT'tan önce denetler. [Erken COT denetimi](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c) | Eski ürünün ortak sırası korunur: `CA=65535` ve hatalı COT birlikte gelirse `46` döner. CA geçerliyken COT ve IOA birlikte hatalıysa iki uygulama da `45` döner. | Eski ürünün sırası korunur. |
+| `C_CS_NA_1` geçersiz zaman | Zamanı doğrulamadan `clockSyncHandler` işlevine verir. [Saat senkronu işleyicisi](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c) | IV=1 veya hatalı takvim alanında port çağrılmaz, olumsuz `ACT_CON` gider. | Eski ürünün sıkı denetimi korunur. |
+| `C_CS_NA_1` yanıttaki zaman | İşleyici zamanı değiştirebilir; olumlu yanıt değiştirilmiş zamanı taşır. | **Ertelendi:** yanıt istekteki gövdeyi aynen taşır (eski ürünle aynı), port `const` zaman alır. Üründe bu ihtiyaç yok; her yanıtta yeniden kodlama ayrılmış bitleri değiştirebilir. | Gerekirse ayrı API kararı olarak ele alınır. |
 | Uyumlu davranışlar | `N(S)` / `N(R)` hatası ve aktarım başlamadan gelen I çerçevesi bağlantıyı kapatır. Bilinmeyen tip `COT=44`, bilinmeyen CA `COT=46`, genel sorguda `IOA != 0` ise `COT=47` ile reddedilir. [Sunucu kaynağı](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c) | Aynı kapanış kuralları ve COT kararları geçerlidir. | Mevcut sıra, aktarım durumu ve adres denetimleri korunur. [Oturum kodu](iec104_session.c) · [Eski ürünün COT kararları](../Application/libiec104/iec104.c) |
 
 **Sonraki adımlar için kurallar:**
@@ -619,3 +634,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.18 | İzleme kodlayıcıları: `iec104_asdu_build_single_points()` ve `iec104_asdu_build_timed_single_points()` eklendi (3.6). SQ=1 desteği, sabit geçersiz zaman etiketi, ortak CP56Time2a doğrulaması. COT enum'una `SPONTANEOUS` (3) ve `INTERROGATED_STATION` (20) eklendi. |
 | 2026-12-11 | 0.19 | Kontrol katmanında ret zinciri tip bazında `switch` ile düzenlendi; davranış ve yanıt baytları değişmedi. Alım sonucundaki `asdu_kind` yerine Type ID taşıyan `asdu_type` geldi. `iec104_asdu_type_t` eski ürünün `iec104_data_types.h` listesinden alındı ve `iec104_command_type_t` ile `M_SP_*_TYPE_ID` sabitlerinin yerini aldı. `NONE` tel aralığının dışında (256) tutulur; böylece telden gelen Type ID 0 da `COT=44` alır. Fonksiyon uzunluk sınırı 150 satıra çıkarıldı. İşaretçilerde `_ptr` soneki kullanılabilir (CS-7.1 revizyonu): alımda `data_ptr`, tek nokta çözücülerinde `payload_ptr`. |
 | 2026-12-11 | 0.20 | `C_TS_TA_1` eklendi (3.7): `iec104_asdu_parse_test_command()`, alım sonucunda `test_command` üyesi ve kontrolde ortak ret sırasından sonra istekteki gövdeyi aynen döndüren olumlu `ACT_CON`. lib60870 ile genel adres ve COT sırası farkı tabloya yazıldı. |
+| 2026-12-11 | 0.21 | `C_CS_NA_1` eklendi (3.8): `iec104_asdu_parse_clock_sync()`, alım sonucunda `clock_sync` üyesi, `iec104_set_clock()` portu ve P/N sonucu. Geçersiz zamanda port çağrılmaz. CP56Time2a tipi ve işlevleri çerçeve modülüne taşındı. Yanıttaki zamanın uygulamaca değiştirilmesi ertelendi. `iec104_get_time_ms()` adı `iec104_get_uptime_ms()` oldu; RTC'den tarih-saat okuyan `iec104_get_clock()` portu eklendi. |

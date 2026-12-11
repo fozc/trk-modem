@@ -16,6 +16,7 @@
 
 /* Tipe gore govde boylari: IOA[3] ve tipe ozel alanlar. */
 #define C_TS_TA_1_BODY_LEN       12U
+#define CLOCK_SYNC_BODY_LEN      (IEC104_IOA_LEN + IEC104_CP56TIME2A_LEN)
 #define INTERROGATION_BODY_LEN   4U
 #define SINGLE_COMMAND_BODY_LEN  4U
 
@@ -172,6 +173,44 @@ iec104_asdu_test_command_result_t iec104_asdu_parse_test_command(const iec104_as
 
     result.status = IEC104_ASDU_COMMAND_OK;
     CSLOG("IEC104 C_TS_TA_1: Test komutu cozuldu, IOA=0\r\n");
+
+    return result;
+}
+
+iec104_asdu_clock_sync_result_t iec104_asdu_parse_clock_sync(const iec104_asdu_header_result_t *header)
+{
+    iec104_asdu_clock_sync_result_t result = { .status = IEC104_ASDU_COMMAND_INVALID_ARGUMENT };
+
+    if (!is_single_object_of_type(header, IEC104_ASDU_TYPE_C_CS_NA_1)) {
+        return result;
+    }
+
+    if (header->payload_len != CLOCK_SYNC_BODY_LEN)
+    {
+        result.status = IEC104_ASDU_COMMAND_INVALID_LENGTH;
+        CSLOG_WARN("IEC104 C_CS_NA_1: Govde boyu gecersiz, 10 bayt bekleniyor\r\n");
+
+        return result;
+    }
+
+    /* Govde: IOA[3], CP56Time2a[7]. */
+    result.ioa = iec104_frame_read_ioa(header->payload);
+
+    if (result.ioa != 0U)
+    {
+        result.status = IEC104_ASDU_COMMAND_INVALID_IOA;
+        CSLOG_WARN("IEC104 C_CS_NA_1: IOA sifir olmali, gelen=0x%06lX\r\n", (unsigned long)result.ioa);
+
+        return result;
+    }
+
+    result.status = IEC104_ASDU_COMMAND_OK;
+    result.time   = iec104_frame_parse_cp56time2a(&header->payload[IEC104_IOA_LEN]);
+    CSLOG("IEC104 C_CS_NA_1: %02u.%02u.%02u %02u:%02u:%02u.%03u zaman durumu=%u\r\n",
+          (unsigned int)result.time.day, (unsigned int)result.time.month, (unsigned int)result.time.year,
+          (unsigned int)result.time.hour, (unsigned int)result.time.minute,
+          (unsigned int)(result.time.milliseconds / 1000U), (unsigned int)(result.time.milliseconds % 1000U),
+          (unsigned int)result.time.status);
 
     return result;
 }

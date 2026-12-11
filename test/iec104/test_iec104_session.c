@@ -55,7 +55,7 @@ static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len,
 void setUp(void)
 {
     iec104_send_frame_Stub(send_frame);
-    iec104_get_time_ms_IgnoreAndReturn(0U);
+    iec104_get_uptime_ms_IgnoreAndReturn(0U);
 }
 
 static void open_session(iec104_session_t *session, transport_t *transport)

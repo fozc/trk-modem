@@ -18,9 +18,6 @@
 #define SIQ_LEN            1U
 #define SIQ_VALUE_BIT      0x01U
 #define SIQ_QUALITY_MASK   0xF0U
-#define CP56TIME2A_LEN      7U
-#define CP56TIME2A_IV_BIT   0x80U
-#define CP56TIME2A_SU_BIT   0x80U
 #define MAX_OBJECT_COUNT    127U
 #define MAX_BODY_LEN        (IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN)
 
@@ -78,77 +75,6 @@ static iec104_asdu_single_point_status_t validate_single_points(const iec104_asd
     }
 
     return IEC104_ASDU_SINGLE_POINT_OK;
-}
-
-/* Takvim alanlarini dogrular; cozucu ve kodlayici ayni kurali kullanir. */
-static bool are_cp56time2a_fields_valid(const iec104_cp56time2a_t *timestamp)
-{
-    static const uint8_t month_days[] = {31U, 28U, 31U, 30U, 31U, 30U, 31U, 31U, 30U, 31U, 30U, 31U};
-
-    if ((timestamp->milliseconds > 59999U) || (timestamp->minute > 59U) || (timestamp->hour > 23U) ||
-        (timestamp->day == 0U) || (timestamp->day_of_week > 7U) || (timestamp->month == 0U) ||
-        (timestamp->month > 12U) || (timestamp->year > 99U))
-    {
-        return false;
-    }
-
-    /* Artik gun kontrolunde, mevcut takvim kodundaki 2000-2099 yorumu kullanilir. */
-    uint8_t days = month_days[timestamp->month - 1U];
-    if ((timestamp->month == 2U) && ((timestamp->year % 4U) == 0U)) {
-        days++;
-    }
-
-    return timestamp->day <= days;
-}
-
-static iec104_cp56time2a_t parse_cp56time2a(const uint8_t data[CP56TIME2A_LEN])
-{
-    /* Ilk iki bayt dakika icindeki milisaniyeyi, kalan baytlar takvim alanlarini tasir. */
-    iec104_cp56time2a_t timestamp = {
-        .status       = IEC104_CP56TIME2A_VALID,
-        .milliseconds = (uint16_t)((uint32_t)data[0] | ((uint32_t)data[1] << 8U)),
-        .minute       = data[2] & 0x3FU,
-        .hour         = data[3] & 0x1FU,
-        .day          = data[4] & 0x1FU,
-        .day_of_week  = data[4] >> 5U,
-        .month        = data[5] & 0x0FU,
-        .year         = data[6] & 0x7FU,
-        .summer_time  = (data[3] & CP56TIME2A_SU_BIT) != 0U
-    };
-
-    /* Kaynak saati gecersizse takvim alanlari sifir olarak gelebilir. */
-    if ((data[2] & CP56TIME2A_IV_BIT) != 0U) {
-        timestamp.status = IEC104_CP56TIME2A_SOURCE_INVALID;
-    } else if (!are_cp56time2a_fields_valid(&timestamp)) {
-        timestamp.status = IEC104_CP56TIME2A_INVALID_FIELDS;
-    } else {
-        /* Zaman gecerli. */
-    }
-
-    return timestamp;
-}
-
-/* Gecersiz kaynak saati eski urunle ayni bicimde yazilir: alanlar sifir, IV=1, SU=0. */
-static void encode_cp56time2a(const iec104_cp56time2a_t *timestamp, uint8_t data[CP56TIME2A_LEN])
-{
-    if (timestamp->status == IEC104_CP56TIME2A_SOURCE_INVALID)
-    {
-        for (size_t i = 0U; i < CP56TIME2A_LEN; i++) {
-            data[i] = 0U;
-        }
-
-        data[2] = CP56TIME2A_IV_BIT;
-
-        return;
-    }
-
-    data[0] = (uint8_t)(timestamp->milliseconds & 0xFFU);
-    data[1] = (uint8_t)(timestamp->milliseconds >> 8U);
-    data[2] = timestamp->minute;
-    data[3] = (uint8_t)(timestamp->hour | (timestamp->summer_time ? CP56TIME2A_SU_BIT : 0U));
-    data[4] = (uint8_t)(timestamp->day | (uint8_t)(timestamp->day_of_week << 5U));
-    data[5] = timestamp->month;
-    data[6] = timestamp->year;
 }
 
 static void write_ioa(uint8_t *bytes, uint32_t ioa)
@@ -241,7 +167,7 @@ iec104_asdu_single_point_status_t iec104_asdu_parse_timed_single_points(const ie
     uint32_t first_ioa = 0U;
     iec104_asdu_single_point_status_t status = validate_single_points(header, point_capacity,
                                                                     IEC104_ASDU_TYPE_M_SP_TB_1,
-                                                                    SIQ_LEN + CP56TIME2A_LEN, &first_ioa);
+                                                                    SIQ_LEN + IEC104_CP56TIME2A_LEN, &first_ioa);
     if (status != IEC104_ASDU_SINGLE_POINT_OK) {
         return status;
     }
@@ -262,8 +188,8 @@ iec104_asdu_single_point_status_t iec104_asdu_parse_timed_single_points(const ie
 
         /* SQ yalniz IOA'yi etkiler. Her SIQ'dan sonra o noktaya ait zaman etiketi gelir. */
         uint8_t siq = *payload_ptr++;
-        iec104_cp56time2a_t timestamp = parse_cp56time2a(payload_ptr);
-        payload_ptr += CP56TIME2A_LEN;
+        iec104_cp56time2a_t timestamp = iec104_frame_parse_cp56time2a(payload_ptr);
+        payload_ptr += IEC104_CP56TIME2A_LEN;
 
         points[point_index].ioa       = ioa;
         points[point_index].value     = (siq & SIQ_VALUE_BIT) != 0U;
@@ -350,7 +276,7 @@ size_t iec104_asdu_build_timed_single_points(const iec104_asdu_header_result_t *
         const iec104_cp56time2a_t *timestamp = &points[point_index].timestamp;
         bool is_time_encodable = (timestamp->status == IEC104_CP56TIME2A_SOURCE_INVALID) ||
                                  ((timestamp->status == IEC104_CP56TIME2A_VALID) &&
-                                  are_cp56time2a_fields_valid(timestamp));
+                                  iec104_frame_is_cp56time2a_valid(timestamp));
 
         if (!is_time_encodable ||
             !is_point_encodable(points[point_index].ioa, points[point_index].quality, points[0].ioa, point_index,
@@ -372,7 +298,7 @@ size_t iec104_asdu_build_timed_single_points(const iec104_asdu_header_result_t *
     fields.payload      = NULL;
     fields.payload_len  = 0U;
 
-    size_t body_len   = ioa_bytes + (point_count * (SIQ_LEN + CP56TIME2A_LEN));
+    size_t body_len   = ioa_bytes + (point_count * (SIQ_LEN + IEC104_CP56TIME2A_LEN));
     size_t byte_index = start_asdu(&fields, body_len, asdu, asdu_size);
     if (byte_index == 0U) {
         return 0U;
@@ -390,8 +316,8 @@ size_t iec104_asdu_build_timed_single_points(const iec104_asdu_header_result_t *
         asdu[byte_index] = (uint8_t)(points[point_index].quality |
                                      (points[point_index].value ? SIQ_VALUE_BIT : 0U));
         byte_index++;
-        encode_cp56time2a(&points[point_index].timestamp, &asdu[byte_index]);
-        byte_index += CP56TIME2A_LEN;
+        iec104_frame_write_cp56time2a(&points[point_index].timestamp, &asdu[byte_index]);
+        byte_index += IEC104_CP56TIME2A_LEN;
     }
 
     CSLOG("IEC104 M_SP_TB_1: Kodlandi, COT=%u SQ=%u nesne=%u\r\n", (unsigned int)header->cause,

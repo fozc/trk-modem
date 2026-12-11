@@ -200,7 +200,7 @@ static bool send_i_frame(iec104_session_t *session, const uint8_t *asdu, size_t 
 
     /* t1 suresi I cercevesi TX'e kabul edilince baslar. */
     size_t send_time_index = (session->oldest_send_time_index + unacked_tx_count) % session->config.k;
-    session->config.send_times_ms[send_time_index] = iec104_get_time_ms();
+    session->config.send_times_ms[send_time_index] = iec104_get_uptime_ms();
     CSLOG("IEC104 Oturum: I cercevesi gonderime kabul edildi, ns=%u nr=%u\r\n",
           (unsigned int)session->send_sequence, (unsigned int)session->receive_sequence);
 
@@ -231,7 +231,7 @@ static void send_pending_reply(iec104_session_t *session)
         uint8_t test_bit = session->reply_asdu[IEC104_ASDU_COT_OFFSET] & (uint8_t)IEC104_COT_TEST_BIT;
         session->reply_asdu[IEC104_ASDU_COT_OFFSET] = (uint8_t)(test_bit | (uint8_t)IEC104_FRAME_COT_ACT_TERM);
         session->should_send_act_term               = false;
-        session->reply_pending_since_ms             = iec104_get_time_ms();
+        session->reply_pending_since_ms             = iec104_get_uptime_ms();
         CSLOG("IEC104 Oturum: ACT_CON gonderildi, ACT_TERM siraya alindi\r\n");
 
         if (!has_send_window(session) || !send_i_frame(session, session->reply_asdu, session->reply_len)) {
@@ -271,7 +271,7 @@ bool iec104_session_open(iec104_session_t *session, const iec104_session_config_
     *session = (iec104_session_t){
         .config     = *config,
         .state      = IEC104_SESSION_STOPPED,
-        .last_rx_ms = iec104_get_time_ms()
+        .last_rx_ms = iec104_get_uptime_ms()
     };
 
     return true;
@@ -295,7 +295,7 @@ iec104_session_result_t iec104_session_handle_apci(iec104_session_t *session, co
     }
 
     /* Tam sinirda gelen ACK, suresi dolan oturumun sayaclarini ilerletemez. */
-    uint32_t now_ms = iec104_get_time_ms();
+    uint32_t now_ms = iec104_get_uptime_ms();
     if (close_if_t1_expired(session, now_ms)) {
         return IEC104_SESSION_REJECTED;
     }
@@ -400,7 +400,7 @@ static void send_testfr_act_if_idle(iec104_session_t *session, uint32_t now_ms)
     if (iec104_send_frame(session->config.tx_context, testfr_act, sizeof(testfr_act)))
     {
         session->is_waiting_testfr_con = true;
-        session->testfr_sent_ms        = iec104_get_time_ms();
+        session->testfr_sent_ms        = iec104_get_uptime_ms();
         CSLOG("IEC104 Oturum: TESTFR_ACT gonderime kabul edildi, TESTFR_CON bekleniyor\r\n");
     }
     else
@@ -419,7 +419,7 @@ void iec104_session_poll(iec104_session_t *session)
         return;
     }
 
-    uint32_t now_ms = iec104_get_time_ms();
+    uint32_t now_ms = iec104_get_uptime_ms();
     if (close_if_t1_expired(session, now_ms)) {
         return;
     }
@@ -506,7 +506,7 @@ bool iec104_session_send_asdu(iec104_session_t *session, const uint8_t *asdu, si
         return false;
     }
 
-    if (close_if_t1_expired(session, iec104_get_time_ms())) {
+    if (close_if_t1_expired(session, iec104_get_uptime_ms())) {
         return false;
     }
 
@@ -549,7 +549,7 @@ bool iec104_session_send_reply(iec104_session_t *session, const uint8_t *asdu, s
         return false;
     }
 
-    uint32_t now_ms = iec104_get_time_ms();
+    uint32_t now_ms = iec104_get_uptime_ms();
     if (close_if_t1_expired(session, now_ms)) {
         return false;
     }

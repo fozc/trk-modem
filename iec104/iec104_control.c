@@ -237,7 +237,7 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
     }
 
     /* Adim 0: Komut tasimayan APDU'lar dahil her alim sonucunda suresi dolan SBO secimleri silinir. */
-    uint32_t now_ms = iec104_get_time_ms();
+    uint32_t now_ms = iec104_get_uptime_ms();
     expire_selections(control, now_ms);
 
     /* Adim 1: Kabul edilen STOPDT_ACT, STOPDT_CON beklenmeden SBO secimlerini temizler. */
@@ -279,6 +279,12 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
         case IEC104_ASDU_TYPE_C_TS_TA_1:
             /* C_TS_TA_1: yalniz istasyon adresi, IOA 0 olmalidir. */
             body_status = received->asdu.test_command.status;
+        break;
+
+        case IEC104_ASDU_TYPE_C_CS_NA_1:
+            /* C_CS_NA_1: genel adres (65535) kabul edilir, IOA 0 olmalidir. */
+            body_status       = received->asdu.clock_sync.status;
+            accepts_broadcast = true;
         break;
 
         default:
@@ -338,6 +344,24 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
             result.status = send_reply(session, &reply, IEC104_FRAME_COT_ACT_CON, false, false)
                                 ? IEC104_CONTROL_REPLIED
                                 : IEC104_CONTROL_REPLY_FAILED;
+        break;
+
+        case IEC104_ASDU_TYPE_C_CS_NA_1:
+        {
+            /* IV=1 veya hatali takvim alaninda saat portu cagrilmaz. Iki durumda da govde istekteki gibi doner,
+             * yalniz P/N sonucu gosterir. ACT_TERM yoktur. */
+            const iec104_cp56time2a_t *time = &received->asdu.clock_sync.time;
+            bool is_clock_set = (time->status == IEC104_CP56TIME2A_VALID) && iec104_set_clock(time);
+
+            if (!is_clock_set) {
+                CSLOG_WARN("IEC104 Kontrol: C_CS_NA_1 saat ayarlanmadi, zaman durumu=%u\r\n",
+                           (unsigned int)time->status);
+            }
+
+            result.status = send_reply(session, &reply, IEC104_FRAME_COT_ACT_CON, !is_clock_set, false)
+                                ? IEC104_CONTROL_REPLIED
+                                : IEC104_CONTROL_REPLY_FAILED;
+        }
         break;
 
         default:

@@ -28,6 +28,7 @@
 #define IEC104_ASDU_MAX_LEN       (IEC104_APDU_MAX_LEN - IEC104_APCI_LEN)
 #define IEC104_S_FORMAT_CODE      0x01U
 #define IEC104_IOA_LEN            3U
+#define IEC104_CP56TIME2A_LEN     7U
 
 /* ASDU basligindaki COT baytinin yeri ve bitleri: neden[0..5], P/N[6], T[7]. */
 #define IEC104_ASDU_COT_OFFSET     2U
@@ -190,6 +191,31 @@ typedef enum
     IEC104_FRAME_COT_UNKNOWN_IOA          = 47U
 } iec104_frame_cot_t;
 
+/** @brief CP56Time2a zaman etiketinin dogrulama durumu. */
+typedef enum
+{
+    IEC104_CP56TIME2A_VALID,
+    IEC104_CP56TIME2A_SOURCE_INVALID,
+    IEC104_CP56TIME2A_INVALID_FIELDS
+} iec104_cp56time2a_status_t;
+
+/**
+ * @brief CP56Time2a zaman etiketinin cozulmus alanlari; IEC 60870-5-101 bolum 7.2.6.18.
+ * @note milliseconds dakika icindeki degerdir (0..59999). year, teldeki iki basamakli yildir (2000-2099).
+ */
+typedef struct
+{
+    iec104_cp56time2a_status_t status;
+    uint16_t                   milliseconds;
+    uint8_t                    minute;
+    uint8_t                    hour;
+    uint8_t                    day;
+    uint8_t                    day_of_week;
+    uint8_t                    month;
+    uint8_t                    year;
+    bool                       summer_time;
+} iec104_cp56time2a_t;
+
 /** @brief ASDU basligi cozumleme durumu. */
 typedef enum
 {
@@ -239,6 +265,30 @@ iec104_asdu_header_result_t iec104_frame_parse_asdu_header(const uint8_t *asdu, 
  */
 bool iec104_frame_build_asdu(const iec104_asdu_header_result_t *header, uint8_t *asdu, size_t asdu_size,
                              size_t *asdu_len);
+
+/**
+ * @brief Yedi baytlik CP56Time2a alanini cozer ve dogrular.
+ * @param[in] data En az IEC104_CP56TIME2A_LEN bayt okunabilir kaynak.
+ * @return Cozulen alanlar. IV=1 ise SOURCE_INVALID, takvim alanlari gecersizse INVALID_FIELDS, aksi halde VALID.
+ * @note Ayrilmis bitler okunmaz.
+ */
+iec104_cp56time2a_t iec104_frame_parse_cp56time2a(const uint8_t *data);
+
+/**
+ * @brief CP56Time2a takvim alanlarini dogrular; status alani kullanilmaz.
+ * @param[in] timestamp Dogrulanacak zaman. NULL olmamalidir.
+ * @return Alanlar araliktaysa ve gun ayin gun sayisini asmiyorsa true.
+ * @note Artik yil, 2000-2099 araliginda dorde bolunebilen yil olarak alinir.
+ */
+bool iec104_frame_is_cp56time2a_valid(const iec104_cp56time2a_t *timestamp);
+
+/**
+ * @brief CP56Time2a alanini yedi bayta yazar.
+ * @param[in] timestamp Yazilacak zaman. VALID ise alanlar onceden dogrulanmis olmalidir.
+ * @param[out] data En az IEC104_CP56TIME2A_LEN bayt yazilabilir hedef.
+ * @note SOURCE_INVALID ise giris alanlari kullanilmaz ve 00 00 80 00 00 00 00 yazilir (eski urunle ayni).
+ */
+void iec104_frame_write_cp56time2a(const iec104_cp56time2a_t *timestamp, uint8_t *data);
 
 /**
  * @brief Bilgi nesnesi adresini (IOA) uc bayttan, dusuk anlamli bayt once okur.

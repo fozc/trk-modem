@@ -63,8 +63,16 @@ typedef struct
     bool        value;
 } command_port_t;
 
+typedef struct
+{
+    bool                is_accepted;
+    uint32_t            call_count;
+    iec104_cp56time2a_t time;
+} clock_port_t;
+
 static transport_t          transport;
 static command_port_t      command_port;
+static clock_port_t        clock_port;
 static bool                 is_command_allowed;
 static bool                 should_ack_replies;
 static uint32_t             now_ms;
@@ -118,6 +126,15 @@ static bool is_single_command_supported(uint32_t ioa, int call_count)
     return is_command_allowed && ((ioa == FIRST_IOA) || (ioa == SECOND_IOA) || (ioa == THIRD_IOA));
 }
 
+static bool set_clock(const iec104_cp56time2a_t *time, int call_count)
+{
+    (void)call_count;
+    clock_port.call_count++;
+    clock_port.time = *time;
+
+    return clock_port.is_accepted;
+}
+
 void setUp(void)
 {
     now_ms              = 0U;
@@ -126,14 +143,17 @@ void setUp(void)
     should_ack_replies  = true;
     memset(&transport, 0, sizeof(transport));
     memset(&command_port, 0, sizeof(command_port));
+    memset(&clock_port, 0, sizeof(clock_port));
     memset(&rx, 0, sizeof(rx));
     memset(&received, 0, sizeof(received));
-    transport.is_writable = true;
+    transport.is_writable    = true;
     command_port.is_accepted = true;
+    clock_port.is_accepted   = true;
     iec104_send_frame_Stub(send_frame);
-    iec104_get_time_ms_Stub(get_time_ms);
+    iec104_get_uptime_ms_Stub(get_time_ms);
     iec104_execute_single_command_Stub(execute_single_command);
     iec104_is_single_command_supported_Stub(is_single_command_supported);
+    iec104_set_clock_Stub(set_clock);
 }
 
 /* Oturumu acar, aktarimi baslatir ve kontrolu verilen SBO ayariyla kurar. t3 kapali, w yuksek tutulur. */
@@ -754,6 +774,141 @@ void test_test_command_reply_waits_in_slot(void)
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_reply(0U, test_command, sizeof(test_command), COT_ACT_CON);
     TEST_ASSERT_EQUAL_UINT(0U, session.reply_len);
+}
+
+/* C_CS_NA_1: IOA=0, 15.03.2026 Pazar 10:20:30.500 (ms=30500, gun bayti 15 | 7 << 5). */
+static const uint8_t clock_sync[] = {
+    0x67U, 1U, 0x06U, 0U, STATION_ADDRESS, 0U, 0U, 0U, 0U, 0x24U, 0x77U, 20U, 10U, 0xEFU, 3U, 26U
+};
+
+/**
+ * @brief Gecerli zaman saat portuna verilir ve olumlu ACT_CON govdeyi aynen dondurur.
+ * On kosul: Aktarim basladi, saat portu kabul eder.
+ * Yontem:   Gecerli CP56Time2a tasiyan C_CS_NA_1 gonder.
+ * Beklenen: Port bir kez cozulen alanlarla cagrilir; tek yanit COT=7 ve govde aynen; ACT_TERM yok.
+ * Kaynak:   Eski iec104.c iec104_c_cs_na_1_command_handler(); lib60870 clockSyncHandler.
+ */
+void test_clock_sync_sets_clock_and_echoes_body(void)
+{
+    start(12U, false);
+
+    iec104_control_result_t result = receive_asdu(clock_sync, sizeof(clock_sync));
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_EQUAL_UINT32(1U, clock_port.call_count);
+    TEST_ASSERT_EQUAL(IEC104_CP56TIME2A_VALID, clock_port.time.status);
+    TEST_ASSERT_EQUAL_UINT16(30500U, clock_port.time.milliseconds);
+    TEST_ASSERT_EQUAL_UINT8(20U, clock_port.time.minute);
+    TEST_ASSERT_EQUAL_UINT8(10U, clock_port.time.hour);
+    TEST_ASSERT_EQUAL_UINT8(15U, clock_port.time.day);
+    TEST_ASSERT_EQUAL_UINT8(7U, clock_port.time.day_of_week);
+    TEST_ASSERT_EQUAL_UINT8(3U, clock_port.time.month);
+    TEST_ASSERT_EQUAL_UINT8(26U, clock_port.time.year);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, clock_sync, sizeof(clock_sync), COT_ACT_CON);
+}
+
+/**
+ * @brief Saat portu gecerli zamani reddederse olumsuz ACT_CON gider.
+ * On kosul: Saat portu reddeder (ornegin urunun 2026 alt siniri).
+ * Yontem:   Gecerli C_CS_NA_1 gonder.
+ * Beklenen: Port bir kez cagrilir; tek yanit COT=0x47 ve govde aynen; ACT_TERM yok.
+ * Kaynak:   Eski iec104.c: rtc_sync_with_source() false ise P/N=1.
+ */
+void test_clock_sync_rejected_by_port_returns_negative_con(void)
+{
+    start(12U, false);
+    clock_port.is_accepted = false;
+
+    (void)receive_asdu(clock_sync, sizeof(clock_sync));
+
+    TEST_ASSERT_EQUAL_UINT32(1U, clock_port.call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, clock_sync, sizeof(clock_sync), COT_NEGATIVE_CON);
+}
+
+/**
+ * @brief IV=1 veya hatali takvim alaninda saat portu cagrilmaz.
+ * On kosul: Aktarim basladi.
+ * Yontem:   Once IV bitli, sonra 30 Subat tarihli zaman gonder.
+ * Beklenen: Iki yanit da olumsuz ACT_CON ve govde aynen; port hic cagrilmaz; ACT_TERM yok.
+ * Kaynak:   Eski cp56time2a_is_valid(): IV=1 ve takvim disi tarih reddedilir.
+ */
+void test_clock_sync_invalid_time_does_not_call_port(void)
+{
+    uint8_t request[sizeof(clock_sync)];
+
+    start(12U, false);
+
+    memcpy(request, clock_sync, sizeof(request));
+    request[11] = (uint8_t)(20U | 0x80U);
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, request, sizeof(request), COT_NEGATIVE_CON);
+
+    memcpy(request, clock_sync, sizeof(request));
+    request[13] = 30U;
+    request[14] = 2U;
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, request, sizeof(request), COT_NEGATIVE_CON);
+    TEST_ASSERT_EQUAL_UINT32(0U, clock_port.call_count);
+}
+
+/**
+ * @brief Genel adresli saat senkronu kabul edilir; yanitta istasyon adresi kullanilir.
+ * On kosul: Istasyon CA=1.
+ * Yontem:   CA=65535 ile C_CS_NA_1 gonder.
+ * Beklenen: Port cagrilir; olumlu ACT_CON'da CA=1, govde aynen.
+ * Kaynak:   Eski iec104.c: 65535, C_IC/C_CS/C_RP icin kabul edilir ve yanitta istasyon adresi yazilir.
+ */
+void test_clock_sync_accepts_broadcast_address(void)
+{
+    uint8_t request[sizeof(clock_sync)];
+
+    start(12U, false);
+    memcpy(request, clock_sync, sizeof(request));
+    request[4] = 0xFFU;
+    request[5] = 0xFFU;
+
+    (void)receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_EQUAL_UINT32(1U, clock_port.call_count);
+    assert_reply(0U, clock_sync, sizeof(clock_sync), COT_ACT_CON);
+}
+
+/**
+ * @brief Saat senkronu ortak ret sirasini izler ve reddedilen istekte saat portu cagrilmaz.
+ * On kosul: Aktarim basladi.
+ * Yontem:   COT=3 (SPONT), IOA=1 ve 9 baytlik govdeyle gonder.
+ * Beklenen: 45, 47 ve 44; saat portu hic cagrilmaz.
+ * Kaynak:   Eski iec104.c: SPONT saat ayari degildir; IOA 0 olmalidir; tip boyu denetimi.
+ */
+void test_clock_sync_reject_order(void)
+{
+    uint8_t request[sizeof(clock_sync)];
+
+    start(12U, false);
+
+    memcpy(request, clock_sync, sizeof(request));
+    request[IEC104_ASDU_COT_OFFSET] = 0x03U;
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_CAUSE);
+
+    memcpy(request, clock_sync, sizeof(request));
+    request[6] = 1U;
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_IOA);
+
+    memcpy(request, clock_sync, sizeof(request));
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request) - 1U);
+    assert_reply(0U, request, sizeof(request) - 1U, COT_UNKNOWN_TYPE);
+    TEST_ASSERT_EQUAL_UINT32(0U, clock_port.call_count);
 }
 
 /**
