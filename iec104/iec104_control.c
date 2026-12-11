@@ -224,6 +224,34 @@ bool iec104_control_init(iec104_control_t *control, const iec104_control_config_
     return true;
 }
 
+bool iec104_control_set_sbo(iec104_control_t *control, bool is_sbo_active, uint32_t select_timeout_ms)
+{
+    if ((control == NULL) || (control->config.station_address == 0U)) {
+        return false;
+    }
+
+    if (is_sbo_active && (select_timeout_ms == 0U))
+    {
+        CSLOG_ERR("IEC104 Kontrol: SBO acik ve sure 0 olamaz, onceki ayar korunuyor\r\n");
+
+        return false;
+    }
+
+    bool is_changed = (control->config.is_sbo_active != is_sbo_active) ||
+                      (control->config.select_timeout_ms != select_timeout_ms);
+
+    if (is_changed)
+    {
+        control->config.is_sbo_active     = is_sbo_active;
+        control->config.select_timeout_ms = select_timeout_ms;
+        iec104_control_reset(control);
+        CSLOG("IEC104 Kontrol: SBO=%u sure=%lu ms, secimler temizlendi\r\n", (unsigned int)is_sbo_active,
+              (unsigned long)select_timeout_ms);
+    }
+
+    return true;
+}
+
 void iec104_control_reset(iec104_control_t *control)
 {
     if (control != NULL) {

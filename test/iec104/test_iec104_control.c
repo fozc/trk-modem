@@ -336,6 +336,72 @@ void test_select_then_execute_runs_command_once_when_sbo_on(void)
 }
 
 /**
+ * @brief SBO calisma aninda acilinca secimsiz execute reddedilir.
+ * On kosul: SBO kapali.
+ * Yontem:   Execute gonder, iec104_control_set_sbo() ile SBO'yu ac, ayni execute'u tekrar gonder.
+ * Beklenen: Ilk execute uygulanir; SBO acildiktan sonra execute olumsuz ACT_CON alir ve uygulama cagrilmaz.
+ * Kaynak:   Eski iec104.c iec104_set_sbo_state(); WEB kilavuzu SBO ayari.
+ */
+void test_set_sbo_on_at_runtime_requires_select(void)
+{
+    start(12U, false);
+    TEST_ASSERT_TRUE(receive_single_command(FIRST_IOA, SCO_EXECUTE_ON).is_command_executed);
+
+    TEST_ASSERT_TRUE(iec104_control_set_sbo(&control, true, SELECT_TIMEOUT_MS));
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_FALSE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+}
+
+/**
+ * @brief SBO ayari degisince bekleyen secim silinir; ayni degerlerle cagri secimi korur.
+ * On kosul: SBO acik, IOA=100 secildi.
+ * Yontem:   Ayni ayarla set_sbo cagir ve execute et; sonra yeniden sec, SBO'yu kapatip ac, execute gonder.
+ * Beklenen: Degismeyen ayarda execute uygulanir; kapat-ac sonrasinda onceki secim gecersizdir.
+ * Kaynak:   iec104_control_set_sbo() sozlesmesi.
+ */
+void test_set_sbo_change_clears_selections(void)
+{
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+    TEST_ASSERT_TRUE(iec104_control_set_sbo(&control, true, SELECT_TIMEOUT_MS));
+    TEST_ASSERT_TRUE(receive_single_command(FIRST_IOA, SCO_EXECUTE_ON).is_command_executed);
+
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+    TEST_ASSERT_TRUE(iec104_control_set_sbo(&control, false, 0U));
+    TEST_ASSERT_TRUE(iec104_control_set_sbo(&control, true, SELECT_TIMEOUT_MS));
+    iec104_control_result_t result = receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
+
+    TEST_ASSERT_FALSE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+    assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
+}
+
+/**
+ * @brief Gecersiz SBO ayari reddedilir; onceki ayar ve secimler korunur.
+ * On kosul: SBO acik, IOA=100 secildi.
+ * Yontem:   SBO acik ve sure 0 ile, NULL ile ve init edilmemis nesneyle set_sbo cagir; sonra execute gonder.
+ * Beklenen: Hepsi false; execute onceki secimle uygulanir.
+ * Kaynak:   iec104_control_set_sbo() sozlesmesi; init'teki SBO sure kurali.
+ */
+void test_set_sbo_rejects_invalid_setting_and_keeps_state(void)
+{
+    iec104_control_t uninitialized = {0};
+
+    start(12U, true);
+    (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
+
+    TEST_ASSERT_FALSE(iec104_control_set_sbo(&control, true, 0U));
+    TEST_ASSERT_FALSE(iec104_control_set_sbo(NULL, false, 0U));
+    TEST_ASSERT_FALSE(iec104_control_set_sbo(&uninitialized, false, 0U));
+    TEST_ASSERT_TRUE(control.config.is_sbo_active);
+    TEST_ASSERT_EQUAL_UINT32(SELECT_TIMEOUT_MS, control.config.select_timeout_ms);
+    TEST_ASSERT_TRUE(receive_single_command(FIRST_IOA, SCO_EXECUTE_ON).is_command_executed);
+}
+
+/**
  * @brief Degeri veya OA'si uyusmayan execute reddedilir ve suresi dolmamis secimi korur.
  * On kosul: SBO acik, IOA=100 deger 1 ile OA=0 tarafindan secildi.
  * Yontem:   Kapali degerli execute, OA=5 ile execute, ardindan eslesen execute gonder.

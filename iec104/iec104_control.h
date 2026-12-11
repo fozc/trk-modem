@@ -78,6 +78,20 @@ typedef struct
 bool iec104_control_init(iec104_control_t *control, const iec104_control_config_t *config);
 
 /**
+ * @brief Calisma aninda SBO'yu acar veya kapatir ve select suresini degistirir.
+ * @param[in,out] control Basariyla init edilmis kontrol nesnesi.
+ * @param[in] is_sbo_active true: execute oncesi select zorunlu.
+ * @param[in] select_timeout_ms Select ile execute arasindaki en uzun sure; SBO aciksa sifir olamaz.
+ * @return true ayar uygulandi. false ise control NULL, init edilmemis veya ayar gecersizdir; onceki ayar ve
+ *         SBO secimleri korunur, kontrol calismaya devam eder.
+ * @note Ayar degisirse bekleyen SBO secimleri silinir; onceki moddan kalan select yeni moddaki execute ile
+ *       eslesmez. Ayni degerlerle cagri secimleri korur. Istasyon adresi ve reset_ioa degismez.
+ * @pre iec104_control_process() ile ayni baglamdan cagrilir; ayar yazimi ile secimlerin silinmesi arasina
+ *      execute girmemelidir. ISR icinden cagrilmaz.
+ */
+bool iec104_control_set_sbo(iec104_control_t *control, bool is_sbo_active, uint32_t select_timeout_ms);
+
+/**
  * @brief Yeni TCP baglantisinda onceki baglantidan kalan SBO secimlerini temizler.
  * @param[in,out] control Kontrol nesnesi.
  */
