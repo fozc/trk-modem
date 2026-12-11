@@ -21,6 +21,9 @@
 #define BROADCAST_ADDRESS    UINT16_C(0xFFFF)
 #define NO_REJECT            0U
 
+/* C_RP_NA_1 QRP: yalniz genel reset (1) desteklenir; olay tamponu reseti (2) arsivi korumak icin reddedilir. */
+#define QRP_GENERAL_RESET    1U
+
 /* SCO QU alani: yalniz darbesiz (0) ve kalici cikis (3) desteklenir; darbe komutlari desteklenmez. */
 #define QU_NO_PULSE_DEFINED    0U
 #define QU_PERSISTENT_OUTPUT   3U
@@ -204,7 +207,8 @@ bool iec104_control_init(iec104_control_t *control, const iec104_control_config_
     }
 
     bool is_valid = (config->station_address != 0U) && (config->station_address != BROADCAST_ADDRESS) &&
-                    (!config->is_sbo_active || (config->select_timeout_ms != 0U));
+                    (!config->is_sbo_active || (config->select_timeout_ms != 0U)) &&
+                    (config->reset_ioa <= IEC104_IOA_MAX);
 
     if (!is_valid)
     {
@@ -295,6 +299,12 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
             accepts_broadcast = true;
         break;
 
+        case IEC104_ASDU_TYPE_C_RP_NA_1:
+            /* C_RP_NA_1: genel adres kabul edilir. IOA kurali 47 ile degil Adim 5'te olumsuz ACT_CON ile uygulanir. */
+            body_status       = received->asdu.reset_process.status;
+            accepts_broadcast = true;
+        break;
+
         default:
             is_type_supported = false;
         break;
@@ -361,7 +371,8 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
             const iec104_cp56time2a_t *time = &received->asdu.clock_sync.time;
             bool is_clock_set = (time->status == IEC104_CP56TIME2A_VALID) && iec104_set_clock(time);
 
-            if (!is_clock_set) {
+            if (!is_clock_set)
+            {
                 CSLOG_WARN("IEC104 Kontrol: C_CS_NA_1 saat ayarlanmadi, zaman durumu=%u\r\n",
                            (unsigned int)time->status);
             }
@@ -369,6 +380,30 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
             result.status = send_reply(session, &reply, IEC104_FRAME_COT_ACT_CON, !is_clock_set, false)
                                 ? IEC104_CONTROL_REPLIED
                                 : IEC104_CONTROL_REPLY_FAILED;
+        }
+        break;
+
+        case IEC104_ASDU_TYPE_C_RP_NA_1:
+        {
+            /* Eski urun: IOA 0 veya yapilandirilmis reset IOA'si olmali; aksi halde 47 degil olumsuz ACT_CON.
+             * Yalniz QRP=1 kabul edilir. Govde istekteki gibi doner, ACT_TERM yoktur. */
+            const iec104_asdu_reset_process_result_t *reset = &received->asdu.reset_process;
+            bool is_ioa_valid = (reset->ioa == 0U) || (reset->ioa == control->config.reset_ioa);
+            bool is_accepted  = is_ioa_valid && (reset->qrp == QRP_GENERAL_RESET);
+
+            if (!is_accepted)
+            {
+                CSLOG_WARN("IEC104 Kontrol: C_RP_NA_1 reddedildi, IOA=0x%06lX QRP=%u\r\n", (unsigned long)reset->ioa,
+                           (unsigned int)reset->qrp);
+            }
+
+            if (!send_reply(session, &reply, IEC104_FRAME_COT_ACT_CON, !is_accepted, false)) {
+                result.status = IEC104_CONTROL_REPLY_FAILED;
+            } else if (is_accepted) {
+                result.status = IEC104_CONTROL_RESET_REQUEST;
+            } else {
+                result.status = IEC104_CONTROL_REPLIED;
+            }
         }
         break;
 

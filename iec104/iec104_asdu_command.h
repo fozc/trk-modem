@@ -59,6 +59,14 @@ typedef struct
     iec104_cp56time2a_t          time;
 } iec104_asdu_clock_sync_result_t;
 
+/** @brief C_RP_NA_1 nesnesindeki IOA ve QRP alanlari. IOA ve QRP kontrol katmaninda degerlendirilir. */
+typedef struct
+{
+    iec104_asdu_command_status_t status;
+    uint32_t                     ioa;
+    uint8_t                      qrp;
+} iec104_asdu_reset_process_result_t;
+
 /**
  * @brief I cercevesinin yapisal ASDU kosullarini oturumdan once denetler.
  * @param[in] header ASDU basligi cozumleme sonucu.
@@ -104,6 +112,15 @@ iec104_asdu_test_command_result_t iec104_asdu_parse_test_command(const iec104_as
  * @note Zamanin gecerliligi ret durumu degildir; time.status alaninda doner ve kontrol katmani degerlendirir.
  */
 iec104_asdu_clock_sync_result_t iec104_asdu_parse_clock_sync(const iec104_asdu_header_result_t *header);
+
+/**
+ * @brief C_RP_NA_1 govdesinin IOA ve QRP alanlarini cozer.
+ * @param[in] header Komut basligi denetiminden gecmis ASDU basligi. Govde tamponu cagri boyunca okunabilir olmalidir.
+ * @return Cozumleme durumu. Govde 4 bayt degilse INVALID_LENGTH doner.
+ * @note IOA burada denetlenmez: 0 disinda yapilandirilmis reset IOA'si da kabul edildigi icin karar kontrol
+ *       katmanindadir. QRP de kontrol katmaninda degerlendirilir.
+ */
+iec104_asdu_reset_process_result_t iec104_asdu_parse_reset_process(const iec104_asdu_header_result_t *header);
 
 #endif /* IEC104_ASDU_COMMAND_H */
 

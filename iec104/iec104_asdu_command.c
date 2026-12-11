@@ -17,6 +17,7 @@
 /* Tipe gore govde boylari: IOA[3] ve tipe ozel alanlar. */
 #define C_TS_TA_1_BODY_LEN       12U
 #define CLOCK_SYNC_BODY_LEN      (IEC104_IOA_LEN + IEC104_CP56TIME2A_LEN)
+#define RESET_PROCESS_BODY_LEN   (IEC104_IOA_LEN + 1U)
 #define INTERROGATION_BODY_LEN   4U
 #define SINGLE_COMMAND_BODY_LEN  4U
 
@@ -211,6 +212,32 @@ iec104_asdu_clock_sync_result_t iec104_asdu_parse_clock_sync(const iec104_asdu_h
           (unsigned int)result.time.hour, (unsigned int)result.time.minute,
           (unsigned int)(result.time.milliseconds / 1000U), (unsigned int)(result.time.milliseconds % 1000U),
           (unsigned int)result.time.status);
+
+    return result;
+}
+
+iec104_asdu_reset_process_result_t iec104_asdu_parse_reset_process(const iec104_asdu_header_result_t *header)
+{
+    iec104_asdu_reset_process_result_t result = { .status = IEC104_ASDU_COMMAND_INVALID_ARGUMENT };
+
+    if (!is_single_object_of_type(header, IEC104_ASDU_TYPE_C_RP_NA_1)) {
+        return result;
+    }
+
+    if (header->payload_len != RESET_PROCESS_BODY_LEN)
+    {
+        result.status = IEC104_ASDU_COMMAND_INVALID_LENGTH;
+        CSLOG_WARN("IEC104 C_RP_NA_1: 4 bayt govde bekleniyor, gelen=%u\r\n", (unsigned int)header->payload_len);
+
+        return result;
+    }
+
+    /* Govde: IOA[3], QRP[1]. */
+    result.ioa    = iec104_frame_read_ioa(header->payload);
+    result.qrp    = header->payload[IEC104_IOA_LEN];
+    result.status = IEC104_ASDU_COMMAND_OK;
+    CSLOG("IEC104 C_RP_NA_1: Reset komutu cozuldu, IOA=0x%06lX QRP=%u\r\n", (unsigned long)result.ioa,
+          (unsigned int)result.qrp);
 
     return result;
 }

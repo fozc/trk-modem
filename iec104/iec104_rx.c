@@ -249,6 +249,12 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
         }
         break;
 
+        case IEC104_ASDU_TYPE_C_RP_NA_1:
+        {
+            result.asdu.reset_process = iec104_asdu_parse_reset_process(&result.asdu_header);
+        }
+        break;
+
         default:
         {
             CSLOG_WARN("IEC104 RX: ASDU tipi desteklenmiyor, tip=%u\r\n", (unsigned int)result.asdu_header.type_id);

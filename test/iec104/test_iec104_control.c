@@ -25,6 +25,7 @@
 #define FIRST_IOA            100U
 #define SECOND_IOA           200U
 #define THIRD_IOA            250U
+#define RESET_IOA            300U
 #define COMMAND_ASDU_LEN     10U
 
 /* SCO degerleri: bit0 deger, bit1 ayrilmis, bit2-6 QU, bit7 select. */
@@ -166,7 +167,8 @@ static void start(uint16_t k, bool is_sbo_active)
     const iec104_control_config_t control_config = {
         .station_address   = STATION_ADDRESS,
         .is_sbo_active     = is_sbo_active,
-        .select_timeout_ms = SELECT_TIMEOUT_MS
+        .select_timeout_ms = SELECT_TIMEOUT_MS,
+        .reset_ioa         = RESET_IOA
     };
 
     TEST_ASSERT_TRUE(iec104_session_open(&session, &session_config));
@@ -911,6 +913,215 @@ void test_clock_sync_reject_order(void)
     TEST_ASSERT_EQUAL_UINT32(0U, clock_port.call_count);
 }
 
+/* C_RP_NA_1: COT=6, CA=1, IOA=0, QRP=1 (genel reset). */
+static const uint8_t reset_request[] = {0x69U, 1U, 0x06U, 0U, STATION_ADDRESS, 0U, 0U, 0U, 0U, 1U};
+
+/* Uygulama kurali: RESET_REQUEST saklanir; yuva bossa bir kez tuketilir, degilse oturum kapaliysa silinir. */
+static bool     is_reset_pending;
+static uint32_t reset_count;
+
+static void check_pending_reset(void)
+{
+    if (!is_reset_pending) {
+        return;
+    }
+
+    if (session.reply_len == 0U)
+    {
+        is_reset_pending = false;
+        reset_count++;
+    }
+    else if (session.state == IEC104_SESSION_CLOSED)
+    {
+        is_reset_pending = false;
+    }
+    else
+    {
+        /* Onay henuz TX'e kabul edilmedi; istek bekler. */
+    }
+}
+
+/**
+ * @brief Genel reset olumlu ACT_CON ile kabul edilir ve RESET_REQUEST doner.
+ * On kosul: Aktarim basladi, TX yazilabilir.
+ * Yontem:   IOA=0, QRP=1 ile C_RP_NA_1 gonder.
+ * Beklenen: RESET_REQUEST; tek yanit COT=7 ve govde aynen; ACT_TERM yok; yuva bos.
+ * Kaynak:   Eski iec104.c iec104_c_rp_na_1_command_handler() QRP=1 yolu.
+ */
+void test_reset_general_request_is_confirmed(void)
+{
+    start(12U, false);
+
+    iec104_control_result_t result = receive_asdu(reset_request, sizeof(reset_request));
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_RESET_REQUEST, result.status);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, reset_request, sizeof(reset_request), COT_ACT_CON);
+    TEST_ASSERT_EQUAL_UINT(0U, session.reply_len);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/**
+ * @brief Reset IOA'si 0 veya yapilandirilmis IOA olmalidir; baska IOA olumsuz ACT_CON alir.
+ * On kosul: reset_ioa yapilandirildi.
+ * Yontem:   IOA=RESET_IOA, sonra IOA=1 ile gonder.
+ * Beklenen: Ilki RESET_REQUEST; ikincisi REPLIED ve olumsuz ACT_CON (47 degil).
+ * Kaynak:   Eski iec104.c: ioa_modem_reset kabul edilir, gecersiz IOA icin P/N=1.
+ */
+void test_reset_accepts_configured_ioa_and_rejects_other_ioa(void)
+{
+    uint8_t request[sizeof(reset_request)];
+
+    start(12U, false);
+    memcpy(request, reset_request, sizeof(request));
+    request[6] = (uint8_t)RESET_IOA;
+    request[7] = (uint8_t)(RESET_IOA >> 8U);
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_RESET_REQUEST, receive_asdu(request, sizeof(request)).status);
+
+    memcpy(request, reset_request, sizeof(request));
+    request[6] = 1U;
+    transport.frame_count = 0U;
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, receive_asdu(request, sizeof(request)).status);
+    assert_reply(0U, request, sizeof(request), COT_NEGATIVE_CON);
+}
+
+/**
+ * @brief Genel reset disindaki QRP degerleri olumsuz ACT_CON alir.
+ * On kosul: Aktarim basladi.
+ * Yontem:   QRP 0, 2 ve 3 ile gonder.
+ * Beklenen: Her biri REPLIED ve olumsuz ACT_CON; reset istenmez.
+ * Kaynak:   Eski iec104.c: QRP=2 arsivi korumak icin desteklenmez, tanimsiz QRP reddedilir.
+ */
+void test_reset_rejects_unsupported_qrp(void)
+{
+    static const uint8_t qrp_values[] = {0U, 2U, 3U};
+    uint8_t request[sizeof(reset_request)];
+
+    start(12U, false);
+    for (size_t i = 0U; i < sizeof(qrp_values); i++)
+    {
+        memcpy(request, reset_request, sizeof(request));
+        request[9] = qrp_values[i];
+        transport.frame_count = 0U;
+        TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, receive_asdu(request, sizeof(request)).status);
+        assert_reply(0U, request, sizeof(request), COT_NEGATIVE_CON);
+    }
+}
+
+/**
+ * @brief Genel adresli reset kabul edilir; yanitta istasyon adresi kullanilir.
+ * On kosul: Istasyon CA=1.
+ * Yontem:   CA=65535 ile gonder.
+ * Beklenen: RESET_REQUEST; olumlu ACT_CON'da CA=1.
+ * Kaynak:   Eski iec104.c: 65535, C_IC/C_CS/C_RP icin kabul edilir.
+ */
+void test_reset_accepts_broadcast_address(void)
+{
+    uint8_t request[sizeof(reset_request)];
+
+    start(12U, false);
+    memcpy(request, reset_request, sizeof(request));
+    request[4] = 0xFFU;
+    request[5] = 0xFFU;
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_RESET_REQUEST, receive_asdu(request, sizeof(request)).status);
+    assert_reply(0U, reset_request, sizeof(reset_request), COT_ACT_CON);
+}
+
+/**
+ * @brief Reset ortak ret sirasini izler ve reddedilen istekte reset istenmez.
+ * On kosul: Aktarim basladi.
+ * Yontem:   COT=3, 3 baytlik govde ve T biti ile gonder.
+ * Beklenen: 45, 44 ve T biti korunmus olumsuz ACT_CON; hicbiri RESET_REQUEST degil.
+ * Kaynak:   Eski iec104.c ortak ret sirasi.
+ */
+void test_reset_reject_order(void)
+{
+    uint8_t request[sizeof(reset_request)];
+
+    start(12U, false);
+
+    memcpy(request, reset_request, sizeof(request));
+    request[IEC104_ASDU_COT_OFFSET] = 0x03U;
+    transport.frame_count = 0U;
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, receive_asdu(request, sizeof(request)).status);
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_CAUSE);
+
+    memcpy(request, reset_request, sizeof(request));
+    transport.frame_count = 0U;
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, receive_asdu(request, sizeof(request) - 1U).status);
+    assert_reply(0U, request, sizeof(request) - 1U, COT_UNKNOWN_TYPE);
+
+    memcpy(request, reset_request, sizeof(request));
+    request[IEC104_ASDU_COT_OFFSET] = 0x86U;
+    transport.frame_count = 0U;
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, receive_asdu(request, sizeof(request)).status);
+    assert_reply(0U, request, sizeof(request), 0xC7U);
+}
+
+/**
+ * @brief Yuvada bekleyen reset onayi sonraki I cercevesinin N(R)'si ile giderse istek komuttan once tuketilir.
+ * On kosul: k=1; onaylanmamis olay penceresi dolduruyor, reset onayi yuvada bekliyor.
+ * Yontem:   Olayi onaylayan N(R) ile test komutu al; uygulama kurali rx_process donusunde, control_process
+ *           cagrisindan once yuvayi denetler.
+ * Beklenen: Reset istegi tam bir kez tuketilir; reset onayi test komutunun yanitindan once gider.
+ * Kaynak:   Eski iec104.c poll_command_reply(): reboot olayi ACT_CON TX'e kabul edilince bildirilir.
+ */
+void test_reset_request_is_consumed_before_next_command(void)
+{
+
+    start(1U, false);
+    is_reset_pending   = false;
+    reset_count        = 0U;
+    should_ack_replies = false;
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, event_asdu, sizeof(event_asdu)));
+
+    iec104_control_result_t result = receive_asdu(reset_request, sizeof(reset_request));
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_RESET_REQUEST, result.status);
+    is_reset_pending = true;
+    check_pending_reset();
+    TEST_ASSERT_EQUAL_UINT32(0U, reset_count);
+
+    should_ack_replies    = true;
+    transport.frame_count = 0U;
+    receive_asdu_only(test_command, sizeof(test_command));
+    check_pending_reset();
+    TEST_ASSERT_EQUAL_UINT32(1U, reset_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, reset_request, sizeof(reset_request), COT_ACT_CON);
+
+    (void)iec104_control_process(&control, &session, &received);
+    check_pending_reset();
+    TEST_ASSERT_EQUAL_UINT32(1U, reset_count);
+    TEST_ASSERT_TRUE(session.reply_len != 0U);
+}
+
+/**
+ * @brief Reset onayi TX'e kabul edilmeden oturum kapanirsa istek silinir.
+ * On kosul: k=1; reset onayi yuvada bekliyor.
+ * Yontem:   Saati t1'e ilerlet ve poll cagir; uygulama kurali poll donusunde yuvayi denetler.
+ * Beklenen: Oturum CLOSED; reset istegi silinir, reset yapilmaz.
+ * Kaynak:   Eski iec104.c: reboot yalniz olumlu onay TX'e kabul edilince istenir.
+ */
+void test_reset_request_is_dropped_when_session_closes_before_confirmation(void)
+{
+    start(1U, false);
+    is_reset_pending   = false;
+    reset_count        = 0U;
+    should_ack_replies = false;
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, event_asdu, sizeof(event_asdu)));
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_RESET_REQUEST, receive_asdu(reset_request, sizeof(reset_request)).status);
+    is_reset_pending = true;
+
+    now_ms = T1_MS;
+    iec104_session_poll(&session);
+    check_pending_reset();
+
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
+    TEST_ASSERT_FALSE(is_reset_pending);
+    TEST_ASSERT_EQUAL_UINT32(0U, reset_count);
+}
+
 /**
  * @brief Telden gelen Type ID 0, ASDU yok anlamina gelmez; COT=44 ile reddedilir.
  * On kosul: Aktarim basladi.
@@ -1196,7 +1407,7 @@ void test_t1_expiring_within_turn_lets_reply_complete(void)
 /**
  * @brief Gecersiz ayarlar reddedilir ve basarisiz init komut islemez.
  * On kosul: Yok.
- * Yontem:   CA 0 ve 65535 ile SBO acik sure 0 dene;
+ * Yontem:   CA 0 ve 65535, SBO acik sure 0 ve IOA sinirini asan reset_ioa dene;
  *           ardindan basarisiz init sonrasi komut gonder.
  * Beklenen: Hepsi false; SBO kapaliyken sure 0 kabul edilir; basarisiz init sonrasi sonuc IGNORED, yanit yok.
  * Kaynak:   json_config.c validate_common_address(); WEB kilavuzu SBO sure siniri.
@@ -1218,6 +1429,12 @@ void test_init_rejects_invalid_config(void)
     config.is_sbo_active = true;
     TEST_ASSERT_FALSE(iec104_control_init(&control, &config));
     config.is_sbo_active = false;
+
+    config.reset_ioa = IEC104_IOA_MAX + 1U;
+    TEST_ASSERT_FALSE(iec104_control_init(&control, &config));
+    config.reset_ioa = IEC104_IOA_MAX;
+    TEST_ASSERT_TRUE(iec104_control_init(&control, &config));
+    config.reset_ioa = 0U;
 
     TEST_ASSERT_FALSE(iec104_control_init(&control, NULL));
     TEST_ASSERT_FALSE(iec104_control_init(NULL, &config));

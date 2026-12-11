@@ -14,7 +14,6 @@
 
 #include "console_logger_config.h"
 
-#define IOA_MAX            0xFFFFFFU
 #define SIQ_LEN            1U
 #define SIQ_VALUE_BIT      0x01U
 #define SIQ_QUALITY_MASK   0xF0U
@@ -65,7 +64,7 @@ static iec104_asdu_single_point_status_t validate_single_points(const iec104_asd
     {
         /* Ilk nesneyi yazmadan once son ortuk adresin 24 bite sigdigini denetle. */
         *first_ioa = iec104_frame_read_ioa(header->payload);
-        if (*first_ioa + (uint32_t)object_count - 1U > IOA_MAX)
+        if (*first_ioa + (uint32_t)object_count - 1U > IEC104_IOA_MAX)
         {
             CSLOG_WARN("IEC104 Tek nokta: SQ=1 IOA araligi tasiyor, tip=%u ilk=0x%06lX nesne=%u\r\n",
                        (unsigned int)type_id, (unsigned long)*first_ioa, (unsigned int)header->object_count);
@@ -89,7 +88,7 @@ static void write_ioa(uint8_t *bytes, uint32_t ioa)
 static bool is_point_encodable(uint32_t ioa, uint8_t quality, uint32_t first_ioa, size_t point_index,
                                bool is_sequence)
 {
-    if ((ioa > IOA_MAX) || ((quality & (uint8_t)~SIQ_QUALITY_MASK) != 0U)) {
+    if ((ioa > IEC104_IOA_MAX) || ((quality & (uint8_t)~SIQ_QUALITY_MASK) != 0U)) {
         return false;
     }
 

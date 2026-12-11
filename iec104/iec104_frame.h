@@ -28,6 +28,7 @@
 #define IEC104_ASDU_MAX_LEN       (IEC104_APDU_MAX_LEN - IEC104_APCI_LEN)
 #define IEC104_S_FORMAT_CODE      0x01U
 #define IEC104_IOA_LEN            3U
+#define IEC104_IOA_MAX            0xFFFFFFU
 #define IEC104_CP56TIME2A_LEN     7U
 
 /* ASDU basligindaki COT baytinin yeri ve bitleri: neden[0..5], P/N[6], T[7]. */

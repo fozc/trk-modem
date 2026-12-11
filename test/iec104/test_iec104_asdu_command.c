@@ -232,6 +232,29 @@ void test_parse_test_command_checks_ioa_and_layout(void)
 }
 
 /**
+ * @brief C_RP_NA_1 cozucusu IOA ve QRP'yi dondurur; IOA'yi denetlemez.
+ * On kosul: 4 baytlik govde.
+ * Yontem:   IOA=0x000102 ve QRP=2 ile, sonra eksik govde ve baska tip ile coz.
+ * Beklenen: OK ve alanlar; INVALID_LENGTH; INVALID_ARGUMENT.
+ * Kaynak:   Eski iec104.c: reset IOA kurali yapilandirmaya bagli oldugu icin kontrol katmanindadir.
+ */
+void test_parse_reset_process_returns_ioa_and_qrp(void)
+{
+    uint8_t asdu[10] = {IEC104_ASDU_TYPE_C_RP_NA_1, 1U, 6U, 0U, 1U, 0U, 0x02U, 0x01U, 0U, 2U};
+    iec104_asdu_header_result_t header = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+    iec104_asdu_reset_process_result_t result = iec104_asdu_parse_reset_process(&header);
+
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT32(0x000102U, result.ioa);
+    TEST_ASSERT_EQUAL_UINT8(2U, result.qrp);
+    header = iec104_frame_parse_asdu_header(asdu, sizeof(asdu) - 1U);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_LENGTH, iec104_asdu_parse_reset_process(&header).status);
+    asdu[0] = IEC104_ASDU_TYPE_C_TS_TA_1;
+    header  = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_ARGUMENT, iec104_asdu_parse_reset_process(&header).status);
+}
+
+/**
  * @brief C_CS_NA_1 cozucusu IOA, boy ve zamani ayri sonuclarla dondurur.
  * On kosul: 10 baytlik govde.
  * Yontem:   Gecerli zaman, IV bitli zaman, IOA=1, eksik govde ve baska tip ile coz.

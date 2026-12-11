@@ -26,6 +26,7 @@ typedef struct
     uint16_t    station_address;        /* CA; 0 ve 65535 kabul edilmez. */
     bool        is_sbo_active;          /* true: execute oncesi select zorunlu. */
     uint32_t    select_timeout_ms;      /* Select ile execute arasindaki en uzun sure. */
+    uint32_t    reset_ioa;              /* C_RP_NA_1 icin IOA=0 ile birlikte kabul edilen urune ozel IOA; 0: yok. */
 } iec104_control_config_t;
 
 /** @brief C_SC_NA_1 select (S/E=1) ile kaydedilen, ayni IOA'ya gelecek execute'u (S/E=0) bekleyen SBO secimi. */
@@ -51,7 +52,8 @@ typedef enum
     IEC104_CONTROL_IGNORED = 0,
     IEC104_CONTROL_REPLIED,
     IEC104_CONTROL_REPLY_FAILED,
-    IEC104_CONTROL_INTERROGATION_REQUEST
+    IEC104_CONTROL_INTERROGATION_REQUEST,
+    IEC104_CONTROL_RESET_REQUEST
 } iec104_control_status_t;
 
 /** @brief Kontrol sonucu, role kabulu ve sorgu istegi alanlari. */
@@ -69,7 +71,8 @@ typedef struct
  * @param[out] control Kontrol nesnesi.
  * @param[in] config Istasyon ve SBO ayarlari.
  * @return true ayarlar kabul edildi. false ise kontrol sifirlanir ve hicbir komut islenmez.
- * @note Istasyon adresi 1..65534 olmalidir. SBO aciksa select_timeout_ms sifir olamaz.
+ * @note Istasyon adresi 1..65534 olmalidir. SBO aciksa select_timeout_ms sifir olamaz. reset_ioa en fazla
+ *       IEC104_IOA_MAX olabilir.
  *       SBO kapaliyken sure kullanilmaz. Tek komut IOA'larini uygulamanin portu belirler.
  */
 bool iec104_control_init(iec104_control_t *control, const iec104_control_config_t *config);
@@ -87,6 +90,7 @@ void iec104_control_reset(iec104_control_t *control);
  * @param[in] received Ayni oturumun iec104_rx_process() sonucu. Govde RX tamponunu gosterir.
  * @return IGNORED: islenecek komut yok. REPLIED: yanit TX'e verildi veya yuvaya alindi.
  *         REPLY_FAILED: yanit gonderilemedi. INTERROGATION_REQUEST: C_IC_NA_1 ortak denetimlerden gecti.
+ *         RESET_REQUEST: C_RP_NA_1 QRP=1 icin olumlu ACT_CON oturuma kabul edildi.
  * @note Kabul edilen STOPDT_ACT, STOPDT_CON beklenmeden SBO secimlerini temizler.
  * @note asdu_type NONE ise (ornegin dolu yuva nedeniyle REPLY_OVERLOAD) tek komut portu cagrilmaz.
  * @note Oturum alim ile bu cagri arasinda kapandiysa sonuc IGNORED olur; komut islenmez, yanit denenmez.
@@ -98,6 +102,12 @@ void iec104_control_reset(iec104_control_t *control);
  *       ACT_CON alir ve mevcut secimler korunur.
  * @note REPLY_FAILED ve is_command_executed=true birlikte donerse komut uygulamaya verilmistir. Uygulama ayni
  *       execute'u tekrar denememelidir; secim tuketildigi icin tekrar olumsuz ACT_CON alir.
+ * @note RESET_REQUEST sonrasinda uygulama istegi ayni TCP baglantisi icin saklar ve reseti olumlu ACT_CON TX'e
+ *       kabul edilince baslatir. Kural: bu donusten hemen sonra ve her iec104_session_poll() ile
+ *       iec104_rx_process() donusunde, yeni ASDU bu isleve verilmeden once, session->reply_len sifirsa istek
+ *       bir kez tuketilir; degilse ve oturum CLOSED ise istek silinir. Reset beklerken uygulama
+ *       iec104_session_send_reply() islevini baska bir yoldan cagirmamalidir; yuvayi yalniz bu islev
+ *       doldurursa baska bir yanit karar verilmeden yuvaya giremez. Fiziksel reset uygulamaya aittir.
  * @note INTERROGATION_REQUEST, sorgunun kabul edildigi veya yanitlandigi anlamina gelmez. QOI denetimi,
  *       sorgu yanitlari ve ACT_CON uygulamaya aittir. Alanlar deger olarak doner; sorgu sonraki poll
  *       cagrilarina yayilacaksa uygulama bu degerleri saklar.
