@@ -19,9 +19,9 @@
  *
  * Gerceklenenler: iec104_init, iec104_set_config, iec104_set_io_map, iec104_data_received,
  * libiec104_poll, iec104_tick, iec104_reset, iec104_get_close_reason, iec104_is_link_active,
- * iec104_get_t3_timeout, iec104_get_listen_port ve batarya uyarisi. Protokol akisi (cagri sirasi, M_EI_NA_1,
- * gonderim kapisi, reset onayi) kutuphanededir (iec104_1.c). GI verisi, periyodik yayin ve onaya bagli teslim
- * sonraki adimlardadir.
+ * iec104_get_t3_timeout, iec104_get_listen_port, batarya uyarisi ve sorgu verisi (QOI 20, 21, 22). Protokol
+ * akisi (cagri sirasi, M_EI_NA_1, gonderim kapisi, reset onayi) kutuphanededir (iec104_1.c). Periyodik yayin,
+ * ariza kayitlari (QOI 23, 24) ve onaya bagli teslim sonraki adimlardadir.
  *
  * Istasyon modulu eski motor (libiec104/iec104.c) ile ayni sembolleri tanimlar; ikisi ayni derlemede bulunamaz.
  */

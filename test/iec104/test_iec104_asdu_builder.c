@@ -457,4 +457,68 @@ void test_m_me_tf_1_rejects_invalid_arguments(void)
     TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_m_me_tf_1(&header, &value, 0U, asdu, sizeof(asdu)));
 }
 
+/**
+ * @brief M_ME_NC_1 her olcum icin IOA, little-endian deger ve QDS yazar; zaman etiketi yoktur.
+ * On kosul: Iki olcum; ikincisi IV kalitesi tasir.
+ * Yontem:   COT=20 ile kodla.
+ * Beklenen: Tip 13, VSQ 2, 6 + 2 * 8 = 22 bayt; 1.0f = 00 00 80 3F.
+ * Kaynak:   IEC 60870-5-101 7.3.1.13 (M_ME_NC_1): IOA, IEEE STD 754 deger, QDS.
+ */
+void test_m_me_nc_1_writes_ioa_float_and_qds(void)
+{
+    const iec104_asdu_header_result_t header = { .cause = 20U, .originator_address = 7U, .common_address = 1U };
+    const iec104_m_me_nc_1_t values[2] = {
+        { .ioa = 0x010203U, .value = 1.0f },
+        { .ioa = 0x000004U, .value = 0.0f, .quality = IEC104_QDS_INVALID }
+    };
+    const uint8_t expected[] = {
+        13U, 2U, 20U, 7U, 1U, 0U,
+        0x03U, 0x02U, 0x01U, 0x00U, 0x00U, 0x80U, 0x3FU, 0x00U,
+        0x04U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x80U
+    };
+    uint8_t asdu[IEC104_ASDU_MAX_LEN] = {0};
+
+    size_t asdu_len = iec104_asdu_build_m_me_nc_1(&header, values, 2U, asdu, sizeof(asdu));
+
+    TEST_ASSERT_EQUAL_UINT(sizeof(expected), asdu_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, asdu, sizeof(expected));
+}
+
+/**
+ * @brief M_ME_NC_1 sinir disi sayiyi, ayrilmis QDS bitini, buyuk IOA'yi ve kisa tamponu yazmadan reddeder.
+ * On kosul: Hedef tampon 0xA5 ile dolu.
+ * Yontem:   31 olcum, QDS=0x02, IOA=0x1000000 ve bir bayt kisa tampon ile kodla; sonra 30 olcum kodla.
+ * Beklenen: Dort ret 0 doner ve tampon degismez; 30 olcum 6 + 30 * 8 = 246 bayt yazar.
+ * Kaynak:   iec104_asdu_build_m_me_nc_1() sozlesmesi.
+ */
+void test_m_me_nc_1_rejects_invalid_input_without_writing(void)
+{
+    const iec104_asdu_header_result_t header = { .cause = 20U, .common_address = 1U };
+    iec104_m_me_nc_1_t values[IEC104_M_ME_NC_1_MAX_VALUES + 1U];
+    uint8_t asdu[IEC104_ASDU_MAX_LEN];
+    uint8_t untouched[IEC104_ASDU_MAX_LEN];
+
+    for (size_t i = 0U; i < (IEC104_M_ME_NC_1_MAX_VALUES + 1U); i++) {
+        values[i] = (iec104_m_me_nc_1_t){ .ioa = 100U + (uint32_t)i, .value = 2.5f };
+    }
+
+    (void)memset(asdu, 0xA5, sizeof(asdu));
+    (void)memset(untouched, 0xA5, sizeof(untouched));
+
+    TEST_ASSERT_EQUAL_UINT(30U, IEC104_M_ME_NC_1_MAX_VALUES);
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_m_me_nc_1(&header, values, 31U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_m_me_nc_1(&header, values, 2U, asdu, 21U));
+
+    values[1].quality = 0x02U;
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_m_me_nc_1(&header, values, 2U, asdu, sizeof(asdu)));
+    values[1].quality = 0U;
+    values[1].ioa     = 0x1000000U;
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_m_me_nc_1(&header, values, 2U, asdu, sizeof(asdu)));
+    values[1].ioa     = 101U;
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_m_me_nc_1(&header, NULL, 2U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(untouched, asdu, sizeof(asdu));
+
+    TEST_ASSERT_EQUAL_UINT(246U, iec104_asdu_build_m_me_nc_1(&header, values, 30U, asdu, sizeof(asdu)));
+}
+
 /*** end of file ***/

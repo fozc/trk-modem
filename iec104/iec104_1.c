@@ -711,6 +711,11 @@ static bool get_object_layout(uint8_t type_id, size_t *object_size, size_t *max_
             *max_count   = IEC104_M_ME_TF_1_MAX_VALUES;
         break;
 
+        case IEC104_ASDU_TYPE_M_ME_NC_1:
+            *object_size = sizeof(iec104_m_me_nc_1_t);
+            *max_count   = IEC104_M_ME_NC_1_MAX_VALUES;
+        break;
+
         default:
             is_supported = false;
         break;
@@ -737,6 +742,10 @@ static size_t build_data_asdu(const iec104_asdu_header_result_t *header, uint8_t
 
         case IEC104_ASDU_TYPE_M_ME_TF_1:
             asdu_len = iec104_asdu_build_m_me_tf_1(header, objects, object_count, asdu, IEC104_ASDU_MAX_LEN);
+        break;
+
+        case IEC104_ASDU_TYPE_M_ME_NC_1:
+            asdu_len = iec104_asdu_build_m_me_nc_1(header, objects, object_count, asdu, IEC104_ASDU_MAX_LEN);
         break;
 
         default:
@@ -876,10 +885,9 @@ static void run_interrogation(void)
         iec104_interrogation_data_status_t data_status =
             iec104_get_interrogation_data(interrogation->qoi, interrogation->index, &data);
 
-        /* OK ile bos kume veya gonderilmeyen tip sorguyu ilerletemez; hata sayilir. */
-        if ((data_status == IEC104_INTERROGATION_DATA_OK) &&
-            ((data.objects == NULL) || (data.object_count == 0U) ||
-             !get_object_layout(data.type_id, &object_size, &max_count)))
+        /* Bos kume (object_count 0) atlanir. Nesne bildirip dizi vermeyen veya gonderilmeyen tip hatadir. */
+        if ((data_status == IEC104_INTERROGATION_DATA_OK) && (data.object_count != 0U) &&
+            ((data.objects == NULL) || !get_object_layout(data.type_id, &object_size, &max_count)))
         {
             data_status = IEC104_INTERROGATION_DATA_ERROR;
         }

@@ -293,4 +293,73 @@ size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_result_t *header,
     return byte_index;
 }
 
+size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_result_t *header, const iec104_m_me_nc_1_t *values,
+                                   size_t value_count, uint8_t *asdu, size_t asdu_size)
+{
+    if ((header == NULL) || (values == NULL) || (asdu == NULL) || (value_count == 0U)) {
+        return 0U;
+    }
+
+    /* Adim 1: Boy siniri. Sayi carpimdan once sinirlanir. */
+    if (value_count > IEC104_M_ME_NC_1_MAX_VALUES)
+    {
+        CSLOG_WARN("IEC104 M_ME_NC_1: Olcum sayisi siniri asiyor, sinir=%u\r\n",
+                   (unsigned int)IEC104_M_ME_NC_1_MAX_VALUES);
+
+        return 0U;
+    }
+
+    size_t body_len = value_count * (IEC104_IOA_LEN + FLOAT_LEN + QDS_LEN);
+
+    if ((IEC104_ASDU_HEADER_LEN + body_len) > asdu_size)
+    {
+        CSLOG_WARN("IEC104 M_ME_NC_1: Hedef tampon kisa, gereken=%u\r\n",
+                   (unsigned int)(IEC104_ASDU_HEADER_LEN + body_len));
+
+        return 0U;
+    }
+
+    /* Adim 2: Butun olcumler yazmadan once denetlenir. */
+    for (size_t value_index = 0U; value_index < value_count; value_index++)
+    {
+        if ((values[value_index].ioa > IEC104_IOA_MAX) || ((values[value_index].quality & QDS_RESERVED_MASK) != 0U))
+        {
+            CSLOG_WARN("IEC104 M_ME_NC_1: Olcum %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)value_index,
+                       (unsigned long)values[value_index].ioa);
+
+            return 0U;
+        }
+    }
+
+    /* Adim 3: Baslik yazilir; bu tip yalniz SQ=0 ile kodlanir. */
+    iec104_asdu_header_result_t fields     = *header;
+    size_t                      byte_index = 0U;
+
+    fields.type_id      = IEC104_ASDU_TYPE_M_ME_NC_1;
+    fields.is_sequence  = false;
+    fields.object_count = (uint8_t)value_count;   /* Boy siniri en fazla 30 olcume izin verir. */
+    fields.payload      = NULL;
+    fields.payload_len  = 0U;
+
+    if (!iec104_frame_build_asdu(&fields, asdu, asdu_size, &byte_index)) {
+        return 0U;
+    }
+
+    /* Adim 4: Olcumler teldeki sirayla yazilir: IOA, deger, QDS. */
+    for (size_t value_index = 0U; value_index < value_count; value_index++)
+    {
+        iec104_frame_write_ioa(&asdu[byte_index], values[value_index].ioa);
+        byte_index += IEC104_IOA_LEN;
+        write_float_little_endian(&asdu[byte_index], values[value_index].value);
+        byte_index += FLOAT_LEN;
+        asdu[byte_index] = values[value_index].quality;
+        byte_index += QDS_LEN;
+    }
+
+    CSLOG("IEC104 M_ME_NC_1: Kodlandi, COT=%u olcum=%u\r\n", (unsigned int)header->cause,
+          (unsigned int)value_count);
+
+    return byte_index;
+}
+
 /*** end of file ***/

@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.38  
+**Sürüm:** 0.39  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -278,7 +278,7 @@ Bu adımda mevcut reset yolu (`C_RP_NA_1`, olumlu yanıt TX'e kabul edildikten s
 
 RTU izleme yönünde `M_SP_NA_1` ve `M_SP_TB_1` gönderir. Kodlayıcılar `iec104_asdu_build_m_sp_na_1()` ve `iec104_asdu_build_m_sp_tb_1()`, nesne tipleri `iec104_m_sp_na_1_t` ve `iec104_m_sp_tb_1_t` adını taşır. [Kodlayıcı sözleşmesi](iec104_asdu_builder.h) · [Kodlayıcı testleri](../test/iec104/test_iec104_asdu_builder.c)
 
-Ölçümler `M_ME_TF_1` (zaman etiketli kısa kayan noktalı ölçüm) ile gönderilir. `iec104_asdu_build_m_me_tf_1()` her nesne için IOA, IEEE 754 değeri little-endian, QDS ve CP56Time2a yazar. QDS'nin OV, BL, SB, NT ve IV bitleri korunur, ayrılmış bitler (0x0E) reddedilir. Zaman kuralları `M_SP_TB_1` ile aynıdır. Tek ASDU `SQ=0` ile 16, `SQ=1` ile 20 ölçüm taşır; ürün eski motor gibi `SQ=0` kullanır. Değer aralığı denetlenmez. RTU ölçüm almadığı için çözücü yoktur. `M_ME_NC_1` yalnız istasyon sorgusu verisinde gerekir ve o adımda eklenir. [Kodlayıcı sözleşmesi](iec104_asdu_builder.h) · [Kodlayıcı testleri](../test/iec104/test_iec104_asdu_builder.c)
+Ölçümler `M_ME_TF_1` (zaman etiketli kısa kayan noktalı ölçüm) ile gönderilir. `iec104_asdu_build_m_me_tf_1()` her nesne için IOA, IEEE 754 değeri little-endian, QDS ve CP56Time2a yazar. QDS'nin OV, BL, SB, NT ve IV bitleri korunur, ayrılmış bitler (0x0E) reddedilir. Zaman kuralları `M_SP_TB_1` ile aynıdır. Tek ASDU `SQ=0` ile 16, `SQ=1` ile 20 ölçüm taşır; ürün eski motor gibi `SQ=0` kullanır. Değer aralığı denetlenmez. RTU ölçüm almadığı için çözücü yoktur. İstasyon sorgusu yanıtında zaman etiketsiz `M_ME_NC_1` kullanılır: `iec104_asdu_build_m_me_nc_1()` her ölçüm için IOA, değer ve QDS yazar, yalnız `SQ=0` ile kodlar ve tek ASDU'da en fazla 30 ölçüm taşır. [Kodlayıcı sözleşmesi](iec104_asdu_builder.h) · [Kodlayıcı testleri](../test/iec104/test_iec104_asdu_builder.c)
 
 ```mermaid
 flowchart LR
@@ -356,14 +356,29 @@ stateDiagram-v2
 | QOI | `IEC104_FRAME_QOI_STATION` (20) ile `IEC104_FRAME_QOI_GROUP_16` (36) arasında olmalıdır; bu aralık dışı uygulamaya sorulmadan olumsuz `ACT_CON` alır. Aralık içindeki QOI'yi `iec104_is_interrogation_supported()` kabul etmezse olumsuz `ACT_CON` gider. Kütüphane ön tanımlı grup listesi tutmaz. |
 | İkinci sorgu | Sorgu IDLE değilken gelen sorgu olumsuz `ACT_CON` alır (yanıt yuvasından). Süren sorgunun QOI ve OA değerleri değişmez. |
 | Kabul | `handle_c_ic_na_1()` yalnız sorgu durumunu kurar, çerçeve göndermez. Olumlu `ACT_CON` yanıt yuvasına girmez; `CONFIRM` aşamasından `run_interrogation()` ile gönderilir. M_EI gönderilmişse ilk deneme aynı alım çağrısında yapılır. Böylece onay beklerken gelen ikinci sorgu `REPLY_OVERLOAD` ile bağlantıyı kapatmaz. |
-| Veri | Uygulama yalnız veriyi seçer: `iec104_get_interrogation_data(qoi, data_index, &data)` sıradaki veri kümesinin tipini (`M_SP_NA_1`, `M_SP_TB_1` veya `M_ME_TF_1`), nesne dizisini ve nesne sayısını verir. Başlığı kütüphane yazar: COT sorgu yanıtıdır (sayısal olarak QOI ile aynı), OA sorgudan, CA istasyon adresinden alınır. Kütüphane diziyi kodlar ve tek ASDU'ya sığmayan kümeyi birden fazla I çerçevesine böler. Sorgu durumu iki sayaç tutar: `index` sıradaki kümeyi, `offset` o kümede işlenen nesne sayısını gösterir; ikisi de yalnız nesneler gönderime kabul edilince veya atlanınca ilerler. TX veya `k` penceresi dolarsa aynı `qoi` ve `data_index` sonraki `poll`'da tekrar istenir ve gönderim `offset`'ten sürer; bu yüzden aynı `data_index` için nesnelerin sırası ve sayısı değişmemelidir. Kodlanamayan nesne loglanır ve atlanır. Port `OK` ile `NULL` dizi, boş dizi veya gönderilmeyen tip verirse sorgu olumsuz `ACT_TERM` ile biter. Her `poll` en fazla `k` ASDU gönderir. |
+| Veri | Uygulama yalnız veriyi seçer: `iec104_get_interrogation_data(qoi, data_index, &data)` sıradaki veri kümesinin tipini (`M_SP_NA_1`, `M_SP_TB_1`, `M_ME_NC_1` veya `M_ME_TF_1`), nesne dizisini ve nesne sayısını verir. Başlığı kütüphane yazar: COT sorgu yanıtıdır (sayısal olarak QOI ile aynı), OA sorgudan, CA istasyon adresinden alınır. Kütüphane diziyi kodlar ve tek ASDU'ya sığmayan kümeyi birden fazla I çerçevesine böler. Sorgu durumu iki sayaç tutar: `index` sıradaki kümeyi, `offset` o kümede işlenen nesne sayısını gösterir; ikisi de yalnız nesneler gönderime kabul edilince veya atlanınca ilerler. TX veya `k` penceresi dolarsa aynı `qoi` ve `data_index` sonraki `poll`'da tekrar istenir ve gönderim `offset`'ten sürer; bu yüzden aynı `data_index` için nesnelerin sırası ve sayısı değişmemelidir. Kodlanamayan nesne loglanır ve atlanır. `OK` ile `object_count = 0` gelirse küme atlanır ve sıradaki `data_index` istenir. Port nesne bildirip `NULL` dizi veya gönderilmeyen tip verirse sorgu olumsuz `ACT_TERM` ile biter. Her `poll` en fazla `k` ASDU gönderir. |
 | Sonlandırma | `END` olumlu, `ERROR` olumsuz (`P/N=1`) `ACT_TERM` üretir. `ACT_TERM` yalnız son veriden sonra gider ve TX kabul edene kadar aynı P/N ile tekrar denenir; sorgu ancak o zaman IDLE olur. |
 | STOPDT ve kapanış | Aktarım `STARTED` değilken veya yanıt yuvası doluyken aşama, `index` ve `offset` korunur, veri portu çağrılmaz; sorgu `STARTDT` sonrasında sürer. `STOPDT_ACT` ve `iec104_set_sbo()` yalnız SBO seçimlerini temizler. Oturum `CLOSED` ise `run_interrogation()` sorguyu temizler; yeni bağlantıda `iec104_open()` sorguyu ve seçimleri temizler. |
 | Kendiliğinden olaylar | Eski ürünle aynı kural: sorgu sürerken `iec104_can_send_data()` `false` döner ve gönderim işlevleri veri kabul etmez (7.2). |
 | Çağrı sırası | `iec104_poll_1()` ve `iec104_data_received_1()`, oturum işleminden sonra `run_interrogation()` çağırır; bekleyen komut yanıtı sorgu çerçevelerinden önce gider. |
 | T biti | Sorgunun T biti `ACT_CON` ve `ACT_TERM`'de korunur. |
 
-**Entegrasyonda yapılacak:** `iec104_is_interrogation_supported()` QOI 20..24 için `true` döner. `iec104_get_interrogation_data()` eski üründeki veri kümelerini (hat değerleri, batarya uyarısı, DIN durumları; grup 3 ve 4 için arıza kayıtları) `qoi` ile seçer ve `data_index` sırasıyla verir. Bu eşleme sonraki adımdır.
+**İstasyon modülündeki eşleme:** `iec104_is_interrogation_supported()` QOI 20, 21 ve 22 için `true` döner. `iec104_get_interrogation_data()` veri kümelerini eski motorun `poll_interrogation()` sırasıyla verir; `data_index` küme numarasıdır:
+
+| `data_index` | Veri kümesi | QOI 20 | QOI 21 | QOI 22 |
+|---|---|---|---|---|
+| 0 | Anlık akım; kullanılan her hat için üç faz | `M_ME_NC_1` | `M_ME_TF_1` | `M_ME_TF_1` |
+| 1, 2, 3 | Enerji, yük akımı ve RF haberleşme var/yok | `M_SP_NA_1` | Yok | `M_SP_TB_1` |
+| 4 | Açma başarısız alarmı; `get_trip_failed` yoksa küme boştur | `M_SP_NA_1` | Yok | `M_SP_TB_1` |
+| 5 | Batarya uyarısı; callback veya IOA yoksa küme boştur | `M_SP_NA_1` | Yok | `M_SP_NA_1` |
+| 6 | Dijital girişler; callback yoksa veya röle/DIN IOA'sı çakışıyorsa küme boştur | `M_SP_NA_1` | Yok | Yok |
+
+- İstasyon sorgusu (QOI 20) eski motor gibi zaman etiketsiz tipleri, grup sorguları zaman etiketli tipleri kullanır.
+- Sorguya girmeyen veya verisi olmayan küme `object_count = 0` ile döner; kütüphane sıradaki kümeyi ister.
+- Callback tanımlı değilse veya alanı doldurmazsa nokta geçersiz kalite (IV=1) ve geçersiz zaman etiketiyle gönderilir.
+- Alanları bozuk zaman etiketi kodlanamaz. Nesne atlanmasın diye istasyon modülü böyle etiketi kaynağı geçersiz (IV=1) olarak gönderir.
+- Eski motor her hat için üç nesnelik ayrı ASDU gönderirdi. Yeni yapıda bir küme bütün hatları taşır ve kütüphane ASDU sınırına göre böler; nesneler ve sıraları aynıdır.
+- Arıza kayıtları (QOI 23 ve 24) henüz bağlanmadı; bu sorgular olumsuz `ACT_CON` alır.
 
 ## 4. Oturum ve U çerçeveleri
 
@@ -595,7 +610,8 @@ sequenceDiagram
 | Başlatma sonu ve kapı | Kütüphanededir (7.2). İstasyon modülü M_EI göndermez, yanıt yuvasına ve sorgu durumuna bakmaz. |
 | Batarya uyarısı | `iec104_can_send_data()` doğruysa ve kapatma isteği yoksa `libiec104_poll()` sonunda denenir; `iec104_send_m_sp_na_1()` ile `M_SP_NA_1`, tek nesne, COT 3, IOA `ioa_aku_uyarisi`. Callback yoksa veya IOA 0 ise gönderilmez. SIQ önce IV=1 ile başlatılır, sonra callback'ten okunur; ayrılmış bitler (1-3) temizlenir. Bağlantıda bir kez, sonra yalnız hattaki SIQ baytı değişince gider (yalnız kalite biti değişse de). Son değer gönderim 1 döndürünce güncellenir; 0 dönerse sonraki turda yeniden denenir. Soket reseti gönderildi bilgisini temizler. İstasyon sorgusundaki (COT 20) batarya nesnesi GI veri kümeleri adımındadır. |
 | Röle IOA'sı 0 | IOA'sı 0 bırakılmış röle kullanılmıyor sayılır; IOA=0 taşıyan `C_SC_NA_1` röleyi sürmez ve `COT=47` alır. |
-| Henüz yok | GI verisi (sorgu desteklenmiyor, olumsuz `ACT_CON`), periyodik yayın, DIN ve RF/trip gönderimleri, onaya bağlı teslim. Bunlar 7.2'deki gönderim işlevleriyle eklenir. |
+| Sorgu verisi | QOI 20, 21 ve 22 için veri kümeleri ürün callback'lerinden okunur (3.10). |
+| Henüz yok | Arıza kayıtları (QOI 23 ve 24 olumsuz `ACT_CON` alır), periyodik yayın, DIN ve RF/trip olay gönderimleri, onaya bağlı teslim. Bunlar 7.2'deki gönderim işlevleriyle eklenir. |
 
 ### 7.2 Kütüphane girişi
 
@@ -716,3 +732,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.36 | Alım, kontrol ve komut çözücü modülleri kütüphane girişinde (`iec104_1.c`) birleşti; `iec104_rx`, `iec104_control` ve `iec104_asdu_command` dosyaları kalktı. Bir komutun yolu tek dosyada okunur: `assemble_apdu()`, `process_apdu()`, `handle_command()` ve Type ID adını taşıyan işleyiciler (`handle_c_sc_na_1` gibi). `iec104_reset_1()` adı `iec104_close()` oldu, `iec104_set_sbo()` girişe eklendi. Alım sonucu ve kontrol sonucu yapıları kalktı; uygulama durumu olaylardan ve `iec104_get_close_reason_1()` ile okur. Hattaki baytlar değişmedi. Testler `test_iec104_1_receive.c` ve `test_iec104_1_command.c` dosyalarına taşındı. |
 | 2026-12-11 | 0.37 | Kodlayıcılar tek modülde (`iec104_asdu_builder`) birleşti; işlev ve nesne tipi adları Type ID'yi taşır (`iec104_asdu_build_m_sp_na_1()`, `iec104_m_sp_na_1_t` gibi). Kullanılmayan `M_SP_NA_1` ve `M_SP_TB_1` çözücüleri kaldırıldı (3.3, 3.4). `iec104_send_frame()` portundan ve oturum ayarından taşıma bağlamı parametresi kaldırıldı; kütüphane tek bağlantıyı destekler. Hattaki baytlar değişmedi. |
 | 2026-12-11 | 0.38 | Sorgu verisi portu `iec104_get_interrogation_data(qoi, data_index, &data)` oldu: uygulama yalnız tipi ve nesne dizisini seçer; başlığı kütüphane yazar, diziyi kodlar ve böler (3.10). Sorgu durumuna küme içi `offset` eklendi; `SIZE_MAX` indeks koruması kaldırıldı. Gönderim işlevleri ve sorgu ortak `send_data()` döngüsünü kullanır. Kodlanamayan nesne loglanır ve atlanır; gönderim işlevlerinin dönüşü işlenen nesne sayısıdır (7.2, kullanıcı kararı). |
+| 2026-12-11 | 0.39 | Sorgu verisi istasyon modülüne bağlandı (3.10): QOI 20, 21 ve 22 desteklenir; veri kümeleri eski motorun sırasıyla ürün callback'lerinden okunur. `M_ME_NC_1` kodlayıcısı eklendi (3.6). Boş veri kümesi (`object_count = 0`) hata sayılmaz, atlanır. QOI 23 ve 24 arıza kayıtlarıyla birlikte bağlanacak. |

@@ -102,9 +102,9 @@ typedef enum
  */
 typedef struct
 {
-    uint8_t      type_id;       /* IEC104_ASDU_TYPE_M_SP_NA_1, _M_SP_TB_1 veya _M_ME_TF_1 */
-    const void  *objects;       /* Tipe gore iec104_m_sp_na_1_t, iec104_m_sp_tb_1_t veya iec104_m_me_tf_1_t dizisi. */
-    size_t       object_count;  /* Dizideki nesne sayisi; tek ASDU'ya sigmasi gerekmez. */
+    uint8_t      type_id;       /* IEC104_ASDU_TYPE_M_SP_NA_1, _M_SP_TB_1, _M_ME_NC_1 veya _M_ME_TF_1 */
+    const void  *objects;       /* Tipe gore iec104_m_sp_na_1_t, _m_sp_tb_1_t, _m_me_nc_1_t veya _m_me_tf_1_t dizisi. */
+    size_t       object_count;  /* Dizideki nesne sayisi; tek ASDU'ya sigmasi gerekmez. 0: bu kumede veri yok. */
 } iec104_interrogation_data_t;
 
 /**
@@ -119,7 +119,8 @@ typedef struct
  *       atlanir.
  * @note Cagri kaydi tuketmez. Pencere dolarsa ayni qoi ve data_index tekrar istenir ve kutuphane kaldigi
  *       nesneden surdurur; bu yuzden ayni data_index icin nesnelerin sirasi ve sayisi degismemelidir.
- * @note OK ile bos dizi, NULL dizi veya gonderilmeyen tip ERROR sayilir.
+ * @note OK ile object_count 0 ise kume atlanir ve siradaki data_index istenir; sorgu END gelince biter.
+ *       Nesne bildirip NULL dizi veren veya gonderilmeyen tip bildiren kume ERROR sayilir.
  * @note Aktarim durmusken (STOPDT) veya yanit yuvasi doluyken cagrilmaz.
  * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
  */

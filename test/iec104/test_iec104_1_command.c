@@ -1940,10 +1940,10 @@ void test_interrogation_skips_unencodable_object(void)
 
 /**
  * @brief Port OK ile kullanilamayan kume verirse sorgu olumsuz ACT_TERM ile biter.
- * On kosul: Aktarim basladi. Port sirasiyla NULL dizi, bos dizi ve gonderilmeyen tip (C_SC_NA_1) dondurur.
+ * On kosul: Aktarim basladi. Port sirasiyla NULL dizi ve gonderilmeyen tip (C_SC_NA_1) dondurur.
  * Yontem:   Her durum icin QOI=20 ile C_IC_NA_1 gonder.
  * Beklenen: Her sorguda ACT_CON ve olumsuz ACT_TERM; veri cercevesi yok.
- * Kaynak:   iec104_get_interrogation_data() sozlesmesi: OK ile bos, NULL veya gonderilmeyen tip ERROR sayilir.
+ * Kaynak:   iec104_get_interrogation_data() sozlesmesi: nesne bildirip NULL dizi veya gonderilmeyen tip ERROR.
  */
 void test_interrogation_with_unusable_data_set_ends_negative(void)
 {
@@ -1953,11 +1953,10 @@ void test_interrogation_with_unusable_data_set_ends_negative(void)
     data_port.count = 1U;
     make_interrogation(request, 20U, 0U, STATION_ADDRESS);
 
-    for (uint8_t scenario = 0U; scenario < 3U; scenario++)
+    for (uint8_t scenario = 0U; scenario < 2U; scenario++)
     {
         data_port.has_null_objects = (scenario == 0U);
-        data_port.points_per_set   = (scenario == 1U) ? 0U : 1U;
-        data_port.type_id          = (scenario == 2U) ? IEC104_ASDU_TYPE_C_SC_NA_1 : IEC104_ASDU_TYPE_M_SP_NA_1;
+        data_port.type_id          = (scenario == 1U) ? IEC104_ASDU_TYPE_C_SC_NA_1 : IEC104_ASDU_TYPE_M_SP_NA_1;
         transport.frame_count      = 0U;
 
         receive_asdu(request, sizeof(request));
@@ -1967,6 +1966,31 @@ void test_interrogation_with_unusable_data_set_ends_negative(void)
         TEST_ASSERT_EQUAL_UINT8(COT_ACT_TERM | 0x40U, transport.frames[1][IEC104_APCI_LEN + IEC104_ASDU_COT_OFFSET]);
         TEST_ASSERT_FALSE(is_interrogation_active());
     }
+}
+
+/**
+ * @brief Bos veri kumesi atlanir; sorgu siradaki kumeyle surer ve olumlu biter.
+ * On kosul: Aktarim basladi. Port iki kume icin OK ile object_count=0 dondurur.
+ * Yontem:   QOI=20 ile C_IC_NA_1 gonder.
+ * Beklenen: ACT_CON ve olumlu ACT_TERM; veri cercevesi yok. Port 0, 1 ve 2 siralarini bir kez sorar.
+ * Kaynak:   iec104_get_interrogation_data() sozlesmesi: object_count 0 ise kume atlanir.
+ */
+void test_interrogation_skips_empty_data_set(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(12U, false);
+    data_port.count          = 2U;
+    data_port.points_per_set = 0U;
+    make_interrogation(request, 20U, 0U, STATION_ADDRESS);
+
+    receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_interrogation_frame(0U, COT_ACT_CON, 20U, 0U);
+    assert_interrogation_frame(1U, COT_ACT_TERM, 20U, 0U);
+    TEST_ASSERT_EQUAL_UINT(3U, data_port.asked_count);
+    TEST_ASSERT_EQUAL_UINT(2U, data_port.asked_indexes[2]);
 }
 
 /**

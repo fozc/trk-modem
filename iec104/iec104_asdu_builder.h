@@ -33,6 +33,9 @@
 #define IEC104_M_ME_TF_1_MAX_VALUES    ((IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN) / \
                                         (IEC104_IOA_LEN + 4U + 1U + IEC104_CP56TIME2A_LEN))
 
+/* SQ=0 ile tek ASDU'ya sigan zamansiz olcum sayisi: olcum IOA[3] + deger[4] + QDS[1]. */
+#define IEC104_M_ME_NC_1_MAX_VALUES    ((IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN) / (IEC104_IOA_LEN + 4U + 1U))
+
 /** @brief M_SP_NA_1 nesnesindeki IOA, deger ve kalite bitleri. */
 typedef struct
 {
@@ -109,6 +112,29 @@ size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_result_t *header,
 size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_result_t *header,
                                                const iec104_m_me_tf_1_t *values, size_t value_count,
                                                uint8_t *asdu, size_t asdu_size);
+
+/** @brief M_ME_NC_1 nesnesindeki IOA, kisa kayan noktali deger ve QDS. */
+typedef struct
+{
+    uint32_t    ioa;
+    float       value;
+    uint8_t     quality;    /* QDS bitleri teldeki konumlarinda; 1..3 numarali bitler ayrilmistir. */
+} iec104_m_me_nc_1_t;
+
+/**
+ * @brief M_ME_NC_1 (zaman etiketsiz kisa kayan noktali olcum) ASDU'sunu kodlar. Istasyon sorgusu yanitinda
+ *        kullanilir.
+ * @param[in] header COT, T, OA ve CA alanlari okunur. Type ID, nesne sayisi, SQ ve payload alanlari kullanilmaz.
+ * @param[in] values Kodlanacak olcumler; her olcum kendi IOA'sini tasir (SQ=0).
+ * @param[in] value_count Olcum sayisi; en fazla IEC104_M_ME_NC_1_MAX_VALUES.
+ * @param[out] asdu Hedef tampon. values ile ortusmemelidir.
+ * @param[in] asdu_size Hedef tamponun bayt sayisi.
+ * @return Yazilan ASDU bayt sayisi. Hatada 0 doner ve hedef tampona yazilmaz.
+ * @note QDS'nin ayrilmis bitleri (0x0E) set ise veya IOA 24 biti asiyorsa olcum reddedilir. Butun olcumler
+ *       dogrulandiktan sonra yazmaya baslanir.
+ */
+size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_result_t *header, const iec104_m_me_nc_1_t *values,
+                                   size_t value_count, uint8_t *asdu, size_t asdu_size);
 
 #endif /* IEC104_ASDU_BUILDER_H */
 

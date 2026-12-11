@@ -12,6 +12,7 @@
 #include "unity.h"
 #include "iec104_station.h"
 #include "iec104_config.h"
+#include "iec104_frame.h"
 #include "iec104_platform_fake.h"
 #include "iec104_util.h"
 
@@ -303,18 +304,18 @@ void test_link_activated_once_per_started_transition(void)
 }
 
 /**
- * @brief GI urun verisine baglanana kadar olumsuz ACT_CON alir.
+ * @brief Ariza kaydi gruplari (QOI 23, 24) urune baglanana kadar olumsuz ACT_CON alir.
  * On kosul: Aktarim basladi.
- * Yontem:   QOI=20 ile C_IC_NA_1 gonder.
+ * Yontem:   QOI=23 ile C_IC_NA_1 gonder.
  * Beklenen: Tek yanit; COT 7 ve P/N=1 (0x47). Olumlu ama bos sorgu gitmez.
- * Kaynak:   Istasyon modulu iskeleti: iec104_is_interrogation_supported() false.
+ * Kaynak:   iec104_is_interrogation_supported(): yalniz QOI 20, 21 ve 22 desteklenir.
  */
-void test_interrogation_is_rejected_until_product_data_is_bound(void)
+void test_fault_group_interrogation_is_rejected_until_bound(void)
 {
     uint8_t interrogation[16];
 
     start_transfer();
-    make_i_frame(interrogation, 0U, 100U, 0U, 20U);
+    make_i_frame(interrogation, 0U, 100U, 0U, 23U);
     receive(interrogation, sizeof(interrogation));
     libiec104_poll();
 
@@ -1033,6 +1034,269 @@ void test_battery_resent_on_new_connection(void)
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
     assert_battery_frame(2U, 1U, 0x00U);
+}
+
+/* ---- Sorgu verisi ---- */
+
+#define CURRENT_IOA      3000U
+#define ENERGY_IOA       3100U
+#define LOAD_IOA         3200U
+#define RF_IOA           3300U
+#define TRIP_FAILED_IOA  3400U
+#define DIN_STATES       0x05U
+
+/* Callback'lerin yazdigi zaman etiketi: 10000 ms, 30. dakika, saat 12, ayin 15'i, 6. ay, 2026. */
+static const uint8_t data_time[IEC104_CP56TIME2A_LEN] = {0x10U, 0x27U, 30U, 12U, 15U, 6U, 26U};
+static uint8_t       data_time_minute;  /* 0 degilse dakika alani bu degerle bozulur. */
+
+static void write_data_time(cp56time2a_t *timestamp)
+{
+    uint8_t bytes[IEC104_CP56TIME2A_LEN];
+
+    (void)memcpy(bytes, data_time, sizeof(bytes));
+    if (data_time_minute != 0U) {
+        bytes[2] = data_time_minute;
+    }
+
+    (void)memcpy(timestamp, bytes, sizeof(bytes));
+}
+
+/* Akim: hat * 10 + faz + 0.5 A, gecerli kalite. */
+static int get_anlik_akim(uint32_t power_line_index, uint8_t phase, float *value, qds_t *quality,
+                          cp56time2a_t *timestamp)
+{
+    *value   = ((float)power_line_index * 10.0f) + (float)phase + 0.5f;
+    *quality = (qds_t){0};
+    write_data_time(timestamp);
+
+    return 0;
+}
+
+/* Durum aileleri: yalniz faz 0 acik (SPI=1), gecerli kalite. */
+static int get_state(uint32_t power_line_index, uint8_t phase, siq_t *value, cp56time2a_t *timestamp)
+{
+    (void)power_line_index;
+    *value = (siq_t){ .spi = (phase == 0U) ? 1U : 0U };
+    write_data_time(timestamp);
+
+    return 0;
+}
+
+static uint8_t get_din_states(void)
+{
+    return DIN_STATES;
+}
+
+/* Hat 1 kullanimda; her ailenin IOA'si taban + faz. Butun callback'ler ve batarya IOA'si tanimli. */
+static void init_station_with_data(bool has_trip_failed)
+{
+    iec104_config_t config = make_config();
+    const iec104_io_t io = {
+        .send                     = send_frame,
+        .on_event                 = on_event,
+        .set_relay                = set_relay,
+        .get_anlik_akim           = get_anlik_akim,
+        .get_enerji_varyok        = get_state,
+        .get_yuk_akimi_varyok     = get_state,
+        .get_rf_haberlesme_varyok = get_state,
+        .get_trip_failed          = has_trip_failed ? get_state : NULL,
+        .get_battery_warning      = get_battery_warning,
+        .get_din_states           = get_din_states
+    };
+    power_line_t *line = use_line_1();
+
+    for (uint32_t phase = 0U; phase < (uint32_t)PHASE_MAX; phase++)
+    {
+        line->iec104.anlik_akim[phase]           = iec104_make_ioa_3byte(CURRENT_IOA + phase);
+        line->iec104.enerji_varyok[phase]        = iec104_make_ioa_3byte(ENERGY_IOA + phase);
+        line->iec104.yuk_akimi_varyok[phase]     = iec104_make_ioa_3byte(LOAD_IOA + phase);
+        line->iec104.rf_haberlesme_varyok[phase] = iec104_make_ioa_3byte(RF_IOA + phase);
+        line->iec104.trip_failed[phase]          = iec104_make_ioa_3byte(TRIP_FAILED_IOA + phase);
+    }
+
+    data_time_minute       = 0U;
+    config.ioa_aku_uyarisi = iec104_make_ioa_3byte(BATTERY_IOA);
+    product.battery_siq    = 0x01U;
+    iec104_init(&io, &config);
+}
+
+/* Aktarimi baslatir, verilen QOI ile sorgu gonderir ve poll cagirir. Sorgunun ilk yanitinin N(S) degerini
+ * dondurur: baslangicta M_EI ve batarya tanimliysa batarya uyarisi gonderilmistir. */
+static uint16_t interrogate(uint8_t qoi)
+{
+    uint8_t interrogation[16];
+
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+
+    /* Ilk cerceve STARTDT_CON'dur; kalanlar I cercevesidir. */
+    const uint16_t first_sequence = (uint16_t)(transport.frame_count - 1U);
+
+    transport.frame_count = 0U;
+    make_i_frame(interrogation, 0U, 100U, 0U, qoi);
+    receive(interrogation, sizeof(interrogation));
+    libiec104_poll();
+
+    return first_sequence;
+}
+
+/* Veri cercevesi: tip, COT, nesne sayisi, ilk IOA ve APDU boyu (nesne basina object_len bayt). */
+static void assert_data_frame(size_t index, uint8_t type_id, uint8_t cot, uint8_t object_count, uint32_t first_ioa)
+{
+    const uint8_t *frame = transport.frames[index];
+
+    TEST_ASSERT_LESS_THAN_UINT(transport.frame_count, index);
+    TEST_ASSERT_EQUAL_UINT8(type_id, frame[6]);
+    TEST_ASSERT_EQUAL_UINT8(object_count, frame[7]);
+    TEST_ASSERT_EQUAL_UINT8(cot, frame[8]);
+    TEST_ASSERT_EQUAL_UINT8(STATION_ADDRESS, frame[10]);
+    TEST_ASSERT_EQUAL_UINT32(first_ioa, (uint32_t)frame[12] | ((uint32_t)frame[13] << 8U) |
+                                        ((uint32_t)frame[14] << 16U));
+}
+
+/**
+ * @brief Istasyon sorgusu butun veri kumelerini zaman etiketsiz tiplerle, eski motorun sirasiyla gonderir.
+ * On kosul: Hat 1 kullanimda, butun callback'ler, batarya ve DIN tanimli.
+ * Yontem:   QOI=20 ile C_IC_NA_1 gonder.
+ * Beklenen: ACT_CON; akim M_ME_NC_1 (3 olcum); enerji, yuk akimi, RF ve acma basarisiz M_SP_NA_1 (3'er nokta);
+ *           batarya M_SP_NA_1 (1 nokta); DIN M_SP_NA_1 (4 nokta); ACT_TERM. Veri COT'u 20.
+ * Kaynak:   Eski iec104.c poll_interrogation() ve send_live_snapshot(): QOI 20'de zaman etiketi gonderilmez.
+ */
+void test_station_interrogation_sends_all_data_sets_untimed(void)
+{
+    /* 11.5f = 0x41380000; hat 1, faz 1. */
+    const uint8_t second_current[] = {0x00U, 0x00U, 0x38U, 0x41U, 0x00U};
+
+    init_station_with_data(true);
+    const uint16_t first_sequence = interrogate(20U);
+
+    TEST_ASSERT_EQUAL_UINT(9U, transport.frame_count);
+    assert_i_frame(0U, first_sequence, 1U, 100U, 0x07U);
+    assert_data_frame(1U, 13U, 20U, 3U, CURRENT_IOA);
+    TEST_ASSERT_EQUAL_UINT8(4U + 6U + (3U * 8U), transport.frames[1][1]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(second_current, &transport.frames[1][12U + 8U + 3U], sizeof(second_current));
+    assert_data_frame(2U, 1U, 20U, 3U, ENERGY_IOA);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[2][15]);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, transport.frames[2][19]);
+    assert_data_frame(3U, 1U, 20U, 3U, LOAD_IOA);
+    assert_data_frame(4U, 1U, 20U, 3U, RF_IOA);
+    assert_data_frame(5U, 1U, 20U, 3U, TRIP_FAILED_IOA);
+    assert_data_frame(6U, 1U, 20U, 1U, BATTERY_IOA);
+    assert_data_frame(7U, 1U, 20U, 4U, IEC104_DIN_IOA_FIRST);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[7][15]);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, transport.frames[7][19]);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[7][23]);
+    assert_i_frame(8U, (uint16_t)(first_sequence + 8U), 1U, 100U, 0x0AU);
+}
+
+/**
+ * @brief Grup 1 sorgusu yalniz anlik akimlari, zaman etiketli M_ME_TF_1 ile gonderir.
+ * On kosul: Hat 1 kullanimda, butun callback'ler tanimli.
+ * Yontem:   QOI=21 ile C_IC_NA_1 gonder.
+ * Beklenen: ACT_CON, uc olcumlu tek M_ME_TF_1 (COT 21, callback'in zaman etiketi) ve ACT_TERM.
+ * Kaynak:   Eski iec104.c poll_interrogation(): QOI_GROUP_1 siniri MAX_POWER_LINE_COUNT (yalniz akim ailesi).
+ */
+void test_group_1_interrogation_sends_only_timed_currents(void)
+{
+    init_station_with_data(true);
+    const uint16_t first_sequence = interrogate(21U);
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    assert_i_frame(0U, first_sequence, 1U, 100U, 0x07U);
+    assert_data_frame(1U, 36U, 21U, 3U, CURRENT_IOA);
+    TEST_ASSERT_EQUAL_UINT8(4U + 6U + (3U * 15U), transport.frames[1][1]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data_time, &transport.frames[1][12U + 8U], sizeof(data_time));
+    assert_i_frame(2U, (uint16_t)(first_sequence + 2U), 1U, 100U, 0x0AU);
+}
+
+/**
+ * @brief Grup 2 sorgusu DIN disindaki kumeleri zaman etiketli tiplerle gonderir; batarya M_SP_NA_1 kalir.
+ * On kosul: Hat 1 kullanimda; acma basarisiz callback'i tanimli degil.
+ * Yontem:   QOI=22 ile C_IC_NA_1 gonder.
+ * Beklenen: ACT_CON; M_ME_TF_1; enerji, yuk akimi ve RF icin M_SP_TB_1; batarya M_SP_NA_1; ACT_TERM. Acma
+ *           basarisiz ailesi ve DIN gonderilmez.
+ * Kaynak:   Eski iec104.c poll_interrogation(): DIN yalniz QOI_STATION'da; send_live_line(): get_trip_failed
+ *           NULL ise aile atlanir.
+ */
+void test_group_2_interrogation_sends_timed_states_without_din(void)
+{
+    init_station_with_data(false);
+    const uint16_t first_sequence = interrogate(22U);
+
+    TEST_ASSERT_EQUAL_UINT(7U, transport.frame_count);
+    assert_data_frame(1U, 36U, 22U, 3U, CURRENT_IOA);
+    assert_data_frame(2U, 30U, 22U, 3U, ENERGY_IOA);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[2][15]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data_time, &transport.frames[2][16], sizeof(data_time));
+    assert_data_frame(3U, 30U, 22U, 3U, LOAD_IOA);
+    assert_data_frame(4U, 30U, 22U, 3U, RF_IOA);
+    assert_data_frame(5U, 1U, 22U, 1U, BATTERY_IOA);
+    assert_i_frame(6U, (uint16_t)(first_sequence + 6U), 1U, 100U, 0x0AU);
+}
+
+/**
+ * @brief Veri kaynagi olmayan istasyonda sorgu bos ama olumlu biter.
+ * On kosul: Kullanilan hat, batarya ve DIN callback'i yok.
+ * Yontem:   QOI=20 ile C_IC_NA_1 gonder.
+ * Beklenen: Yalniz ACT_CON ve olumlu ACT_TERM.
+ * Kaynak:   Eski iec104.c: kullanilmayan hat, tanimsiz batarya ve DIN callback'i atlanir.
+ */
+void test_station_interrogation_without_data_ends_positive(void)
+{
+    const uint16_t first_sequence = interrogate(20U);
+
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_i_frame(0U, first_sequence, 1U, 100U, 0x07U);
+    assert_i_frame(1U, (uint16_t)(first_sequence + 1U), 1U, 100U, 0x0AU);
+}
+
+/**
+ * @brief Callback yoksa durum noktalari gecersiz kaliteyle, bozuk zaman etiketi IV=1 ile gonderilir.
+ * On kosul: Hat 1 kullanimda. Enerji callback'i yok; akim callback'i dakika alanini 60 yazar.
+ * Yontem:   QOI=22 ile C_IC_NA_1 gonder.
+ * Beklenen: Akim nesneleri atlanmaz, zaman etiketi 00 00 80 00 00 00 00 olur. Enerji noktalari SIQ=0x80 ve ayni
+ *           gecersiz etiketle gider.
+ * Kaynak:   Eski send_live_line(): callback yoksa IV kalitesi ve IV zaman. Bozuk alanli etiketin IV=1'e
+ *           cevrilmesi istasyon modulu kararidir (nesne atlanmasin).
+ */
+void test_missing_callback_and_bad_time_are_sent_as_invalid(void)
+{
+    const uint8_t invalid_time[IEC104_CP56TIME2A_LEN] = {0x00U, 0x00U, 0x80U, 0x00U, 0x00U, 0x00U, 0x00U};
+    iec104_config_t config = make_config();
+    const iec104_io_t io = { .send = send_frame, .on_event = on_event, .get_anlik_akim = get_anlik_akim };
+    power_line_t *line = use_line_1();
+
+    line->iec104.anlik_akim[0]    = iec104_make_ioa_3byte(CURRENT_IOA);
+    line->iec104.enerji_varyok[0] = iec104_make_ioa_3byte(ENERGY_IOA);
+    data_time_minute              = 60U;
+    iec104_init(&io, &config);
+    (void)interrogate(22U);
+    data_time_minute = 0U;
+
+    TEST_ASSERT_EQUAL_UINT(6U, transport.frame_count);
+    assert_data_frame(1U, 36U, 22U, 3U, CURRENT_IOA);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(invalid_time, &transport.frames[1][12U + 8U], sizeof(invalid_time));
+    assert_data_frame(2U, 30U, 22U, 3U, ENERGY_IOA);
+    TEST_ASSERT_EQUAL_HEX8(0x80U, transport.frames[2][15]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(invalid_time, &transport.frames[2][16], sizeof(invalid_time));
+}
+
+/**
+ * @brief DIN IOA'si baska bir noktayla cakisiyorsa sorguda DIN gonderilmez.
+ * On kosul: Hat 1'in akim IOA'si ilk DIN IOA'siyla ayni.
+ * Yontem:   QOI=20 ile C_IC_NA_1 gonder.
+ * Beklenen: Son veri cercevesi batarya; DIN cercevesi yok; sorgu olumlu biter.
+ * Kaynak:   Eski iec104_send_din_states(): configured_ioa_overlaps() dogruysa DIN atlanir.
+ */
+void test_station_interrogation_skips_din_on_ioa_overlap(void)
+{
+    init_station_with_data(false);
+    use_line_1()->iec104.anlik_akim[0] = iec104_make_ioa_3byte(IEC104_DIN_IOA_FIRST);
+    const uint16_t first_sequence = interrogate(20U);
+
+    TEST_ASSERT_EQUAL_UINT(7U, transport.frame_count);
+    assert_data_frame(5U, 1U, 20U, 1U, BATTERY_IOA);
+    assert_i_frame(6U, (uint16_t)(first_sequence + 6U), 1U, 100U, 0x0AU);
 }
 
 /*** end of file ***/

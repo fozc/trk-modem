@@ -46,6 +46,33 @@
 #define DEFAULT_K            64U
 #define DEFAULT_W            32U
 
+/* Sorgu veri kumeleri, gonderim sirasiyla. Eski motor: poll_interrogation() ve send_live_line(). */
+typedef enum
+{
+    DATA_SET_CURRENT = 0,   /* Anlik akim; kullanilan her hat icin uc faz. */
+    DATA_SET_ENERGY,        /* Enerji var/yok. */
+    DATA_SET_LOAD,          /* Yuk akimi var/yok. */
+    DATA_SET_RF,            /* RF haberlesme var/yok. */
+    DATA_SET_TRIP_FAILED,   /* Acma basarisiz alarmi. */
+    DATA_SET_BATTERY,       /* Batarya uyarisi, tek nokta. */
+    DATA_SET_DIN,           /* Dijital girisler. */
+    DATA_SET_COUNT
+} data_set_t;
+
+/* Bir veri kumesindeki en fazla nesne: butun hatlarin uc fazi. */
+#define DATA_SET_MAX_OBJECTS    ((size_t)MAX_POWER_LINE_COUNT * (size_t)PHASE_MAX)
+
+_Static_assert(DATA_SET_MAX_OBJECTS >= IEC104_DIN_COUNT, "DIN noktalari veri kumesi tamponuna sigmali");
+
+/* Sorgu portunun kutuphaneye verdigi dizi. Ayni anda tek kume kullanildigi icin tipler ayni bellegi paylasir. */
+typedef union
+{
+    iec104_m_me_nc_1_t  m_me_nc_1[DATA_SET_MAX_OBJECTS];
+    iec104_m_me_tf_1_t  m_me_tf_1[DATA_SET_MAX_OBJECTS];
+    iec104_m_sp_na_1_t  m_sp_na_1[DATA_SET_MAX_OBJECTS];
+    iec104_m_sp_tb_1_t  m_sp_tb_1[DATA_SET_MAX_OBJECTS];
+} data_objects_t;
+
 /*
  * Eski API baglam parametresi tasimadigi icin istasyon modulunun durumu dosya kapsamli tek nesnededir. Eski
  * motorla ayni cagri yollarindan (GSM verisi ve IEC 104 sureci) erisilir; ISR erisimi yoktur, erisim sozlesmesi
@@ -64,6 +91,7 @@ typedef struct
     iec104_close_reason_t       close_reason;       /* Ilk kapanis nedeni; soket reseti temizler. */
     bool                        has_battery_sent;   /* Bu baglantida batarya uyarisi TX'e kabul edildi. */
     uint8_t                     last_battery_siq;   /* Son kabul edilen batarya SIQ'su (hattaki bayt). */
+    data_objects_t              data_objects;       /* Sorgu portunun sectigi son veri kumesi. */
 } station_t;
 
 static station_t station;
@@ -278,31 +306,47 @@ static uint8_t siq_to_byte(const siq_t *siq)
 }
 
 /*
+ * Batarya uyarisi noktasini okur. Callback veya IOA tanimli degilse false doner. Callback alani doldurmazsa
+ * SCADA'ya gecersiz (IV=1) gider.
+ */
+static bool read_battery_point(iec104_m_sp_na_1_t *point)
+{
+    const uint32_t ioa = iec104_ioa_3byte_to_uint32(station.config.ioa_aku_uyarisi);
+
+    if ((station.io.get_battery_warning == NULL) || (ioa == 0U)) {
+        return false;
+    }
+
+    siq_t siq = { .invalid = 1U };
+    (void)station.io.get_battery_warning(&siq);
+
+    const uint8_t siq_byte = siq_to_byte(&siq);
+
+    *point = (iec104_m_sp_na_1_t){
+        .ioa     = ioa,
+        .value   = (siq_byte & SIQ_VALUE_BIT) != 0U,
+        .quality = (uint8_t)(siq_byte & SIQ_QUALITY_MASK)
+    };
+
+    return true;
+}
+
+/*
  * Batarya uyarisi (M_SP_NA_1, COT 3). Baglantida bir kez, sonra yalniz hattaki SIQ degisince gonderilir; son deger
  * TX kabul edince guncellenir, reddedilirse sonraki turda yeniden denenir. Eski motor: send_battery_warning().
  */
 static void send_battery_warning(void)
 {
-    const uint32_t ioa = iec104_ioa_3byte_to_uint32(station.config.ioa_aku_uyarisi);
+    iec104_m_sp_na_1_t point = {0};
 
-    if ((station.io.get_battery_warning == NULL) || (ioa == 0U)) {
+    if (!read_battery_point(&point)) {
         return;
     }
 
-    /* Callback alani doldurmazsa SCADA'ya gecersiz (IV=1) gider. */
-    siq_t siq = { .invalid = 1U };
-    (void)station.io.get_battery_warning(&siq);
-
-    const uint8_t siq_byte = siq_to_byte(&siq);
+    const uint8_t siq_byte = (uint8_t)(point.quality | (point.value ? SIQ_VALUE_BIT : 0U));
     if (station.has_battery_sent && (siq_byte == station.last_battery_siq)) {
         return;
     }
-
-    const iec104_m_sp_na_1_t point = {
-        .ioa     = ioa,
-        .value   = (siq_byte & SIQ_VALUE_BIT) != 0U,
-        .quality = (uint8_t)(siq_byte & SIQ_QUALITY_MASK)
-    };
 
     if (iec104_send_m_sp_na_1(IEC104_FRAME_COT_SPONTANEOUS, &point, 1U) == 1U)
     {
@@ -592,22 +636,292 @@ bool iec104_set_clock(const iec104_cp56time2a_t *time)
     return rtc_sync_with_source(&new_time, RTC_SOURCE_IEC104);
 }
 
-/* GI verisi urune baglanana kadar sorgu desteklenmez; SCADA olumsuz ACT_CON alir. */
-bool iec104_is_interrogation_supported(uint8_t qoi)
-{
-    (void)qoi;
+/* ---- Sorgu verisi (C_IC_NA_1): urun verisinden veri kumeleri ---- */
 
-    return false;
+/* Eski QDS bit alanini hattaki bayta cevirir; ayrilmis bitler 1-3 temizlenir. */
+static uint8_t qds_to_byte(const qds_t *quality)
+{
+    uint8_t qds_byte = 0U;
+
+    _Static_assert(sizeof(*quality) == sizeof(qds_byte), "qds_t teldeki tek bayt olmali");
+    (void)memcpy(&qds_byte, quality, sizeof(qds_byte));
+
+    return (uint8_t)(qds_byte & (IEC104_QDS_OVERFLOW | IEC104_QDS_BLOCKED | IEC104_QDS_SUBSTITUTED |
+                                 IEC104_QDS_NOT_TOPICAL | IEC104_QDS_INVALID));
 }
 
+/*
+ * Eski zaman etiketini kutuphane tipine cevirir. Alanlari bozuk etiket kodlanamaz ve nesne atlanirdi; nesne
+ * kaybolmasin diye boyle etiket kaynagi gecersiz (IV=1) olarak gonderilir.
+ */
+static iec104_cp56time2a_t convert_timestamp(const cp56time2a_t *timestamp)
+{
+    uint8_t bytes[IEC104_CP56TIME2A_LEN];
+
+    (void)memcpy(bytes, timestamp, sizeof(bytes));
+
+    iec104_cp56time2a_t time = iec104_frame_parse_cp56time2a(bytes);
+
+    if (time.status != IEC104_CP56TIME2A_VALID) {
+        time = (iec104_cp56time2a_t){ .status = IEC104_CP56TIME2A_SOURCE_INVALID };
+    }
+
+    return time;
+}
+
+/* Eski motor: istasyon sorgusu butun kumeleri, grup 1 yalniz akimlari, grup 2 DIN disindaki kumeleri gonderir. */
+static bool is_data_set_in_qoi(uint8_t qoi, data_set_t data_set)
+{
+    bool is_included = false;
+
+    switch (qoi)
+    {
+        case IEC104_FRAME_QOI_STATION:
+            is_included = true;
+        break;
+
+        case IEC104_FRAME_QOI_GROUP_1:
+            is_included = (data_set == DATA_SET_CURRENT);
+        break;
+
+        case IEC104_FRAME_QOI_GROUP_2:
+            is_included = (data_set != DATA_SET_DIN);
+        break;
+
+        default:
+            is_included = false;
+        break;
+    }
+
+    return is_included;
+}
+
+/* Kullanilan hatlarin anlik akimlarini veri kumesi tamponuna yazar; nesne sayisini dondurur. */
+static size_t fill_currents(bool is_timed)
+{
+    size_t count = 0U;
+
+    for (uint32_t line_index = 0U; line_index < MAX_POWER_LINE_COUNT; line_index++)
+    {
+        const power_line_t *line = breaker_get_power_line_by_idx(line_index);
+        if ((line == NULL) || (line->iec104.in_use == 0U)) {
+            continue;
+        }
+
+        for (uint8_t phase = 0U; phase < (uint8_t)PHASE_MAX; phase++)
+        {
+            /* Callback yoksa veya alani doldurmazsa SCADA'ya gecersiz (IV=1) gider. */
+            float        value     = 0.0f;
+            qds_t        quality   = { .invalid = 1U };
+            cp56time2a_t timestamp = { .iv_bit = 1U };
+
+            if (station.io.get_anlik_akim != NULL) {
+                (void)station.io.get_anlik_akim(line_index, phase, &value, &quality, &timestamp);
+            }
+
+            const uint32_t ioa = iec104_ioa_3byte_to_uint32(line->iec104.anlik_akim[phase]);
+
+            if (is_timed)
+            {
+                station.data_objects.m_me_tf_1[count] = (iec104_m_me_tf_1_t){
+                    .ioa = ioa, .value = value, .quality = qds_to_byte(&quality),
+                    .timestamp = convert_timestamp(&timestamp)
+                };
+            }
+            else
+            {
+                station.data_objects.m_me_nc_1[count] = (iec104_m_me_nc_1_t){
+                    .ioa = ioa, .value = value, .quality = qds_to_byte(&quality)
+                };
+            }
+
+            count++;
+        }
+    }
+
+    return count;
+}
+
+/* Hattin, durum ailesine ait uc fazlik IOA dizisi. */
+static const ioa_3byte_t *get_state_ioas(const power_line_t *line, data_set_t data_set)
+{
+    const ioa_3byte_t *ioas = NULL;
+
+    switch (data_set)
+    {
+        case DATA_SET_ENERGY:
+            ioas = line->iec104.enerji_varyok;
+        break;
+
+        case DATA_SET_LOAD:
+            ioas = line->iec104.yuk_akimi_varyok;
+        break;
+
+        case DATA_SET_RF:
+            ioas = line->iec104.rf_haberlesme_varyok;
+        break;
+
+        default:
+            ioas = line->iec104.trip_failed;
+        break;
+    }
+
+    return ioas;
+}
+
+/* Kullanilan hatlarin bir durum ailesini (enerji, yuk akimi, RF, acma basarisiz) veri kumesi tamponuna yazar. */
+static size_t fill_states(data_set_t data_set, bool is_timed)
+{
+    /* int donusu eski iec104_io_t callback sozlesmesidir. */
+    int  (*get_state)(uint32_t power_line_index, uint8_t phase, siq_t *value, cp56time2a_t *timestamp) = NULL;
+    size_t count = 0U;
+
+    switch (data_set)
+    {
+        case DATA_SET_ENERGY:
+            get_state = station.io.get_enerji_varyok;
+        break;
+
+        case DATA_SET_LOAD:
+            get_state = station.io.get_yuk_akimi_varyok;
+        break;
+
+        case DATA_SET_RF:
+            get_state = station.io.get_rf_haberlesme_varyok;
+        break;
+
+        default:
+            get_state = station.io.get_trip_failed;
+        break;
+    }
+
+    /* Eski motor gibi acma basarisiz ailesi callback yoksa hic gonderilmez; digerleri gecersiz kaliteyle gider. */
+    if ((data_set == DATA_SET_TRIP_FAILED) && (get_state == NULL)) {
+        return 0U;
+    }
+
+    for (uint32_t line_index = 0U; line_index < MAX_POWER_LINE_COUNT; line_index++)
+    {
+        const power_line_t *line = breaker_get_power_line_by_idx(line_index);
+        if ((line == NULL) || (line->iec104.in_use == 0U)) {
+            continue;
+        }
+
+        const ioa_3byte_t *ioas = get_state_ioas(line, data_set);
+
+        for (uint8_t phase = 0U; phase < (uint8_t)PHASE_MAX; phase++)
+        {
+            siq_t        siq       = { .invalid = 1U };
+            cp56time2a_t timestamp = { .iv_bit = 1U };
+
+            if (get_state != NULL) {
+                (void)get_state(line_index, phase, &siq, &timestamp);
+            }
+
+            const uint8_t  siq_byte = siq_to_byte(&siq);
+            const uint32_t ioa      = iec104_ioa_3byte_to_uint32(ioas[phase]);
+            const bool     value    = (siq_byte & SIQ_VALUE_BIT) != 0U;
+            const uint8_t  quality  = (uint8_t)(siq_byte & SIQ_QUALITY_MASK);
+
+            if (is_timed)
+            {
+                station.data_objects.m_sp_tb_1[count] = (iec104_m_sp_tb_1_t){
+                    .ioa = ioa, .value = value, .quality = quality, .timestamp = convert_timestamp(&timestamp)
+                };
+            }
+            else
+            {
+                station.data_objects.m_sp_na_1[count] = (iec104_m_sp_na_1_t){
+                    .ioa = ioa, .value = value, .quality = quality
+                };
+            }
+
+            count++;
+        }
+    }
+
+    return count;
+}
+
+/* Dijital giris durumlarini yazar. Callback yoksa veya role/DIN IOA'lari cakisiyorsa DIN gonderilmez. */
+static size_t fill_din_states(void)
+{
+    if ((station.io.get_din_states == NULL) || is_relay_or_din_ioa_used()) {
+        return 0U;
+    }
+
+    const uint8_t states = station.io.get_din_states();
+
+    for (size_t channel = 0U; channel < IEC104_DIN_COUNT; channel++)
+    {
+        station.data_objects.m_sp_na_1[channel] = (iec104_m_sp_na_1_t){
+            .ioa   = station.local_io.din[channel],
+            .value = (states & (UINT8_C(1) << channel)) != 0U
+        };
+    }
+
+    return IEC104_DIN_COUNT;
+}
+
+/* Istasyon sorgusu ile grup 1 ve 2 desteklenir. Grup 3 ve 4 (ariza kayitlari) henuz baglanmadi. */
+bool iec104_is_interrogation_supported(uint8_t qoi)
+{
+    return (qoi == IEC104_FRAME_QOI_STATION) || (qoi == IEC104_FRAME_QOI_GROUP_1) ||
+           (qoi == IEC104_FRAME_QOI_GROUP_2);
+}
+
+/*
+ * Sorgunun data_index sirasindaki veri kumesini secer; basligi, kodlamayi ve bolmeyi kutuphane yapar. Sorguya
+ * girmeyen veya verisi olmayan kume bos (object_count 0) doner ve kutuphane siradakini ister.
+ */
 iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
                                                                  iec104_interrogation_data_t *data)
 {
-    (void)qoi;
-    (void)data_index;
-    (void)data;
+    if ((data == NULL) || (data_index >= (size_t)DATA_SET_COUNT)) {
+        return IEC104_INTERROGATION_DATA_END;
+    }
 
-    return IEC104_INTERROGATION_DATA_END;
+    /* Guvenli: data_index < DATA_SET_COUNT denetlendi. */
+    const data_set_t data_set = (data_set_t)data_index;
+    /* Eski motor: istasyon sorgusu (QOI 20) zaman etiketsiz, grup sorgulari zaman etiketli tip gonderir. */
+    const bool       is_timed = (qoi != IEC104_FRAME_QOI_STATION);
+
+    *data = (iec104_interrogation_data_t){ .objects = &station.data_objects };
+    if (!is_data_set_in_qoi(qoi, data_set)) {
+        return IEC104_INTERROGATION_DATA_OK;
+    }
+
+    switch (data_set)
+    {
+        case DATA_SET_CURRENT:
+            data->type_id      = is_timed ? IEC104_ASDU_TYPE_M_ME_TF_1 : IEC104_ASDU_TYPE_M_ME_NC_1;
+            data->object_count = fill_currents(is_timed);
+        break;
+
+        case DATA_SET_ENERGY:
+        case DATA_SET_LOAD:
+        case DATA_SET_RF:
+        case DATA_SET_TRIP_FAILED:
+            data->type_id      = is_timed ? IEC104_ASDU_TYPE_M_SP_TB_1 : IEC104_ASDU_TYPE_M_SP_NA_1;
+            data->object_count = fill_states(data_set, is_timed);
+        break;
+
+        case DATA_SET_BATTERY:
+            data->type_id      = IEC104_ASDU_TYPE_M_SP_NA_1;
+            data->object_count = read_battery_point(&station.data_objects.m_sp_na_1[0]) ? 1U : 0U;
+        break;
+
+        case DATA_SET_DIN:
+            data->type_id      = IEC104_ASDU_TYPE_M_SP_NA_1;
+            data->object_count = fill_din_states();
+        break;
+
+        default:
+            data->object_count = 0U;
+        break;
+    }
+
+    return IEC104_INTERROGATION_DATA_OK;
 }
 
 /*** end of file ***/
