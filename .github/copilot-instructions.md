@@ -180,7 +180,7 @@ single allocation contract in `cpp.instructions.md`.
 | Local variables | `snake_case` | `packet_length` |
 | Global variables | **Avoid**; descriptive `snake_case` when required | `scp_rx_buffer` |
 | Static file-scope | Descriptive `snake_case` | `packet_count` |
-| Pointers | Descriptive `snake_case`, no type/storage prefix | `buffer` |
+| Pointers | Descriptive `snake_case`, no type/storage prefix; `_ptr` suffix allowed | `buffer`, `data_ptr` |
 | Boolean | `is_`, `has_`, `should_` prefix | `is_valid` |
 
 Recommended verbs and variable names for common embedded patterns are in
@@ -217,7 +217,7 @@ extern "C"
 
 ### Functions
 
-- Maximum **100 lines** per function (excluding braces and blank lines).
+- Maximum **150 lines** per function (excluding braces and blank lines; decided 2026-12-11).
 - Maximum **5 parameters**; group related parameters into a struct.
 - Prefer **early returns** (guard clauses) for argument validation to reduce nesting depth, over strict single exit point if it degrades readability.
 - All functions not part of the public API must be declared `static`.

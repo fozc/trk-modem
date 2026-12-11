@@ -51,7 +51,7 @@ Mechanical violations come from `scripts/check-rules.sh`; confirm or dismiss eac
 - File header: CS-9.15 template with the author from the project overview; `/*** end of file ***/` trailer.
 - Include order: own header, project, HAL, standard; no unused includes.
 - Logging: project logging module only; shell handlers use the shell output channel defined in the project overview.
-- Functions at most 100 lines and 5 parameters; private functions `static`; `const` where data is read-only.
+- Functions at most 150 lines and 5 parameters; private functions `static`; `const` where data is read-only.
 
 ## 6. Maintainability
 

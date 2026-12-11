@@ -89,6 +89,8 @@ from examples.
 - **Naming prefixes (decided 2026-08-20):** do NOT use the `g_` / `s_`
   variable prefixes or the `p_` pointer prefix — use plain descriptive
   snake_case names for globals, statics, pointers, and parameters (CS-7.1).
+  The `_ptr` suffix is allowed for pointers (decided 2026-12-11), for
+  example a pointer that advances through a buffer (`data_ptr`).
 - **Naming discipline:** before introducing a function or variable,
   THINK FIRST and pick the widely accepted, conventional name from
   general programming practice that reads naturally in context
@@ -105,7 +107,7 @@ from examples.
 - **File header author:** every new or edited C/C++ file header must use
   the author name and email defined in `.agents/project/project-overview.md`
   ("Project-specific rules"). Use the CS-9.15 header template; keep it ASCII.
-- Functions <= 100 lines, <= 5 parameters; private functions `static`;
+- Functions <= 150 lines (decided 2026-12-11), <= 5 parameters; private functions `static`;
   include order: own header, project, HAL, standard.
 - **Logging:** use the project logging module defined in the project
   overview — no bare `printf`/`sprintf`. Logging compile-time removable.

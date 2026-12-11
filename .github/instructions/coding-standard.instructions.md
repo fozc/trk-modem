@@ -616,7 +616,7 @@ their required names.
 
 ### CS-6.2  Functions
 
-- At most **100 lines** (excluding braces and blank lines) and at most **5
+- At most **150 lines** (excluding braces and blank lines; decided 2026-12-11) and at most **5
   parameters**; group related parameters into a structure.
 - Validate parameters with early returns at the top; every exit keeps the
   required cleanup and state.
@@ -725,7 +725,7 @@ void TIM3_IRQHandler(void)
 | Raw vs processed | `raw_` prefix for unprocessed input | `raw_adc`, `temp_centi_c` | `adc1`, `adc2` |
 | Tick / timestamp | `_ticks` | `last_sample_ticks` | `time`, `t0` |
 | Buffer | Content plus `_buffer` or `_buff`; follow the codebase's existing choice | `rx_buffer`, `frame_buff` | `buf`, `data`, `tmp` |
-| Pointer | Name the pointed-to object | `frame`, `settings` | `p_frame`, `ptr` |
+| Pointer | Name the pointed-to object; the `_ptr` suffix is allowed (decided 2026-12-11), typically for a pointer that advances through a buffer | `frame`, `settings`, `data_ptr`, `payload_ptr` | `p_frame`, bare `ptr` |
 | Global / static | Descriptive name | `sample_ring`, `current_settings` | `g_ring`, `s_settings` |
 | Constant / macro | `UPPER_SNAKE_CASE` | `ALARM_HYSTERESIS_CENTI_C` | `alarmHyst` |
 | Type | `_t` suffix | `alarm_state_t` | `AlarmState` |
@@ -1080,7 +1080,7 @@ spacing or field names:
 | Enum values | `MODULE_UPPER_SNAKE` | `FRAME_CMD_GET` |
 | Variables | `snake_case`, no prefixes | `frame_len`, `rx_buffer` |
 | Booleans | `is_`, `has_`, `should_`, `can_` | `is_valid` |
-| Pointers | Name of the pointed-to object | `frame` |
+| Pointers | Name of the pointed-to object; `_ptr` suffix allowed | `frame`, `data_ptr` |
 
 ## Appendix: Accepted Abbreviations
 
