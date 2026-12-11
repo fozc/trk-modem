@@ -19,12 +19,11 @@
 #include <stdint.h>
 #include <string.h>
 
-TEST_SOURCE_FILE("iec104_rx.c")
+TEST_SOURCE_FILE("iec104_1.c")
 TEST_SOURCE_FILE("iec104_session.c")
-TEST_SOURCE_FILE("iec104_control.c")
 TEST_SOURCE_FILE("iec104_frame.c")
-TEST_SOURCE_FILE("iec104_asdu_command.c")
 TEST_SOURCE_FILE("iec104_asdu_single_point.c")
+TEST_SOURCE_FILE("iec104_asdu_measured_value.c")
 TEST_SOURCE_FILE("iec104_platform_fake.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("cp56time2a.c")
@@ -456,6 +455,29 @@ void test_relay_overlap_rejects_both_relays(void)
     assert_i_frame(0U, 1U, 1U, 45U, 0x6FU);
 }
 
+/**
+ * @brief IOA'si 0 birakilmis role, IOA=0 tasiyan tek komutla surulmez.
+ * On kosul: Birinci rolenin IOA'si 0 (kullanilmiyor), ikincisi 10003.
+ * Yontem:   IOA=0 icin execute gonder.
+ * Beklenen: Role surulmez; tek yanit COT 47 ve P/N=1 (0x6F).
+ * Kaynak:   iec104_is_c_sc_na_1_supported(): 0 "kullanilmiyor" demektir (cakisma denetimiyle ayni kural).
+ */
+void test_unconfigured_relay_is_not_driven_by_ioa_zero(void)
+{
+    uint8_t                        command[16];
+    const iec104_local_io_config_t local_io = { .relay = {0U, RELAY_2_IOA} };
+
+    TEST_ASSERT_TRUE(iec104_set_io_map(&local_io));
+    start_transfer();
+    make_i_frame(command, 0U, 45U, 0U, 0x01U);
+    receive(command, sizeof(command));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_i_frame(0U, 1U, 1U, 45U, 0x6FU);
+}
+
 /* Sahte platformun hat deposu; nvram.h eklenirse Ceedling gercek nvram.c'yi baglar. */
 breaker_t *nvram_get_breaker_rw(void);
 
@@ -550,7 +572,7 @@ void test_relay_inside_fault_block_rejects_relay(void)
  * On kosul: CA=1 ile baslatildi, oturum yok.
  * Yontem:   CA=0 ve CA=65535 ile iec104_set_config; sonra CA=1'e execute.
  * Beklenen: Iki cagri da false; execute islenir, role bir kez surulur, ACT_CON gider.
- * Kaynak:   iec104_control_init(): CA 0 ve 65535 gecersiz; istasyon modulu basari sozlesmesini korur.
+ * Kaynak:   iec104_init_1(): CA 0 ve 65535 gecersiz; istasyon modulu basari sozlesmesini korur.
  */
 void test_rejected_config_keeps_previous_station_address(void)
 {

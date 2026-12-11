@@ -11,8 +11,6 @@
 #include "unity.h"
 #include "mock_iec104_port.h"
 #include "iec104_frame.h"
-#include "iec104_asdu_command.h"
-#include "iec104_rx.h"
 #include "iec104_session.h"
 
 #include <string.h>
@@ -46,7 +44,6 @@ static transport_t      transport;
 static uint32_t         now_ms;
 static uint32_t         send_times_ms[2];
 static iec104_session_t session;
-static iec104_rx_t      rx;
 
 static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len, int call_count)
 {
@@ -79,10 +76,39 @@ void setUp(void)
 {
     now_ms = 0U;
     memset(&transport, 0, sizeof(transport));
-    memset(&rx, 0, sizeof(rx));
     transport.is_writable = true;
     iec104_send_frame_Stub(send_frame);
     iec104_get_uptime_ms_Stub(get_time_ms);
+}
+
+/* Kutuphane girisinin oturum adimlari: APCI cozulur, oturuma verilir ve bekleyen yanit gonderilir. asdu_type,
+ * yalniz kabul edilen ve oturumu acik birakan I cercevesinde doludur; dolu yuva REPLY_OVERLOAD ile kapatir. */
+typedef struct
+{
+    iec104_session_result_t session_result;
+    uint16_t                asdu_type;      /* IEC104_ASDU_TYPE_NONE bir bayta sigmaz. */
+} receive_result_t;
+
+static receive_result_t receive(const uint8_t *frame, size_t frame_len)
+{
+    receive_result_t     result = { .session_result = IEC104_SESSION_REJECTED, .asdu_type = IEC104_ASDU_TYPE_NONE };
+    iec104_apci_result_t apci   = iec104_frame_parse_apci(frame, frame_len);
+
+    result.session_result = iec104_session_handle_apci(&session, &apci);
+    iec104_session_send_pending(&session);
+
+    bool is_i_frame = (apci.format == IEC104_APCI_I) && (result.session_result == IEC104_SESSION_ACCEPTED);
+
+    if (is_i_frame && (session.state != IEC104_SESSION_CLOSED))
+    {
+        if (session.reply_len != 0U) {
+            iec104_session_close(&session, IEC104_SESSION_CLOSE_REPLY_OVERLOAD);
+        } else {
+            result.asdu_type = frame[IEC104_APCI_LEN];
+        }
+    }
+
+    return result;
 }
 
 /* Bos olay gonderimi, sira testi icin pencereyi doldurur. t3 kapali, w yuksek tutulur. */
@@ -94,21 +120,12 @@ static void start_session(uint16_t k)
     };
 
     TEST_ASSERT_TRUE(iec104_session_open(&session, &config));
-    (void)iec104_rx_process(&rx, &session, startdt_act, sizeof(startdt_act));
+    (void)receive(startdt_act, sizeof(startdt_act));
     TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
     transport.frame_count = 0U;
 }
 
-static iec104_rx_result_t receive(const uint8_t *frame, size_t frame_len)
-{
-    iec104_rx_result_t result = iec104_rx_process(&rx, &session, frame, frame_len);
-
-    TEST_ASSERT_EQUAL_UINT(frame_len, result.consumed);
-
-    return result;
-}
-
-static iec104_rx_result_t receive_ack(uint16_t nr)
+static receive_result_t receive_ack(uint16_t nr)
 {
     const uint8_t frame[] = {0x68U, 4U, 0x01U, 0U, (uint8_t)(nr << 1U), (uint8_t)(nr >> 7U)};
 
@@ -116,7 +133,7 @@ static iec104_rx_result_t receive_ack(uint16_t nr)
 }
 
 /* SCADA'dan C_SC_NA_1 execute komutu; N(S) ve N(R) verilen degerlerdir. */
-static iec104_rx_result_t receive_command(uint16_t ns, uint16_t nr)
+static receive_result_t receive_command(uint16_t ns, uint16_t nr)
 {
     const uint8_t frame[] = {
         0x68U, 0x0EU, (uint8_t)(ns << 1U), (uint8_t)(ns >> 7U), (uint8_t)(nr << 1U), (uint8_t)(nr >> 7U),
@@ -175,7 +192,7 @@ void test_reply_waits_in_slot_until_ack_opens_window(void)
     start_session(1U);
     fill_window_and_queue_reply(false);
 
-    iec104_rx_result_t result = receive_ack(1U);
+    receive_result_t result = receive_ack(1U);
 
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
@@ -256,7 +273,7 @@ void test_accepted_command_with_pending_reply_closes_session(void)
     start_session(1U);
     fill_window_and_queue_reply(false);
 
-    iec104_rx_result_t result = receive_command(0U, 0U);
+    receive_result_t result = receive_command(0U, 0U);
 
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
     TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_NONE, result.asdu_type);
@@ -277,7 +294,7 @@ void test_command_ack_that_drains_slot_delivers_command(void)
     start_session(1U);
     fill_window_and_queue_reply(false);
 
-    iec104_rx_result_t result = receive_command(0U, 1U);
+    receive_result_t result = receive_command(0U, 1U);
 
     TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
     TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_SC_NA_1, result.asdu_type);
@@ -297,7 +314,7 @@ void test_act_term_left_in_slot_blocks_next_command(void)
     start_session(1U);
     fill_window_and_queue_reply(true);
 
-    iec104_rx_result_t result = receive_command(0U, 1U);
+    receive_result_t result = receive_command(0U, 1U);
 
     assert_i_frame(1U, 1U, act_con, sizeof(act_con));
     TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_NONE, result.asdu_type);

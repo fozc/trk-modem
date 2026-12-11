@@ -79,5 +79,11 @@ iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_
     return IEC104_INTERROGATION_DATA_END;
 }
 
+/* Bu govde port edilirken urunun baglanti olaylarina (soket kapatma, reset, replay sayaci) baglanir. */
+void iec104_handle_event(iec104_port_event_t event)
+{
+    (void)event;
+}
+
 /*** end of file ***/
 

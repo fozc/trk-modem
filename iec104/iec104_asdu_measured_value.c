@@ -23,7 +23,7 @@
 #define MAX_BODY_LEN        (IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN)
 
 /* Tek ASDU'ya sigan olcum sayisi: SQ=0'da her olcum IOA tasir (16), SQ=1'de yalniz ilk IOA yazilir (20). */
-#define MAX_VALUES_SQ0      (MAX_BODY_LEN / (IEC104_IOA_LEN + VALUE_LEN))
+#define MAX_VALUES_SQ0      IEC104_M_ME_TF_1_MAX_VALUES
 #define MAX_VALUES_SQ1      ((MAX_BODY_LEN - IEC104_IOA_LEN) / VALUE_LEN)
 
 _Static_assert(sizeof(float) == FLOAT_LEN, "IEEE 754 kisa kayan nokta 4 bayt olmalidir");

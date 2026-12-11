@@ -17,6 +17,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* SQ=0 ile tek ASDU'ya sigan nokta sayisi: govde 243 bayt; nokta IOA[3] + SIQ[1] (+ CP56Time2a[7]). */
+#define IEC104_M_SP_NA_1_MAX_POINTS    ((IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN) / (IEC104_IOA_LEN + 1U))
+#define IEC104_M_SP_TB_1_MAX_POINTS    ((IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN) / \
+                                        (IEC104_IOA_LEN + 1U + IEC104_CP56TIME2A_LEN))
+
 /** @brief Tek nokta nesneleri cozumleme durumu. */
 typedef enum
 {

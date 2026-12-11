@@ -24,6 +24,10 @@
 #define IEC104_QDS_NOT_TOPICAL     0x40U
 #define IEC104_QDS_INVALID         0x80U
 
+/* SQ=0 ile tek ASDU'ya sigan olcum sayisi: govde 243 bayt; olcum IOA[3] + deger[4] + QDS[1] + CP56Time2a[7]. */
+#define IEC104_M_ME_TF_1_MAX_VALUES    ((IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN) / \
+                                        (IEC104_IOA_LEN + 4U + 1U + IEC104_CP56TIME2A_LEN))
+
 /** @brief M_ME_TF_1 nesnesindeki IOA, olcum degeri, kalite ve zaman etiketi. */
 typedef struct
 {

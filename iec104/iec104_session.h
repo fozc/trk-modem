@@ -41,7 +41,8 @@ typedef enum
     IEC104_SESSION_CLOSE_SEQUENCE_ERROR,
     IEC104_SESSION_CLOSE_INVALID_FRAME,
     IEC104_SESSION_CLOSE_NOT_STARTED,
-    IEC104_SESSION_CLOSE_REPLY_OVERLOAD
+    IEC104_SESSION_CLOSE_REPLY_OVERLOAD,
+    IEC104_SESSION_CLOSE_INIT_TIMEOUT    /* M_EI_NA_1 t1 icinde gonderilemedi; karari iec104_1.c verir. */
 } iec104_session_close_reason_t;
 
 /** @brief APCI cercevesinin kabul sonucu. */
@@ -95,7 +96,7 @@ typedef struct
  * @return true oturum acildi. false ise yapilandirma gecersizdir.
  * @note Gecersiz yapilandirmada yalniz durum CLOSED olur. Onceki kapanis nedeni ve sayaclar
  *       okunabilir kalir, boylece eski baglantinin oturumu yanlislikla acik kalmaz.
- * @note TCP akiminin iec104_rx_t alicisini cagiran kod ayrica sifirlar.
+ * @note TCP akiminin APDU alim durumunu cagiran kod (iec104_open()) ayrica sifirlar.
  */
 bool iec104_session_open(iec104_session_t *session, const iec104_session_config_t *config);
 
@@ -122,7 +123,7 @@ iec104_session_result_t iec104_session_handle_apci(iec104_session_t *session, co
 /**
  * @brief Bekleyen U yanitlarini, komut yanitini, S onayini (w veya t2) ve STOPDT_CON'u gonderir.
  * @param[in,out] session Guncellenecek oturum. CLOSED ise hicbir sey gonderilmez.
- * @note t1 karari vermez; alim turunda karar handle_apci girisinde verilir. iec104_rx_process() APDU'dan
+ * @note t1 karari vermez; alim turunda karar handle_apci girisinde verilir. Kutuphane girisi (iec104_1.c) APDU'dan
  *       sonra bu islevi cagirir. Veri gelmediginde zamanlayicilar icin iec104_session_poll() kullanilir.
  * @pre Ayni oturuma tek baglamdan erisilir. ISR icinden cagrilmaz.
  */

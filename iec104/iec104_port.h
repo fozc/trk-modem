@@ -5,8 +5,8 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * IEC 104 kutuphanesinin tasima, zaman, komut, saat ve sorgu portlarini tanimlar. Komut portlarinin adi isledikleri
- * Type ID'yi tasir (ornegin C_SC_NA_1 icin iec104_execute_c_sc_na_1).
+ * IEC 104 kutuphanesinin tasima, zaman, komut, saat, sorgu ve olay portlarini tanimlar. Komut portlarinin adi
+ * isledikleri Type ID'yi tasir (ornegin C_SC_NA_1 icin iec104_execute_c_sc_na_1).
  */
 
 #ifndef IEC104_PORT_H
@@ -125,6 +125,23 @@ typedef struct
 iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_interrogation_request_t *request,
                                                                    uint8_t *asdu, size_t asdu_size,
                                                                    size_t *asdu_len);
+
+/** @brief Kutuphanenin uygulamaya bildirdigi olaylar. */
+typedef enum
+{
+    IEC104_PORT_EVENT_LINK_STARTED = 0,     /* STARTDT kabul edildi, veri aktarimi basladi. */
+    IEC104_PORT_EVENT_RESET_CONFIRMED,      /* C_RP_NA_1 olumlu ACT_CON gonderildi; fiziksel reset uygulamanindir. */
+    IEC104_PORT_EVENT_CLOSED                /* Oturum kapandi; neden iec104_get_close_reason_1() ile okunur. */
+} iec104_port_event_t;
+
+/**
+ * @brief Baglanti olayini uygulamaya bildirir. Bu islevi uygulamanin portu saglar.
+ * @param[in] event Olay. LINK_STARTED her STARTDT kabulunde, RESET_CONFIRMED kabul edilen her reset komutunda,
+ *                  CLOSED her TCP baglantisinda en fazla bir kez gelir.
+ * @note CLOSED sonrasinda TCP baglantisini uygulama kapatir ve iec104_close() cagirir.
+ * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
+ */
+void iec104_handle_event(iec104_port_event_t event);
 
 #endif /* IEC104_PORT_H */
 
