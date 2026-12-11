@@ -58,5 +58,27 @@ bool iec104_set_clock(const iec104_cp56time2a_t *time)
     return false;
 }
 
+/* Bu govde port edilirken urunun destekledigi sorgu gruplarina baglanir. Sablon hicbir grubu desteklemez. */
+bool iec104_is_interrogation_supported(uint8_t qoi)
+{
+    (void)qoi;
+
+    return false;
+}
+
+/* Bu govde port edilirken urunun destekledigi gruplarin veri kumelerine baglanir. Sablon veri gondermez. */
+iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_asdu_header_result_t *header,
+                                                                   size_t index, uint8_t *asdu,
+                                                                   size_t asdu_size, size_t *asdu_len)
+{
+    (void)header;
+    (void)index;
+    (void)asdu;
+    (void)asdu_size;
+    (void)asdu_len;
+
+    return IEC104_INTERROGATION_DATA_END;
+}
+
 /*** end of file ***/
 

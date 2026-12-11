@@ -195,6 +195,69 @@ static bool is_ioa_supported(const iec104_rx_result_t *received)
     return is_supported;
 }
 
+/* STOPDT_ACT ve SBO ayari degisikligi yalniz secimleri temizler; suren sorgu korunur. */
+static void clear_selections(iec104_control_t *control)
+{
+    (void)memset(control->selection, 0, sizeof(control->selection));
+}
+
+/* Sorgunun ACT_CON veya ACT_TERM'unu (IOA=0, QOI) kurar ve I cercevesi olarak gonderir; yanit yuvasini kullanmaz. */
+static bool send_interrogation_frame(const iec104_control_t *control, iec104_session_t *session, uint8_t cause,
+                                     bool is_negative)
+{
+    const uint8_t body[IEC104_IOA_LEN + 1U] = {0U, 0U, 0U, control->interrogation.qoi};
+    const iec104_asdu_header_result_t header = {
+        .type_id            = IEC104_ASDU_TYPE_C_IC_NA_1,
+        .object_count       = 1U,
+        .cause              = cause,
+        .is_test            = control->interrogation.is_test,
+        .is_negative        = is_negative,
+        .originator_address = control->interrogation.originator_address,
+        .common_address     = control->config.station_address,
+        .payload            = body,
+        .payload_len        = sizeof(body)
+    };
+    uint8_t asdu[IEC104_ASDU_HEADER_LEN + sizeof(body)];
+    size_t  asdu_len = 0U;
+
+    return iec104_frame_build_asdu(&header, asdu, sizeof(asdu), &asdu_len) &&
+           iec104_session_send_asdu(session, asdu, asdu_len);
+}
+
+/* Ortak denetimlerden gecen C_IC_NA_1: desteklenmeyen QOI veya ikinci sorgu yuvadan olumsuz ACT_CON alir.
+ * Standart sorgu araligi disindaki QOI uygulamaya sorulmaz. */
+static iec104_control_result_t start_interrogation(iec104_control_t *control, iec104_session_t *session,
+                                                   iec104_asdu_header_result_t *reply, uint8_t qoi)
+{
+    iec104_control_result_t result = { .status = IEC104_CONTROL_IGNORED };
+    bool is_qoi_supported = (qoi >= (uint8_t)IEC104_FRAME_QOI_STATION) &&
+                            (qoi <= (uint8_t)IEC104_FRAME_QOI_GROUP_16) && iec104_is_interrogation_supported(qoi);
+
+    if (!is_qoi_supported || (control->interrogation.stage != IEC104_INTERROGATION_IDLE))
+    {
+        CSLOG_WARN("IEC104 Kontrol: Sorgu reddedildi, QOI=%u suren sorgu=%u\r\n", (unsigned int)qoi,
+                   (unsigned int)(control->interrogation.stage != IEC104_INTERROGATION_IDLE));
+        result.status = send_reply(session, reply, IEC104_FRAME_COT_ACT_CON, true, false)
+                            ? IEC104_CONTROL_REPLIED
+                            : IEC104_CONTROL_REPLY_FAILED;
+
+        return result;
+    }
+
+    control->interrogation = (iec104_control_interrogation_t){
+        .stage              = IEC104_INTERROGATION_CONFIRM,
+        .qoi                = qoi,
+        .originator_address = reply->originator_address,
+        .is_test            = reply->is_test
+    };
+    result.status = IEC104_CONTROL_INTERROGATION_STARTED;
+    CSLOG("IEC104 Kontrol: Sorgu kabul edildi, QOI=%u OA=%u\r\n", (unsigned int)qoi,
+          (unsigned int)reply->originator_address);
+    iec104_control_poll(control, session);
+
+    return result;
+}
+
 bool iec104_control_init(iec104_control_t *control, const iec104_control_config_t *config)
 {
     if (control == NULL) {
@@ -244,7 +307,7 @@ bool iec104_control_set_sbo(iec104_control_t *control, bool is_sbo_active, uint3
     {
         control->config.is_sbo_active     = is_sbo_active;
         control->config.select_timeout_ms = select_timeout_ms;
-        iec104_control_reset(control);
+        clear_selections(control);
         CSLOG("IEC104 Kontrol: SBO=%u sure=%lu ms, secimler temizlendi\r\n", (unsigned int)is_sbo_active,
               (unsigned long)select_timeout_ms);
     }
@@ -254,9 +317,107 @@ bool iec104_control_set_sbo(iec104_control_t *control, bool is_sbo_active, uint3
 
 void iec104_control_reset(iec104_control_t *control)
 {
-    if (control != NULL) {
-        (void)memset(control->selection, 0, sizeof(control->selection));
+    if (control != NULL)
+    {
+        clear_selections(control);
+        control->interrogation = (iec104_control_interrogation_t){ .stage = IEC104_INTERROGATION_IDLE };
     }
+}
+
+void iec104_control_poll(iec104_control_t *control, iec104_session_t *session)
+{
+    if ((control == NULL) || (session == NULL) || (control->interrogation.stage == IEC104_INTERROGATION_IDLE)) {
+        return;
+    }
+
+    iec104_control_interrogation_t *interrogation = &control->interrogation;
+
+    if (session->state == IEC104_SESSION_CLOSED)
+    {
+        CSLOG_WARN("IEC104 Kontrol: Oturum kapandi, QOI=%u sorgusu temizlendi\r\n", (unsigned int)interrogation->qoi);
+        *interrogation = (iec104_control_interrogation_t){ .stage = IEC104_INTERROGATION_IDLE };
+
+        return;
+    }
+
+    /* STOPDT sirasinda asama ve index korunur, veri portu cagrilmaz. Yuva doluysa once komut yaniti gider. */
+    if ((session->state != IEC104_SESSION_STARTED) || (session->reply_len != 0U)) {
+        return;
+    }
+
+    if (interrogation->stage == IEC104_INTERROGATION_CONFIRM)
+    {
+        if (!send_interrogation_frame(control, session, IEC104_FRAME_COT_ACT_CON, false)) {
+            return;
+        }
+
+        interrogation->stage = IEC104_INTERROGATION_DATA;
+        CSLOG("IEC104 Kontrol: Sorgu ACT_CON gonderildi, QOI=%u\r\n", (unsigned int)interrogation->qoi);
+    }
+
+    /* Her tur en fazla k penceresi kadar ASDU gonderir; pencere dolunca send_asdu false doner. */
+    while (interrogation->stage == IEC104_INTERROGATION_DATA)
+    {
+        const iec104_asdu_header_result_t header = {
+            .cause              = interrogation->qoi,
+            .originator_address = interrogation->originator_address,
+            .common_address     = control->config.station_address
+        };
+        uint8_t asdu[IEC104_ASDU_MAX_LEN];
+        size_t  asdu_len = 0U;
+        iec104_interrogation_data_status_t data_status =
+            iec104_build_interrogation_asdu(&header, interrogation->index, asdu, sizeof(asdu), &asdu_len);
+
+        if ((data_status == IEC104_INTERROGATION_DATA_OK) &&
+            ((asdu_len < IEC104_ASDU_HEADER_LEN) || (asdu_len > sizeof(asdu))))
+        {
+            data_status = IEC104_INTERROGATION_DATA_ERROR;
+        }
+
+        if (data_status == IEC104_INTERROGATION_DATA_OK)
+        {
+            if (!iec104_session_send_asdu(session, asdu, asdu_len)) {
+                return;
+            }
+
+            if (interrogation->index == SIZE_MAX)
+            {
+                /* Sayac sifira donup ayni veriyi yeniden gondermesin; sorgu olumsuz sonlanir. */
+                interrogation->stage            = IEC104_INTERROGATION_TERMINATE;
+                interrogation->is_negative_term = true;
+                CSLOG_ERR("IEC104 Kontrol: Sorgu index siniri asildi, QOI=%u\r\n", (unsigned int)interrogation->qoi);
+            }
+            else
+            {
+                interrogation->index++;
+            }
+        }
+        else if (data_status == IEC104_INTERROGATION_DATA_END)
+        {
+            interrogation->stage            = IEC104_INTERROGATION_TERMINATE;
+            interrogation->is_negative_term = false;
+        }
+        else
+        {
+            interrogation->stage            = IEC104_INTERROGATION_TERMINATE;
+            interrogation->is_negative_term = true;
+            CSLOG_ERR("IEC104 Kontrol: Sorgu verisi kurulamadi, QOI=%u index=%u\r\n",
+                      (unsigned int)interrogation->qoi, (unsigned int)interrogation->index);
+        }
+    }
+
+    if (!send_interrogation_frame(control, session, IEC104_FRAME_COT_ACT_TERM, interrogation->is_negative_term)) {
+        return;
+    }
+
+    CSLOG("IEC104 Kontrol: Sorgu ACT_TERM gonderildi, QOI=%u P/N=%u ASDU=%u\r\n", (unsigned int)interrogation->qoi,
+          (unsigned int)interrogation->is_negative_term, (unsigned int)interrogation->index);
+    *interrogation = (iec104_control_interrogation_t){ .stage = IEC104_INTERROGATION_IDLE };
+}
+
+bool iec104_control_is_interrogation_active(const iec104_control_t *control)
+{
+    return (control != NULL) && (control->interrogation.stage != IEC104_INTERROGATION_IDLE);
 }
 
 iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104_session_t *session,
@@ -276,8 +437,8 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
     if ((received->session_result == IEC104_SESSION_ACCEPTED) && (received->apci.status == IEC104_APCI_OK) &&
         (received->apci.format == IEC104_APCI_U) && (received->apci.u_command == IEC104_U_STOPDT_ACT))
     {
-        iec104_control_reset(control);
-        CSLOG("IEC104 Kontrol: STOPDT_ACT, SBO secimleri temizlendi\r\n");
+        clear_selections(control);
+        CSLOG("IEC104 Kontrol: STOPDT_ACT, SBO secimleri temizlendi, sorgu duraklar\r\n");
 
         return result;
     }
@@ -373,11 +534,8 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
     switch (received->asdu_type)
     {
         case IEC104_ASDU_TYPE_C_IC_NA_1:
-            /* Sorgu grubu ve sorgu yanitlari uygulamaya aittir. Adresler deger olarak doner. */
-            result.status             = IEC104_CONTROL_INTERROGATION_REQUEST;
-            result.qoi                = received->asdu.interrogation.qoi;
-            result.originator_address = request->originator_address;
-            result.common_address     = control->config.station_address;
+            /* QOI ve ikinci sorgu denetlenir; kabul edilen sorguyu iec104_control_poll() yurutur. */
+            result = start_interrogation(control, session, &reply, received->asdu.interrogation.qoi);
         break;
 
         case IEC104_ASDU_TYPE_C_SC_NA_1:

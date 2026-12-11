@@ -26,6 +26,10 @@
 #define SECOND_IOA           200U
 #define THIRD_IOA            250U
 #define RESET_IOA            300U
+#define DATA_FIRST_IOA       1000U
+#define DATA_ASDU_LEN        10U
+#define INTERROGATION_LEN    10U
+#define NO_DATA_ERROR        SIZE_MAX
 #define COMMAND_ASDU_LEN     10U
 
 /* SCO degerleri: bit0 deger, bit1 ayrilmis, bit2-6 QU, bit7 select. */
@@ -84,6 +88,22 @@ static iec104_rx_t          rx;
 static iec104_control_t     control;
 static iec104_rx_result_t   received;
 
+/* Sorgu verisi portu taklidi: index sirasiyla count kadar (is_endless ise her index icin) M_SP_NA_1 uretir,
+ * error_index'te ERROR doner. */
+typedef struct
+{
+    size_t                      count;
+    size_t                      error_index;
+    bool                        is_endless;
+    bool                        should_block_tx_on_error;
+    uint32_t                    call_count;
+    uint32_t                    supported_call_count;
+    uint8_t                     last_asked_qoi;
+    iec104_asdu_header_result_t header;
+} data_port_t;
+
+static data_port_t data_port;
+
 static bool send_frame(void *tx_context, const uint8_t *frame, size_t frame_len, int call_count)
 {
     (void)call_count;
@@ -127,6 +147,52 @@ static bool is_single_command_supported(uint32_t ioa, int call_count)
     return is_command_allowed && ((ioa == FIRST_IOA) || (ioa == SECOND_IOA) || (ioa == THIRD_IOA));
 }
 
+static iec104_interrogation_data_status_t build_interrogation_asdu(const iec104_asdu_header_result_t *header,
+                                                                   size_t index, uint8_t *asdu,
+                                                                   size_t asdu_size, size_t *asdu_len,
+                                                                   int call_count)
+{
+    (void)call_count;
+    data_port.call_count++;
+    data_port.header = *header;
+
+    if (index == data_port.error_index)
+    {
+        /* Hata sonrasi ilk olumsuz ACT_TERM denemesi TX'te reddedilsin. */
+        transport.is_writable = !data_port.should_block_tx_on_error;
+
+        return IEC104_INTERROGATION_DATA_ERROR;
+    }
+
+    if (!data_port.is_endless && (index >= data_port.count)) {
+        return IEC104_INTERROGATION_DATA_END;
+    }
+
+    /* Testte IOA'nin dusuk iki bayti yeterlidir; index buyurse sarmasi beklenir. */
+    const uint16_t ioa = (uint16_t)((DATA_FIRST_IOA + index) & 0xFFFFU);
+    const uint8_t  data[DATA_ASDU_LEN] = {
+        IEC104_ASDU_TYPE_M_SP_NA_1, 1U, header->cause, header->originator_address,
+        (uint8_t)header->common_address, (uint8_t)(header->common_address >> 8U),
+        (uint8_t)ioa, (uint8_t)(ioa >> 8U), 0U, 1U
+    };
+
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(sizeof(data), asdu_size);
+    memcpy(asdu, data, sizeof(data));
+    *asdu_len = sizeof(data);
+
+    return IEC104_INTERROGATION_DATA_OK;
+}
+
+/* Urun gibi yalniz istasyon ve grup 1..4 (QOI 20..24) desteklenir. */
+static bool is_interrogation_supported(uint8_t qoi, int call_count)
+{
+    (void)call_count;
+    data_port.supported_call_count++;
+    data_port.last_asked_qoi = qoi;
+
+    return (qoi >= 20U) && (qoi <= 24U);
+}
+
 static bool set_clock(const iec104_cp56time2a_t *time, int call_count)
 {
     (void)call_count;
@@ -145,16 +211,20 @@ void setUp(void)
     memset(&transport, 0, sizeof(transport));
     memset(&command_port, 0, sizeof(command_port));
     memset(&clock_port, 0, sizeof(clock_port));
+    memset(&data_port, 0, sizeof(data_port));
     memset(&rx, 0, sizeof(rx));
     memset(&received, 0, sizeof(received));
     transport.is_writable    = true;
     command_port.is_accepted = true;
     clock_port.is_accepted   = true;
+    data_port.error_index    = NO_DATA_ERROR;
     iec104_send_frame_Stub(send_frame);
     iec104_get_uptime_ms_Stub(get_time_ms);
     iec104_execute_single_command_Stub(execute_single_command);
     iec104_is_single_command_supported_Stub(is_single_command_supported);
     iec104_set_clock_Stub(set_clock);
+    iec104_build_interrogation_asdu_Stub(build_interrogation_asdu);
+    iec104_is_interrogation_supported_Stub(is_interrogation_supported);
 }
 
 /* Oturumu acar, aktarimi baslatir ve kontrolu verilen SBO ayariyla kurar. t3 kapali, w yuksek tutulur. */
@@ -1345,25 +1415,313 @@ void test_unsupported_qualifier_and_reserved_bit_are_rejected(void)
     assert_command_reply(1U, FIRST_IOA, 0x0DU, COT_ACT_TERM);
 }
 
-/**
- * @brief Genel adrese gelen sorgu, istasyon CA'si ve istek alanlariyla uygulamaya verilir.
- * On kosul: Aktarim basladi.
- * Yontem:   CA=65535, OA=7, QOI=20 ile C_IC_NA_1 gonder.
- * Beklenen: INTERROGATION_REQUEST; qoi=20, OA=7, CA=1; kontrol yanit gondermez.
- * Kaynak:   Eski iec104.c: genel adreste yanit istasyon CA'si ile gider; QOI denetimi uygulamada.
- */
-void test_interrogation_request_carries_reply_addresses(void)
+/* C_IC_NA_1 istegi: COT=6, verilen OA, CA ve QOI; IOA=0. */
+static void make_interrogation(uint8_t *asdu, uint8_t qoi, uint8_t originator_address, uint16_t common_address)
 {
-    const uint8_t request[] = {0x64U, 1U, 0x06U, 7U, 0xFFU, 0xFFU, 0U, 0U, 0U, 20U};
+    const uint8_t request[INTERROGATION_LEN] = {
+        0x64U, 1U, 0x06U, originator_address, (uint8_t)common_address, (uint8_t)(common_address >> 8U),
+        0U, 0U, 0U, qoi
+    };
+
+    memcpy(asdu, request, sizeof(request));
+}
+
+/* Gonderilen sorgu ACT_CON/ACT_TERM cercevesi: C_IC_NA_1, verilen COT bayti, OA, CA=1, IOA=0 ve QOI. */
+static void assert_interrogation_frame(size_t index, uint8_t cot, uint8_t qoi, uint8_t originator_address)
+{
+    uint8_t expected[INTERROGATION_LEN];
+
+    make_interrogation(expected, qoi, originator_address, STATION_ADDRESS);
+    expected[IEC104_ASDU_COT_OFFSET] = cot;
+    TEST_ASSERT_LESS_THAN_UINT(transport.frame_count, index);
+    TEST_ASSERT_EQUAL_UINT(sizeof(expected) + IEC104_APCI_LEN, transport.frame_lens[index]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, &transport.frames[index][IEC104_APCI_LEN], sizeof(expected));
+}
+
+/* Gonderilen veri ASDU'su: M_SP_NA_1, COT=QOI, OA, CA=1 ve IOA=DATA_FIRST_IOA+data_index. */
+static void assert_data_frame(size_t index, uint16_t data_index, uint8_t qoi, uint8_t originator_address)
+{
+    const uint8_t *asdu = &transport.frames[index][IEC104_APCI_LEN];
+
+    TEST_ASSERT_LESS_THAN_UINT(transport.frame_count, index);
+    TEST_ASSERT_EQUAL_UINT8(IEC104_ASDU_TYPE_M_SP_NA_1, asdu[0]);
+    TEST_ASSERT_EQUAL_UINT8(qoi, asdu[IEC104_ASDU_COT_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(originator_address, asdu[3]);
+    TEST_ASSERT_EQUAL_UINT8(STATION_ADDRESS, asdu[4]);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(DATA_FIRST_IOA + data_index), asdu[6]);
+}
+
+/* SCADA, RTU'nun gonderdigi butun I cercevelerini S cercevesiyle onaylar. */
+static void receive_s_ack(void)
+{
+    const uint8_t s_frame[] = {
+        IEC104_START_BYTE, IEC104_CONTROL_LEN, 0x01U, 0U,
+        (uint8_t)(session.send_sequence << 1U), (uint8_t)(session.send_sequence >> 7U)
+    };
+
+    (void)iec104_rx_process(&rx, &session, s_frame, sizeof(s_frame));
+}
+
+/**
+ * @brief Sorgu ACT_CON, veri ve ACT_TERM sirasiyla yurutulur; genel adreste istasyon CA'si kullanilir.
+ * On kosul: Aktarim basladi, veri portu uc ASDU uretir.
+ * Yontem:   CA=65535, OA=7, QOI=20 ile C_IC_NA_1 gonder.
+ * Beklenen: INTERROGATION_STARTED; ACT_CON, uc veri (COT=20, OA=7, CA=1) ve ACT_TERM; sorgu biter.
+ * Kaynak:   Eski iec104.c poll_interrogation() CONFIRM, DATA, TERMINATE asamalari.
+ */
+void test_interrogation_runs_confirm_data_terminate_in_order(void)
+{
+    uint8_t request[INTERROGATION_LEN];
 
     start(12U, false);
+    data_port.count = 3U;
+    make_interrogation(request, 20U, 7U, 0xFFFFU);
 
     iec104_control_result_t result = receive_asdu(request, sizeof(request));
 
-    TEST_ASSERT_EQUAL(IEC104_CONTROL_INTERROGATION_REQUEST, result.status);
-    TEST_ASSERT_EQUAL_UINT8(20U, result.qoi);
-    TEST_ASSERT_EQUAL_UINT8(7U, result.originator_address);
-    TEST_ASSERT_EQUAL_UINT16(STATION_ADDRESS, result.common_address);
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_INTERROGATION_STARTED, result.status);
+    TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
+    assert_interrogation_frame(0U, COT_ACT_CON, 20U, 7U);
+    assert_data_frame(1U, 0U, 20U, 7U);
+    assert_data_frame(2U, 1U, 20U, 7U);
+    assert_data_frame(3U, 2U, 20U, 7U);
+    assert_interrogation_frame(4U, COT_ACT_TERM, 20U, 7U);
+    TEST_ASSERT_EQUAL_UINT8(20U, data_port.header.cause);
+    TEST_ASSERT_EQUAL_UINT16(STATION_ADDRESS, data_port.header.common_address);
+    TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
+}
+
+/**
+ * @brief TX veya k penceresi doluyken sorgu ayni adimda bekler ve index atlamaz.
+ * On kosul: k=2, veri portu uc ASDU uretir.
+ * Yontem:   TX kapaliyken sorgu al; TX'i ac ve poll cagir; her pencere dolusunda S onayi verip poll cagir.
+ * Beklenen: ACT_CON TX acilinca gider; veri 0, 1, 2 sirasiyla ve atlamadan gider; ACT_TERM en son gider.
+ * Kaynak:   Eski iec104.c: reddedilen adim sonraki poll'da ayni yerden denenir.
+ */
+void test_interrogation_waits_on_tx_and_window_without_skipping(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(2U, false);
+    data_port.count       = 3U;
+    transport.is_writable = false;
+    make_interrogation(request, 21U, 0U, STATION_ADDRESS);
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_INTERROGATION_STARTED, receive_asdu(request, sizeof(request)).status);
+    TEST_ASSERT_EQUAL(IEC104_INTERROGATION_CONFIRM, control.interrogation.stage);
+
+    transport.is_writable = true;
+    iec104_control_poll(&control, &session);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_interrogation_frame(0U, COT_ACT_CON, 21U, 0U);
+    assert_data_frame(1U, 0U, 21U, 0U);
+
+    receive_s_ack();
+    iec104_control_poll(&control, &session);
+    receive_s_ack();
+    iec104_control_poll(&control, &session);
+
+    TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
+    assert_data_frame(2U, 1U, 21U, 0U);
+    assert_data_frame(3U, 2U, 21U, 0U);
+    assert_interrogation_frame(4U, COT_ACT_TERM, 21U, 0U);
+    TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
+}
+
+/**
+ * @brief Ilk sorgunun ACT_CON'u beklerken gelen ikinci sorgu olumsuz ACT_CON alir ve baglanti kapanmaz.
+ * On kosul: TX kapali; ilk sorgu (QOI=20, OA=7) CONFIRM asamasinda.
+ * Yontem:   QOI=21, OA=9 ile ikinci sorgu al; TX'i ac, once oturum, sonra kontrol poll'unu cagir.
+ * Beklenen: Ikinci sorgu REPLIED; once onun olumsuz ACT_CON'u, sonra ilk sorgunun olumlu ACT_CON'u gider;
+ *           ilk sorgunun QOI ve OA'si degismez, oturum acik kalir.
+ * Kaynak:   Eski iec104.c iec104_interrogation_handler(): IDLE disinda olumsuz ACT_CON.
+ */
+void test_second_interrogation_is_rejected_while_first_waits(void)
+{
+    uint8_t first[INTERROGATION_LEN];
+    uint8_t second[INTERROGATION_LEN];
+
+    start(12U, false);
+    transport.is_writable = false;
+    make_interrogation(first, 20U, 7U, STATION_ADDRESS);
+    make_interrogation(second, 21U, 9U, STATION_ADDRESS);
+    (void)receive_asdu(first, sizeof(first));
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, receive_asdu(second, sizeof(second)).status);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
+    TEST_ASSERT_EQUAL_UINT8(20U, control.interrogation.qoi);
+    TEST_ASSERT_EQUAL_UINT8(7U, control.interrogation.originator_address);
+
+    transport.is_writable = true;
+    iec104_session_poll(&session);
+    iec104_control_poll(&control, &session);
+
+    assert_reply(0U, second, sizeof(second), COT_NEGATIVE_CON);
+    assert_interrogation_frame(1U, COT_ACT_CON, 20U, 7U);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
+}
+
+/**
+ * @brief Veri portu hata verirse olumsuz ACT_TERM, TX kabul edene kadar P/N=1 ile denenir.
+ * On kosul: Veri portu index=1'de ERROR doner ve ilk ACT_TERM denemesinde TX'i kapatir.
+ * Yontem:   Sorgu al; TX'i ac ve poll cagir.
+ * Beklenen: ACT_CON ve veri 0 gider; ilk ACT_TERM reddedilir; ikinci denemede P/N=1 (COT 0x4A) gider;
+ *           olumlu ACT_TERM hic gitmez ve port tekrar cagrilmaz.
+ * Kaynak:   Eski iec104.c iec104_send_general_interrogation_term(qoi, is_negative).
+ */
+void test_interrogation_data_error_sends_negative_term_until_accepted(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(12U, false);
+    data_port.count                    = 3U;
+    data_port.error_index              = 1U;
+    data_port.should_block_tx_on_error = true;
+    make_interrogation(request, 20U, 0U, STATION_ADDRESS);
+    (void)receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    TEST_ASSERT_EQUAL(IEC104_INTERROGATION_TERMINATE, control.interrogation.stage);
+    uint32_t port_calls = data_port.call_count;
+
+    transport.is_writable = true;
+    iec104_control_poll(&control, &session);
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    assert_interrogation_frame(2U, 0x4AU, 20U, 0U);
+    TEST_ASSERT_EQUAL_UINT32(port_calls, data_port.call_count);
+    TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
+}
+
+/**
+ * @brief Son index'teki veri gonderilince sayac sifira donmez; sorgu olumsuz ACT_TERM ile biter.
+ * On kosul: k=2; sorgu DATA asamasinda, index=SIZE_MAX; veri portu her index icin veri uretir.
+ * Yontem:   poll cagir.
+ * Beklenen: SIZE_MAX numarali veri gider, ardindan P/N=1 ACT_TERM (COT 0x4A) gider; port index 0 ile
+ *           yeniden cagrilmaz ve sorgu biter.
+ * Kaynak:   iec104_port.h index sozlesmesi; sayac sarmasi ayni veriyi yeniden gonderirdi.
+ */
+void test_interrogation_index_limit_ends_with_negative_term(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(2U, false);
+    data_port.is_endless  = true;
+    data_port.error_index = SIZE_MAX - 1U;   /* NO_DATA_ERROR SIZE_MAX'a esittir; son index veri uretmelidir. */
+    transport.is_writable = false;
+    make_interrogation(request, 20U, 0U, STATION_ADDRESS);
+    (void)receive_asdu(request, sizeof(request));
+    transport.is_writable = true;
+    iec104_control_poll(&control, &session);
+    receive_s_ack();
+    TEST_ASSERT_EQUAL(IEC104_INTERROGATION_DATA, control.interrogation.stage);
+
+    control.interrogation.index = SIZE_MAX;
+    transport.frame_count       = 0U;
+    data_port.call_count        = 0U;
+    iec104_control_poll(&control, &session);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, data_port.call_count);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT8(IEC104_ASDU_TYPE_M_SP_NA_1, transport.frames[0][IEC104_APCI_LEN]);
+    assert_interrogation_frame(1U, 0x4AU, 20U, 0U);
+    TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
+}
+
+/**
+ * @brief Standart aralik disindaki veya uygulamanin desteklemedigi QOI olumsuz ACT_CON alir.
+ * On kosul: Uygulama portu yalniz QOI 20..24'u destekler.
+ * Yontem:   QOI=19 (standart sorgu araligi disi), QOI=25 (grup 5, desteklenmiyor) ve QOI=37 ile gonder.
+ * Beklenen: Hepsi REPLIED ve olumsuz ACT_CON; destek portu yalniz QOI=25 icin sorulur; veri portu cagrilmaz.
+ * Kaynak:   IEC 60870-5-101 QOI: 20 istasyon, 21..36 grup 1..16; grup destegi uygulamaya aittir.
+ */
+void test_interrogation_with_unsupported_qoi_is_rejected(void)
+{
+    static const uint8_t qoi_values[] = {19U, 25U, 37U};
+    uint8_t request[INTERROGATION_LEN];
+
+    start(12U, false);
+    for (size_t i = 0U; i < sizeof(qoi_values); i++)
+    {
+        make_interrogation(request, qoi_values[i], 0U, STATION_ADDRESS);
+        transport.frame_count = 0U;
+        TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, receive_asdu(request, sizeof(request)).status);
+        assert_reply(0U, request, sizeof(request), COT_NEGATIVE_CON);
+    }
+
+    TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
+    TEST_ASSERT_EQUAL_UINT32(1U, data_port.supported_call_count);
+    TEST_ASSERT_EQUAL_UINT8(25U, data_port.last_asked_qoi);
+    TEST_ASSERT_EQUAL_UINT32(0U, data_port.call_count);
+}
+
+/**
+ * @brief STOPDT sirasinda sorgu duraklar, veri portu cagrilmaz; STARTDT sonrasinda kaldigi yerden surer.
+ * On kosul: k=2; ACT_CON ve veri 0 gitti, pencere dolu.
+ * Yontem:   STOPDT_ACT al, S onayi ver, poll cagir; STARTDT_ACT al, poll ve onaylarla sorguyu bitir.
+ * Beklenen: Durmusken port cagrilmaz ve index 1'de kalir; sonra veri 1, 2 ve ACT_TERM gider.
+ * Kaynak:   Eski iec104.c: STOPDT_ACT yalniz role secimlerini temizler, sorguya dokunmaz.
+ */
+void test_interrogation_pauses_during_stopdt_and_resumes(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(2U, false);
+    data_port.count = 3U;
+    make_interrogation(request, 20U, 0U, STATION_ADDRESS);
+    (void)receive_asdu(request, sizeof(request));
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+
+    received = iec104_rx_process(&rx, &session, stopdt_act, sizeof(stopdt_act));
+    (void)iec104_control_process(&control, &session, &received);
+    receive_s_ack();
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STOPPED, session.state);
+    uint32_t port_calls = data_port.call_count;
+    iec104_control_poll(&control, &session);
+    TEST_ASSERT_EQUAL_UINT32(port_calls, data_port.call_count);
+    TEST_ASSERT_EQUAL(IEC104_INTERROGATION_DATA, control.interrogation.stage);
+    TEST_ASSERT_EQUAL_UINT16(1U, control.interrogation.index);
+
+    (void)iec104_rx_process(&rx, &session, startdt_act, sizeof(startdt_act));
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
+    transport.frame_count = 0U;
+    iec104_control_poll(&control, &session);
+    receive_s_ack();
+    iec104_control_poll(&control, &session);
+
+    assert_data_frame(0U, 1U, 20U, 0U);
+    assert_data_frame(1U, 2U, 20U, 0U);
+    assert_interrogation_frame(2U, COT_ACT_TERM, 20U, 0U);
+    TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
+}
+
+/**
+ * @brief SBO ayari sorguyu iptal etmez; yeni baglanti sifirlamasi ve kapali oturum sorguyu temizler.
+ * On kosul: TX kapali; sorgu CONFIRM asamasinda.
+ * Yontem:   set_sbo cagir; sonra iec104_control_reset cagir; ayrica kapali oturumla poll cagir.
+ * Beklenen: set_sbo sonrasi sorgu surer; reset ve kapali oturum sorguyu temizler, veri portu cagrilmaz.
+ * Kaynak:   iec104_control_reset() ve iec104_control_poll() sozlesmesi.
+ */
+void test_interrogation_survives_sbo_change_and_is_cleared_on_reset_or_close(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(12U, false);
+    transport.is_writable = false;
+    make_interrogation(request, 20U, 0U, STATION_ADDRESS);
+    (void)receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_TRUE(iec104_control_set_sbo(&control, true, SELECT_TIMEOUT_MS));
+    TEST_ASSERT_TRUE(iec104_control_is_interrogation_active(&control));
+    iec104_control_reset(&control);
+    TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
+
+    (void)receive_asdu(request, sizeof(request));
+    TEST_ASSERT_TRUE(iec104_control_is_interrogation_active(&control));
+    iec104_session_close(&session, IEC104_SESSION_CLOSE_INVALID_FRAME);
+    transport.is_writable = true;
+    iec104_control_poll(&control, &session);
+    TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
+    TEST_ASSERT_EQUAL_UINT32(0U, data_port.call_count);
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 }
 
@@ -1371,7 +1729,7 @@ void test_interrogation_request_carries_reply_addresses(void)
  * @brief IOA'si sifir olmayan sorgu COT=47 ile reddedilir.
  * On kosul: CA dogru.
  * Yontem:   IOA=5 ile C_IC_NA_1 gonder.
- * Beklenen: COT=47 ve P/N=1; INTERROGATION_REQUEST donmez.
+ * Beklenen: COT=47 ve P/N=1; sorgu baslamaz.
  * Kaynak:   Eski iec104.c: C_IC_NA_1 IOA sifir olmalidir.
  */
 void test_interrogation_with_nonzero_ioa_is_rejected(void)

@@ -192,6 +192,32 @@ typedef enum
     IEC104_FRAME_COT_UNKNOWN_IOA          = 47U
 } iec104_frame_cot_t;
 
+/**
+ * @brief C_IC_NA_1 QOI degerleri (IEC 60870-5-101 7.2.6.22). Veri ASDU'larinin COT'u QOI'nin kendisidir.
+ * @note 0 kullanilmaz, 1..19 ve 37..63 ayrilmistir, 64..255 ozel kullanimdir. Hangi grubun desteklendigine
+ *       uygulama iec104_is_interrogation_supported() ile karar verir.
+ */
+typedef enum
+{
+    IEC104_FRAME_QOI_STATION  = 20U,
+    IEC104_FRAME_QOI_GROUP_1  = 21U,
+    IEC104_FRAME_QOI_GROUP_2  = 22U,
+    IEC104_FRAME_QOI_GROUP_3  = 23U,
+    IEC104_FRAME_QOI_GROUP_4  = 24U,
+    IEC104_FRAME_QOI_GROUP_5  = 25U,
+    IEC104_FRAME_QOI_GROUP_6  = 26U,
+    IEC104_FRAME_QOI_GROUP_7  = 27U,
+    IEC104_FRAME_QOI_GROUP_8  = 28U,
+    IEC104_FRAME_QOI_GROUP_9  = 29U,
+    IEC104_FRAME_QOI_GROUP_10 = 30U,
+    IEC104_FRAME_QOI_GROUP_11 = 31U,
+    IEC104_FRAME_QOI_GROUP_12 = 32U,
+    IEC104_FRAME_QOI_GROUP_13 = 33U,
+    IEC104_FRAME_QOI_GROUP_14 = 34U,
+    IEC104_FRAME_QOI_GROUP_15 = 35U,
+    IEC104_FRAME_QOI_GROUP_16 = 36U
+} iec104_frame_qoi_t;
+
 /** @brief CP56Time2a zaman etiketinin dogrulama durumu. */
 typedef enum
 {

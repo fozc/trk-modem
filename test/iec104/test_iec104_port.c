@@ -64,5 +64,23 @@ void test_unimplemented_clock_read_returns_invalid_source(void)
     TEST_ASSERT_EQUAL(IEC104_CP56TIME2A_SOURCE_INVALID, iec104_get_clock().status);
 }
 
+/**
+ * @brief Port edilmemis sorgu portlari hicbir grubu desteklemez ve veri uretmez.
+ * On kosul: Sablon port derlenir.
+ * Yontem:   QOI=20 icin destek sor, index=0 icin veri iste.
+ * Beklenen: Destek false; veri END.
+ * Kaynak:   iec104_port.h sozlesmesi; kutuphane on tanimli grup listesi tutmaz.
+ */
+void test_unimplemented_interrogation_ports_support_nothing(void)
+{
+    const iec104_asdu_header_result_t header = { .cause = 20U, .common_address = 1U };
+    uint8_t asdu[IEC104_ASDU_MAX_LEN];
+    size_t  asdu_len = 0U;
+
+    TEST_ASSERT_FALSE(iec104_is_interrogation_supported(20U));
+    TEST_ASSERT_EQUAL(IEC104_INTERROGATION_DATA_END,
+                      iec104_build_interrogation_asdu(&header, 0U, asdu, sizeof(asdu), &asdu_len));
+}
+
 /*** end of file ***/
 

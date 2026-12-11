@@ -78,6 +78,42 @@ iec104_cp56time2a_t iec104_get_clock(void);
  */
 bool iec104_set_clock(const iec104_cp56time2a_t *time);
 
+/**
+ * @brief Istasyon veya grup sorgusunun bu urunde desteklenip desteklenmedigini bildirir. Bu islevi uygulamanin
+ *        portu saglar.
+ * @param[in] qoi IEC104_FRAME_QOI_STATION..IEC104_FRAME_QOI_GROUP_16 araligindaki QOI.
+ * @return true sorgu kabul edilir. false ise sorgu olumsuz ACT_CON alir.
+ * @note Kutuphane on tanimli grup listesi tutmaz. Standart aralik disindaki QOI bu isleve sorulmadan reddedilir.
+ * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
+ */
+bool iec104_is_interrogation_supported(uint8_t qoi);
+
+/** @brief Sorgu verisi portunun sonucu. */
+typedef enum
+{
+    IEC104_INTERROGATION_DATA_OK = 0,   /* ASDU kodlandi; asdu_len gecerli. */
+    IEC104_INTERROGATION_DATA_END,      /* Bu QOI icin gonderilecek veri kalmadi. */
+    IEC104_INTERROGATION_DATA_ERROR     /* ASDU kurulamadi; sorgu olumsuz ACT_TERM ile biter. */
+} iec104_interrogation_data_status_t;
+
+/**
+ * @brief Genel veya grup sorgusunun index sirasindaki veri ASDU'sunu kodlar. Bu islevi uygulamanin portu saglar.
+ * @param[in] header Hazir baslik: cause sorgunun QOI'si (20..36), originator_address sorgudan, common_address
+ *                   istasyon adresi. Tip, nesne sayisi ve SQ'yu kodlayici yazar.
+ * @param[in] index 0'dan baslayan ASDU sirasi. Gonderim kabul edilmezse ayni index tekrar istenir. SIZE_MAX
+ *                  sirasindaki ASDU gonderildikten sonra sorgu olumsuz ACT_TERM ile biter; index sifira donmez.
+ * @param[out] asdu Hedef tampon.
+ * @param[in] asdu_size Hedef tamponun boyu.
+ * @param[out] asdu_len OK ile yazilan ASDU boyu.
+ * @return OK, END veya ERROR.
+ * @note ASDU index'e gore uretilir; cagri kaydi tuketmez. Ayni index birden cok kez istenebilir.
+ * @note Aktarim durmusken (STOPDT) veya yanit yuvasi doluyken cagrilmaz.
+ * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
+ */
+iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_asdu_header_result_t *header,
+                                                                   size_t index, uint8_t *asdu,
+                                                                   size_t asdu_size, size_t *asdu_len);
+
 #endif /* IEC104_PORT_H */
 
 /*** end of file ***/

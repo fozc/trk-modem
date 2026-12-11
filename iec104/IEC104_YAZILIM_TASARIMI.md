@@ -49,7 +49,7 @@ flowchart LR
 | [Çerçeve](iec104_frame.c) | APDU tel sabitlerini, üç baytlık IOA okumasını ve CP56Time2a çözme, doğrulama ve yazma işlevlerini tanımlar; takvim kuralı tek yerdedir. I, S ve U biçimlerini doğrular, sıra alanlarını veya komutu çözer. I çerçevesindeki ASDU başlığını çözer ve gövdeyi işaret eder. Verilen başlık alanlarını ve gövdeyi yanıt ASDU'su olarak kodlar (`iec104_frame_build_asdu`). | APCI ve başlık sonucu çağırana döner. Gövde RX tamponunda kalır. Kodlanan ASDU çağıranın tamponuna yazılır. |
 | [Oturum](iec104_session.c) | Veri aktarım durumunu, sıra numaralarını, bekleyen yanıtları ve zaman aşımını yönetir. Gönderilemeyen komut yanıtını tek yanıt yuvasında tutar. | Oturum durumu, tek yanıt yuvası (en fazla 249 bayt) ve uygulamanın ayırdığı gönderim zamanı dizisi. |
 | [Komut nesneleri](iec104_asdu_command.c) | Komut Type ID listesini ve oturumdan önceki komut başlığı denetimini tutar. `C_IC_NA_1` için IOA ve QOI, `C_SC_NA_1` için IOA ve SCO, `C_TS_TA_1` için IOA, `C_CS_NA_1` için IOA ve CP56Time2a, `C_RP_NA_1` için IOA ve QRP alanlarını çözer. | Sonuçlar değer olarak çağırana döner. |
-| [Kontrol](iec104_control.c) | Alım sonucundaki komutta ret sırasını (3.1) uygular. İlk `switch` her tipin ret alanlarını (gövde durumu, genel adres izni) doldurur, ortak zincir tek yerde kalır, ikinci `switch` denetimden geçen komutu tipine göre işler. Yeni komut tipi iki `switch`'e birer `case` ekler; IOA'sını uygulamaya soran bir tip ayrıca `is_ioa_supported()` içine `case` ekler (varsayılan `true`, yani yalnız çözücünün `INVALID_IOA` sonucu denetlenir). Tip ayrımı alım sonucundaki `asdu_type` (Type ID) ile yapılır. Tek komutta QU, SBO ve uygulama çağrısı adımlarını yürütür, yanıtı kodlayıp oturuma verir (3.5). Kabul edilen `STOPDT_ACT` ile SBO seçimlerini temizler. `C_IC_NA_1` için yalnız ortak denetimleri yapar ve sorgu isteğini uygulamaya verir. `C_TS_TA_1` için ortak denetimlerden sonra isteğin kopyasını olumlu `ACT_CON` olarak gönderir (3.7). | İstasyon adresi, SBO ayarı ve IOA'ya göre tutulan iki yerlik SBO seçim tablosu. IOA'nın neye karşılık geldiğini bilmez. |
+| [Kontrol](iec104_control.c) | Alım sonucundaki komutta ret sırasını (3.1) uygular, genel ve grup sorgusunu yürütür (3.10). İlk `switch` her tipin ret alanlarını (gövde durumu, genel adres izni) doldurur, ortak zincir tek yerde kalır, ikinci `switch` denetimden geçen komutu tipine göre işler. Yeni komut tipi iki `switch`'e birer `case` ekler; IOA'sını uygulamaya soran bir tip ayrıca `is_ioa_supported()` içine `case` ekler (varsayılan `true`, yani yalnız çözücünün `INVALID_IOA` sonucu denetlenir). Tip ayrımı alım sonucundaki `asdu_type` (Type ID) ile yapılır. Tek komutta QU, SBO ve uygulama çağrısı adımlarını yürütür, yanıtı kodlayıp oturuma verir (3.5). Kabul edilen `STOPDT_ACT` ile SBO seçimlerini temizler. `C_IC_NA_1` için yalnız ortak denetimleri yapar ve sorgu isteğini uygulamaya verir. `C_TS_TA_1` için ortak denetimlerden sonra isteğin kopyasını olumlu `ACT_CON` olarak gönderir (3.7). | İstasyon adresi, SBO ayarı ve IOA'ya göre tutulan iki yerlik SBO seçim tablosu. IOA'nın neye karşılık geldiğini bilmez. |
 | [Tek nokta bilgisi](iec104_asdu_single_point.c) | `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kaliteyi; zamanlı tip için CP56Time2a etiketini çözer ve aynı alanlardan ASDU kodlar (3.6). CP56Time2a işlevleri çerçeve modülünden kullanılır. | Çözülen noktalar çağıranın dizisine, kodlanan ASDU çağıranın tamponuna yazılır. |
 | [Port](iec104_port.h) | TX'i, açılıştan beri geçen süreyi (`iec104_get_uptime_ms`), RTC tarih-saatini (`iec104_get_clock`), tek komutları ve saat ayarını (`iec104_set_clock`) platforma bağlar. Tek komut IOA'sının röle, dijital çıkış veya başka bir işlem olduğuna uygulama karar verir. Alınan TCP baytlarını uygulama doğrudan `iec104_rx_process()` işlevine verir. | Platform tamponları ve saat kaynağı uygulamaya aittir. |
 
@@ -217,7 +217,7 @@ sequenceDiagram
     end
 ```
 
-Başarılı sonuçta QOI teldeki değeriyle döner. Desteklenen sorgu grupları, COT denetimi ve ASDU yanıtı çağıran katmanın sorumluluğundadır. Başarılı çözümleme `CSLOG` ile IOA ve QOI’yi, nesne reddi `CSLOG_WARN` ile nedenini gösterir. [İstasyon sorgusu sözleşmesi](iec104_asdu_command.h) · [Nesne çözümleme testleri](../test/iec104/test_iec104_asdu_command.c)
+Başarılı sonuçta QOI teldeki değeriyle döner. QOI denetimi ve sorgunun yürütülmesi kontrol katmanındadır (3.10). Başarılı çözümleme `CSLOG` ile IOA ve QOI’yi, nesne reddi `CSLOG_WARN` ile nedenini gösterir. [İstasyon sorgusu sözleşmesi](iec104_asdu_command.h) · [Nesne çözümleme testleri](../test/iec104/test_iec104_asdu_command.c)
 
 ### 3.3 Çok nesneli tek nokta bilgisi
 
@@ -287,7 +287,7 @@ flowchart TD
     KIND -->|Hayır| ORDER[Ret sırası: 44, 46, 44, 45, T/PN, 47]
     ORDER -->|IOA adımı| SUP[iec104_is_single_command_supported]
     ORDER -->|Ret| NEG[Olumsuz yanıt]
-    ORDER -->|C_IC_NA_1| REQ[INTERROGATION_REQUEST]
+    ORDER -->|C_IC_NA_1| REQ[Sorgu: 3.10]
     ORDER -->|C_SC_NA_1| QU{QU 0 veya 3 ve ayrılmış bit 0 mı?}
     QU -->|Hayır| NCON[Olumsuz ACT_CON]
     QU -->|Evet| SE{Select mi?}
@@ -322,7 +322,7 @@ SBO ayarı web arayüzündeki **SBO etkin** kutusundan gelir. NVRAM varsayılan�
 
 Bu adımda mevcut reset yolu (`C_RP_NA_1`, olumlu yanıt TX'e kabul edildikten sonra yeniden başlatma) değiştirilmez. Tek komut portu ileride reset gibi bir işleme bağlanırsa bu sıralama ayrıca ele alınmalıdır. [Eski reset akışı](../Application/libiec104/iec104.c)
 
-`INTERROGATION_REQUEST`, sorgunun kabul edildiği veya yanıtlandığı anlamına gelmez. QOI denetimi, sorgu sürerken gelen ikinci sorgu, `ACT_CON` ve sorgu yanıtları uygulamaya aittir. Sonuç QOI'yi, isteğin OA'sını ve yanıtta kullanılacak CA'yı (genel adreste istasyon adresi) değer olarak taşır.
+`C_IC_NA_1` sorgusu kontrol katmanında yürütülür; kurallar 3.10'dadır.
 
 ### 3.6 İzleme bilgisinin kodlanması
 
@@ -381,6 +381,37 @@ Gövde IOA[3] ve QRP[1] olmak üzere 4 bayttır. [Komut çözücüsü](iec104_as
 | QRP | Yalnız `1` (genel reset) kabul edilir. `2` (olay tamponu) arşive dokunmadan, diğer değerler tanımsız olarak olumsuz `ACT_CON` alır. |
 | Yanıt | Gövde istekteki gibi döner, `ACT_TERM` yoktur. Olumlu `ACT_CON` oturuma kabul edilirse sonuç `RESET_REQUEST` olur; `send_reply` reddederse `REPLY_FAILED` olur ve reset istenmez. |
 | Uygulama | Reset, olumlu `ACT_CON` TX'e kabul edilince başlatılır. `RESET_REQUEST` dönüşünden hemen sonra ve her `poll` ile `iec104_rx_process()` dönüşünde, yeni ASDU `iec104_control_process()` işlevine verilmeden önce `session.reply_len` sıfırsa istek bir kez tüketilir; değilse ve oturum `CLOSED` ise istek silinir. Reset beklerken uygulama `iec104_session_send_reply()` işlevini başka bir yoldan çağırmamalıdır; API bunu zorunlu kılmaz, entegrasyon kuralıdır. Bu kurala uyulduğunda yuvayı yalnız kontrol katmanı doldurur ve başka bir yanıt karar verilmeden yuvaya giremez; oturuma reset bayrağı gerekmez. Fiziksel reset uygulamaya aittir. |
+
+### 3.10 Genel ve grup sorgusu (C_IC_NA_1)
+
+Sorgunun sırasını kütüphane yönetir, veriyi uygulama sağlar. Eski üründeki `poll_interrogation()` aşamaları korunur. [Kontrol](iec104_control.c) · [Port sözleşmesi](iec104_port.h) · [Kontrol testleri](../test/iec104/test_iec104_control.c)
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> CONFIRM: QOI destekleniyor ve sorgu yok
+    CONFIRM --> DATA: ACT_CON TX'e kabul edildi
+    DATA --> DATA: Veri ASDU'su kabul edildi, index + 1
+    DATA --> TERMINATE: Port END (olumlu) veya ERROR (olumsuz)
+    TERMINATE --> IDLE: ACT_TERM TX'e kabul edildi
+    CONFIRM --> IDLE: Oturum CLOSED veya iec104_control_reset()
+    DATA --> IDLE: Oturum CLOSED veya iec104_control_reset()
+    TERMINATE --> IDLE: Oturum CLOSED veya iec104_control_reset()
+```
+
+| Konu | Kural |
+|---|---|
+| QOI | `IEC104_FRAME_QOI_STATION` (20) ile `IEC104_FRAME_QOI_GROUP_16` (36) arasında olmalıdır; bu aralık dışı uygulamaya sorulmadan olumsuz `ACT_CON` alır. Aralık içindeki QOI'yi `iec104_is_interrogation_supported()` kabul etmezse olumsuz `ACT_CON` gider. Kütüphane ön tanımlı grup listesi tutmaz. |
+| İkinci sorgu | Sorgu IDLE değilken gelen sorgu olumsuz `ACT_CON` alır (yanıt yuvasından). Süren sorgunun QOI ve OA değerleri değişmez. |
+| Kabul | Sonuç `INTERROGATION_STARTED` olur; `ACT_CON`'un TX'e ulaştığını göstermez. Olumlu `ACT_CON` yanıt yuvasına girmez; `CONFIRM` aşamasından `iec104_control_poll()` ile gönderilir ve kabul çağrısında bir kez denenir. Böylece onay beklerken gelen ikinci sorgu `REPLY_OVERLOAD` ile bağlantıyı kapatmaz. |
+| Veri | `iec104_build_interrogation_asdu(header, index, ...)` her ASDU'yu `index`'e göre üretir; başlıkta COT=QOI, OA sorgudan, CA istasyon adresidir. `index` (`size_t`) yalnız `send_asdu` kabul edince ilerler ve sıfıra dönmez; `SIZE_MAX` sırasındaki veri gönderilince sorgu olumsuz `ACT_TERM` ile biter; TX veya `k` penceresi doluysa aynı `index` sonraki `poll`'da tekrar istenir. Her `poll` en fazla `k` ASDU gönderir. |
+| Sonlandırma | `END` olumlu, `ERROR` olumsuz (`P/N=1`) `ACT_TERM` üretir. `ACT_TERM` yalnız son veriden sonra gider ve TX kabul edene kadar aynı P/N ile tekrar denenir; sorgu ancak o zaman IDLE olur. |
+| STOPDT ve kapanış | Aktarım `STARTED` değilken veya yanıt yuvası doluyken aşama ve `index` korunur, veri portu çağrılmaz; sorgu `STARTDT` sonrasında sürer. `STOPDT_ACT` ve `iec104_control_set_sbo()` yalnız SBO seçimlerini temizler. Oturum `CLOSED` ise `poll` sorguyu temizler; yeni bağlantıda `iec104_control_reset()` sorguyu ve seçimleri temizler. |
+| Kendiliğinden olaylar | Eski ürünle aynı kural: sorgu sürerken uygulama `iec104_control_is_interrogation_active()` ile kendiliğinden olayları bekletir. |
+| Çağrı sırası | Uygulama her `iec104_session_poll()` ve `iec104_rx_process()` dönüşünde, oturum işleminden sonra `iec104_control_poll()` çağırır; bekleyen komut yanıtı sorgu çerçevelerinden önce gider. |
+| T biti | Sorgunun T biti `ACT_CON` ve `ACT_TERM`'de korunur. |
+
+**Entegrasyonda yapılacak:** `iec104_is_interrogation_supported()` QOI 20..24 için `true` döner. `iec104_build_interrogation_asdu()` eski üründeki veri kümelerini (hat değerleri, batarya uyarısı, DIN durumları; grup 3 ve 4 için arıza kayıtları) `index` sırasıyla üretir. Bu eşleme sonraki adımdır.
 
 ## 4. Oturum ve U çerçeveleri
 
@@ -664,3 +695,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.22 | Tur kuralı (6): t1 kararı turda bir kez, `handle_apci` veya `poll` girişinde verilir. `poll` gövdesinden t1 kararı vermeyen `iec104_session_send_pending()` ayrıldı; RX bunu çağırır. `send_asdu` ve `send_reply` t1 denetimini bıraktı. Süre tur içinde dolarsa komut yanıtı tamamlanır ve oturum sonraki turda kapanır. Oturum alım ile kontrol arasında kapandıysa kontrol `IGNORED` döner. |
 | 2026-12-11 | 0.23 | `C_RP_NA_1` eklendi (3.9): `iec104_asdu_parse_reset_process()`, alım sonucunda `reset_process` üyesi, kontrolde `reset_ioa` ayarı ve `RESET_REQUEST` sonucu. Reset, uygulama çağrı sırasıyla olumlu `ACT_CON` TX'e kabul edildikten sonra başlatılır. `IEC104_IOA_MAX` ortak sabite taşındı. Reset beklerken `iec104_session_send_reply()` işlevinin başka yoldan çağrılmaması entegrasyon kuralıdır. |
 | 2026-12-11 | 0.24 | Çalışma anında SBO ayarı için `iec104_control_set_sbo()` eklendi (3.5). Çağrı komutları işleyen bağlamdan yapılır; entegrasyonda bekleyen yapılandırma akışına bağlanır (7). |
+| 2026-12-11 | 0.25 | Genel ve grup sorgusu (3.10): sıra kütüphanede (`CONFIRM`, `DATA`, `TERMINATE`), veri `iec104_build_interrogation_asdu()` portundan. QOI değerleri `iec104_frame_qoi_t` ile tanımlandı; sorgu `index`'i `size_t` ve taşmada olumsuz `ACT_TERM`; grup desteğine `iec104_is_interrogation_supported()` karar verir. `INTERROGATION_REQUEST` yerine `INTERROGATION_STARTED`; `iec104_control_poll()` ve `iec104_control_is_interrogation_active()` eklendi. `STOPDT_ACT` ve SBO değişikliği yalnız seçimleri temizler. |

@@ -15,6 +15,7 @@
 #include "iec104_session.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* Ayni anda etkin olabilecek SBO secimi sayisi; eski urunde iki role bagimsiz secilebiliyordu. */
@@ -39,11 +40,32 @@ typedef struct
     uint32_t    selected_at_ms;
 } iec104_control_selection_t;
 
-/** @brief Kontrol katmaninin ayarlari ve SBO secimleri. */
+/** @brief Kutuphanenin yuruttugu genel veya grup sorgusunun asamasi. */
+typedef enum
+{
+    IEC104_INTERROGATION_IDLE = 0,
+    IEC104_INTERROGATION_CONFIRM,       /* Olumlu ACT_CON TX'e kabul edilmeyi bekliyor. */
+    IEC104_INTERROGATION_DATA,          /* Veri ASDU'lari index sirasiyla gonderiliyor. */
+    IEC104_INTERROGATION_TERMINATE      /* ACT_TERM (olumlu veya olumsuz) TX'e kabul edilmeyi bekliyor. */
+} iec104_interrogation_stage_t;
+
+/** @brief Kabul edilen sorgunun durumu. Yanitlar ve veri ASDU'lari bu degerlerle kurulur. */
 typedef struct
 {
-    iec104_control_config_t     config;
-    iec104_control_selection_t  selection[IEC104_CONTROL_SELECTION_COUNT];
+    iec104_interrogation_stage_t    stage;
+    uint8_t                         qoi;                    /* 20..36; veri ASDU'larinin COT'u. */
+    uint8_t                         originator_address;     /* Sorgudan alinan OA. */
+    bool                            is_test;                /* Sorgunun T biti; ACT_CON ve ACT_TERM'de korunur. */
+    bool                            is_negative_term;       /* Veri portu ERROR dondurduyse ACT_TERM olumsuzdur. */
+    size_t                          index;                  /* Siradaki veri ASDU'su. */
+} iec104_control_interrogation_t;
+
+/** @brief Kontrol katmaninin ayarlari, SBO secimleri ve sorgu durumu. */
+typedef struct
+{
+    iec104_control_config_t         config;
+    iec104_control_selection_t      selection[IEC104_CONTROL_SELECTION_COUNT];
+    iec104_control_interrogation_t  interrogation;
 } iec104_control_t;
 
 /** @brief Bir alim sonucunun kontrol katmanindaki sonucu. */
@@ -52,18 +74,15 @@ typedef enum
     IEC104_CONTROL_IGNORED = 0,
     IEC104_CONTROL_REPLIED,
     IEC104_CONTROL_REPLY_FAILED,
-    IEC104_CONTROL_INTERROGATION_REQUEST,
+    IEC104_CONTROL_INTERROGATION_STARTED,
     IEC104_CONTROL_RESET_REQUEST
 } iec104_control_status_t;
 
-/** @brief Kontrol sonucu, role kabulu ve sorgu istegi alanlari. */
+/** @brief Kontrol sonucu ve komutun uygulamaya verilip verilmedigi. */
 typedef struct
 {
     iec104_control_status_t status;
     bool                    is_command_executed;    /* Tek komut iec104_execute_single_command() ile kabul edildi. */
-    uint8_t                 qoi;                    /* Yalniz INTERROGATION_REQUEST ile gecerli. */
-    uint8_t                 originator_address;     /* Yalniz INTERROGATION_REQUEST ile gecerli. */
-    uint16_t                common_address;         /* Sorgu yanitinda kullanilacak CA. */
 } iec104_control_result_t;
 
 /**
@@ -92,10 +111,34 @@ bool iec104_control_init(iec104_control_t *control, const iec104_control_config_
 bool iec104_control_set_sbo(iec104_control_t *control, bool is_sbo_active, uint32_t select_timeout_ms);
 
 /**
- * @brief Yeni TCP baglantisinda onceki baglantidan kalan SBO secimlerini temizler.
+ * @brief Yeni TCP baglantisinda onceki baglantidan kalan SBO secimlerini ve sorguyu temizler.
  * @param[in,out] control Kontrol nesnesi.
+ * @note STOPDT_ACT ve iec104_control_set_sbo() yalniz SBO secimlerini temizler; sorguya dokunmaz.
  */
 void iec104_control_reset(iec104_control_t *control);
+
+/**
+ * @brief Kabul edilen sorguyu bir adim ilerletir: ACT_CON, veri ASDU'lari ve ACT_TERM.
+ * @param[in,out] control Basariyla init edilmis kontrol nesnesi.
+ * @param[in,out] session Sorgunun geldigi oturum.
+ * @note Oturum CLOSED ise sorgu temizlenir. Aktarim STARTED degilse (STOPDT) veya yanit yuvasi doluysa asama
+ *       ve index korunur, veri portu cagrilmaz; sorgu STARTDT sonrasinda kaldigi yerden surer.
+ * @note TX bir adimi kabul etmezse ayni adim sonraki cagrida tekrar denenir; index yalniz gonderim kabul
+ *       edilince ilerler. ACT_TERM yalniz son veri gonderildikten sonra gider. Veri portu ERROR dondururse
+ *       olumsuz ACT_TERM, TX kabul edene kadar tekrar denenir.
+ * @note Uygulama bu islevi iec104_session_poll() ve iec104_rx_process() donuslerinde, oturum isleminden
+ *       sonra cagirir; boylece bekleyen komut yaniti sorgu cercevelerinden once gider.
+ * @pre iec104_control_process() ile ayni baglamdan cagrilir. ISR icinden cagrilmaz.
+ */
+void iec104_control_poll(iec104_control_t *control, iec104_session_t *session);
+
+/**
+ * @brief Sorgu suruyor mu.
+ * @param[in] control Kontrol nesnesi.
+ * @return true sorgu IDLE disindaki bir asamada. NULL ise false.
+ * @note Eski urunle ayni kural: sorgu surerken uygulama kendiliginden olaylari bekletir.
+ */
+bool iec104_control_is_interrogation_active(const iec104_control_t *control);
 
 /**
  * @brief iec104_rx_process() sonucunu kontrol katmaninda isler.
@@ -103,9 +146,10 @@ void iec104_control_reset(iec104_control_t *control);
  * @param[in,out] session Sonucu ureten oturum. Yanitlar iec104_session_send_reply() ile gonderilir.
  * @param[in] received Ayni oturumun iec104_rx_process() sonucu. Govde RX tamponunu gosterir.
  * @return IGNORED: islenecek komut yok. REPLIED: yanit TX'e verildi veya yuvaya alindi.
- *         REPLY_FAILED: yanit gonderilemedi. INTERROGATION_REQUEST: C_IC_NA_1 ortak denetimlerden gecti.
+ *         REPLY_FAILED: yanit gonderilemedi. INTERROGATION_STARTED: sorgu kabul edildi, kutuphane yurutuyor;
+ *         ACT_CON'un TX'e ulastigini gostermez.
  *         RESET_REQUEST: C_RP_NA_1 QRP=1 icin olumlu ACT_CON oturuma kabul edildi.
- * @note Kabul edilen STOPDT_ACT, STOPDT_CON beklenmeden SBO secimlerini temizler.
+ * @note Kabul edilen STOPDT_ACT, STOPDT_CON beklenmeden SBO secimlerini temizler; sorgu duraklar.
  * @note asdu_type NONE ise (ornegin dolu yuva nedeniyle REPLY_OVERLOAD) tek komut portu cagrilmaz.
  * @note Oturum alim ile bu cagri arasinda kapandiysa sonuc IGNORED olur; komut islenmez, yanit denenmez.
  * @note Ret sirasi: tip (44), CA (46), govde boyu (44), COT ACT degil (45), T veya P/N (olumsuz ACT_CON),
@@ -122,9 +166,9 @@ void iec104_control_reset(iec104_control_t *control);
  *       bir kez tuketilir; degilse ve oturum CLOSED ise istek silinir. Reset beklerken uygulama
  *       iec104_session_send_reply() islevini baska bir yoldan cagirmamalidir; yuvayi yalniz bu islev
  *       doldurursa baska bir yanit karar verilmeden yuvaya giremez. Fiziksel reset uygulamaya aittir.
- * @note INTERROGATION_REQUEST, sorgunun kabul edildigi veya yanitlandigi anlamina gelmez. QOI denetimi,
- *       sorgu yanitlari ve ACT_CON uygulamaya aittir. Alanlar deger olarak doner; sorgu sonraki poll
- *       cagrilarina yayilacaksa uygulama bu degerleri saklar.
+ * @note C_IC_NA_1: QOI 20..36 disinda, port desteklemiyorsa veya bir sorgu surerken gelen sorgu olumsuz ACT_CON
+ *       alir (yanit yuvasindan). Kabul edilen sorgunun ACT_CON'u yuvaya girmez; iec104_control_poll() ile
+ *       gonderilir ve ayni cagride bir kez denenir. Veri iec104_build_interrogation_asdu() portundan gelir.
  * @note Basariyla init edilmemis kontrol hicbir sonucu islemez ve IGNORED dondurur.
  */
 iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104_session_t *session,
