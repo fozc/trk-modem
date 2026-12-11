@@ -1870,6 +1870,45 @@ void test_record_ack_followed_by_close_in_same_segment_is_delivered(void)
     TEST_ASSERT_EQUAL(IEC104_CLOSE_INVALID_FRAME, iec104_get_close_reason());
 }
 
+/**
+ * @brief Sorgu surerken replay hata saymadan bekler: kayit reddedilir ve "onay bekleniyor" bildirilir.
+ * On kosul: k=2; aktarim basladi, M_EI onaylanmadi. QOI 20 sorgusu ACT_CON'dan sonra pencere dolunca duruyor.
+ * Yontem:   Sorgu surerken ariza kaydini ver; sonra N(R)=2 ile onayla.
+ * Beklenen: Aktarim baslamadan once ve sorgu bittikten sonra iec104_event_ack_pending() false. Sorgu surerken
+ *           kayit reddedilir, hatta cerceve cikmaz ve iec104_event_ack_pending() true doner.
+ * Kaynak:   iec104_replay.c: iec104_event_ack_pending() true iken fail_count artmaz. Eski iec104_application.c:
+ *           grup sorgusu sureci replay ile ayni semaforu tutar.
+ */
+void test_replay_waits_without_failure_while_interrogation_runs(void)
+{
+    iec104_event_record_t record = make_fault_record();
+    iec104_config_t       config = make_config();
+    uint8_t               interrogation[16];
+
+    config.k_max = 2U;
+    init_station(&config);
+    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+
+    start_transfer();
+    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+
+    make_i_frame(interrogation, 0U, 100U, 0U, 20U);
+    receive(interrogation, sizeof(interrogation));
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_i_frame(0U, 1U, 1U, 100U, 0x07U);
+
+    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_TRUE(iec104_event_ack_pending());
+
+    acknowledge(2U);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_i_frame(1U, 2U, 1U, 100U, 0x0AU);
+    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+}
+
 /* ---- Ariza kaydi sorgulari (QOI 23, 24) ---- */
 
 /* Hat 1 kullanimda; gecici ariza blogu 5000, kalici ariza blogu 6000 tabanindan baslar. */

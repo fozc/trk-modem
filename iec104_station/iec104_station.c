@@ -1050,9 +1050,15 @@ static record_action_t build_record_objects(const iec104_event_record_t *record,
     return action;
 }
 
+/*
+ * Eski API: replay sureci bu islev true dondukce hata saymadan bekler. Onay beklenen kayit varken ve baglanti acik
+ * ama gonderim kapisi gecici olarak kapaliyken (suren sorgu, bekleyen komut yaniti, gonderilmemis M_EI) true doner.
+ * Eski motorda ariza sorgusu replay ile ayni semaforu tuttugu icin replay sorgu boyunca hata saymazdi; sorgu artik
+ * kutuphanede yuruyor ve ayni bekleme buradan saglaniyor. Pencere dolulugu eski motordaki gibi hata sayilir.
+ */
 bool iec104_event_ack_pending(void)
 {
-    return station.tracked_record.is_pending;
+    return station.tracked_record.is_pending || (iec104_is_link_active() && !iec104_can_send_data());
 }
 
 /*

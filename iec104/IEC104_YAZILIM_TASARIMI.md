@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.43  
+**Sürüm:** 0.44  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -615,6 +615,7 @@ sequenceDiagram
 | Ürünün çağırdığı gönderimler | `iec104_send_din_states()` dört DIN noktasını `M_SP_NA_1` ile gönderir: kapı kapalıysa veya TX reddederse `false`, gönderilecek veri yoksa `true` döner. `iec104_send_rf_communication_states()` RF haberleşme ve açma başarısız ailelerini `M_SP_TB_1` ile gönderir; hepsi gidince `true` döner, aksi hâlde sonraki çağrı kaldığı nesneden sürer. Eski motor iki aileyi faz başına sırayla yazardı; yeni yapıda önce RF, sonra açma başarısız ailesi gider. |
 | Kalıcı kayıtların teslimi | `iec104_emit_event_record_tracked()` aynı anda tek kaydı gönderir ve SCADA onayını izler. Arıza kaydı iki ASDU'dur: akım ve süre `M_ME_TF_1`, enerji ve yük akımı `M_SP_TB_1`. Açma başarısız alarmı, alarm onayı (IOA 300000 + fider × 3 + faz) ve DIN değişimi tek `M_SP_TB_1` taşır. Nesnelerin hepsi gönderimden önce kurulur. İkinci ASDU pencereye sığmazsa istasyon modülünde saklanır ve `libiec104_poll()` gönderir. Son ASDU gidince `iec104_track_ack()` çağrılır; oturum, bu çerçeveyi kapsayan geçerli N(R) geldiğinde tek bir işaret koyar ve `on_ack` sonraki `poll` turunda çağrılır. İşaret oturum kapansa da korunur: onay ile kapanış aynı TCP parçasında gelirse kayıt teslim edilmiş sayılır. Soket reseti bekleyen kaydı geri çağrı yapmadan bırakır; kayıt gönderilmemiş kalır. |
 | Gönderilemeyen kayıt | Yapısal olarak geçersiz kayıt (arıza veya alarm kaydında geçersiz fider ya da faz, bilinmeyen kayıt türü) uyarı loguyla atlanır ve `on_ack` hemen çağrılır. Kalıcı günlük yalnız en yeni kaydı ilerletebildiği için atlanan kayıt da gönderilmiş işaretlenir; aksi hâlde arkasındaki kayıtlar gitmez. IOA'sı tanımsız alarm, aralığı çakışan alarm onayı ve geçersiz kanallı DIN kaydı eski motordaki gibi reddedilir (`false`) ve replay yeniden dener. |
+| Replay beklemesi | Kayıt gönderimi ortak gönderim kapısından geçer; süren sorgu, bekleyen komut yanıtı ve gönderilmemiş `M_EI` kaydı reddeder. Replay süreci art arda retleri hata saydığı için `iec104_event_ack_pending()` bu durumlarda da `true` döner ve replay hata saymadan bekler. Eski motorda aynı beklemeyi arıza sorgusu süreçlerinin tuttuğu semafor sağlıyordu. Pencere doluluğu eski motordaki gibi hata sayılır. Gerçek replay süreciyle küçük `k` penceresindeki sınama devreye almada yapılır. |
 | Arıza kaydı sorguları | QOI 23 geçici, QOI 24 kalıcı arıza kayıtlarını arıza günlüğünden okur (3.10). `ACT_CON`, veri ve `ACT_TERM` sırasını kütüphane yürütür; eski motorda bu işi ürün süreçleri yapıyordu. |
 | Gerçeklenmeyen eski API | `iec104_emit_feeder_*_faults()` ve `iec104_send_general_interrogation_con/term()`: arıza sorgusunu kütüphane yürüttüğü için gerekmez; `iec104_application.c` içindeki grup 3 ve 4 süreçleri devreye almada kaldırılır. `iec104_emit_event_record()`, `iec104_emit_evtlog_record()` ve `M_DP_TB_1` gönderimini ürün çağırmaz. |
 
@@ -742,3 +743,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.41 | Periyodik yayın sayacı bağlantının ilk STARTDT'sine bağlandı (7.1); önceki sürümde bağlantı yokken de sayıyordu. |
 | 2026-12-11 | 0.42 | Kalıcı kayıtların SCADA onayına bağlı teslimi eklendi (7.1): oturumda tek onay işareti (`iec104_session_track_ack()`), kütüphanede `iec104_track_ack()` ve `iec104_is_tracked_ack_received()`, istasyon modülünde dört kayıt türü ve atlama yolu. |
 | 2026-12-11 | 0.43 | Arıza kaydı sorguları (QOI 23 ve 24) sorgu portuna bağlandı (3.10, 7.1). Gerçeklenmeyen eski API işlevleri listelendi. |
+| 2026-12-11 | 0.44 | `iec104_event_ack_pending()` gönderim kapısı geçici olarak kapalıyken de `true` döner; replay sorgu boyunca hata saymadan bekler (7.1). |
