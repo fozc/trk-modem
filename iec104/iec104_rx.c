@@ -56,7 +56,7 @@ static frame_result_t receive_frame(iec104_rx_t *rx, const uint8_t *data, size_t
             {
                 uint8_t start_byte = *data_ptr++;
                 bytes_read = 1U;
-                if (start_byte == IEC104_START_BYTE)
+                if (start_byte == IEC104_FRAME_START_BYTE)
                 {
                     rx->buffer[0]    = start_byte;
                     rx->received_len = 1U;

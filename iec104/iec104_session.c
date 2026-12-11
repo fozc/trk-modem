@@ -182,7 +182,7 @@ static bool send_i_frame(iec104_session_t *session, const uint8_t *asdu, size_t 
     uint16_t send_control    = (uint16_t)((uint32_t)session->send_sequence << 1U);
     uint16_t receive_control = (uint16_t)((uint32_t)session->receive_sequence << 1U);
     uint8_t frame[IEC104_APDU_MAX_LEN];
-    frame[0] = IEC104_START_BYTE;
+    frame[0] = IEC104_FRAME_START_BYTE;
     frame[1] = (uint8_t)(asdu_len + IEC104_CONTROL_LEN);
     frame[2] = (uint8_t)send_control;
     frame[3] = (uint8_t)(send_control >> 8U);
@@ -388,7 +388,7 @@ iec104_session_result_t iec104_session_handle_apci(iec104_session_t *session, co
 /* t3 boyunca APDU alinmadiysa baglanti testi icin TESTFR_ACT gonderir. */
 static void send_testfr_act_if_idle(iec104_session_t *session, uint32_t now_ms)
 {
-    static const uint8_t testfr_act[] = {IEC104_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_TESTFR_ACT, 0U, 0U, 0U};
+    static const uint8_t testfr_act[] = {IEC104_FRAME_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_TESTFR_ACT, 0U, 0U, 0U};
 
     if ((session->config.t3_ms == 0U) || session->is_waiting_testfr_con ||
         !has_elapsed(now_ms, session->last_rx_ms, session->config.t3_ms))
@@ -410,9 +410,15 @@ static void send_testfr_act_if_idle(iec104_session_t *session, uint32_t now_ms)
 
 void iec104_session_send_pending(iec104_session_t *session)
 {
-    static const uint8_t startdt_con[] = {IEC104_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_STARTDT_CON, 0U, 0U, 0U};
-    static const uint8_t stopdt_con[]  = {IEC104_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_STOPDT_CON, 0U, 0U, 0U};
-    static const uint8_t testfr_con[]  = {IEC104_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_TESTFR_CON, 0U, 0U, 0U};
+    static const uint8_t startdt_con[] = {
+        IEC104_FRAME_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_STARTDT_CON, 0U, 0U, 0U
+    };
+    static const uint8_t stopdt_con[] = {
+        IEC104_FRAME_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_STOPDT_CON, 0U, 0U, 0U
+    };
+    static const uint8_t testfr_con[] = {
+        IEC104_FRAME_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_TESTFR_CON, 0U, 0U, 0U
+    };
 
     /* t1 karari burada verilmez; turun girisi (handle_apci veya poll) karar vermistir. */
     if ((session == NULL) || (session->state == IEC104_SESSION_CLOSED)) {
@@ -461,7 +467,7 @@ void iec104_session_send_pending(iec104_session_t *session)
          has_elapsed(iec104_get_uptime_ms(), session->first_unacked_rx_ms, session->config.t2_ms)))
     {
         uint16_t receive_control = (uint16_t)((uint32_t)session->receive_sequence << 1U);
-        const uint8_t ack_frame[] = {IEC104_START_BYTE, IEC104_CONTROL_LEN, IEC104_S_FORMAT_CODE, 0U,
+        const uint8_t ack_frame[] = {IEC104_FRAME_START_BYTE, IEC104_CONTROL_LEN, IEC104_S_FORMAT_CODE, 0U,
                                      (uint8_t)receive_control, (uint8_t)(receive_control >> 8U)};
 
         if (iec104_send_frame(session->config.tx_context, ack_frame, sizeof(ack_frame)))

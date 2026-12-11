@@ -266,7 +266,7 @@ static void receive_asdu_only(const uint8_t *asdu, size_t asdu_len)
     uint8_t  frame[IEC104_APDU_MAX_LEN];
     uint16_t ack = should_ack_replies ? session.send_sequence : 0U;
 
-    frame[0] = IEC104_START_BYTE;
+    frame[0] = IEC104_FRAME_START_BYTE;
     frame[1] = (uint8_t)(asdu_len + IEC104_CONTROL_LEN);
     frame[2] = (uint8_t)(scada_send_sequence << 1U);
     frame[3] = (uint8_t)(scada_send_sequence >> 7U);
@@ -1455,7 +1455,7 @@ static void assert_data_frame(size_t index, uint16_t data_index, uint8_t qoi, ui
 static void receive_s_ack(void)
 {
     const uint8_t s_frame[] = {
-        IEC104_START_BYTE, IEC104_CONTROL_LEN, 0x01U, 0U,
+        IEC104_FRAME_START_BYTE, IEC104_CONTROL_LEN, 0x01U, 0U,
         (uint8_t)(session.send_sequence << 1U), (uint8_t)(session.send_sequence >> 7U)
     };
 

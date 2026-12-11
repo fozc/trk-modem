@@ -19,17 +19,17 @@
  * APDU tel duzeni (IEC 60870-5-104 bolum 5): baslangic[1] uzunluk[1] kontrol[4] ASDU[0..249].
  * Uzunluk alani kontrol alanini ve ASDU'yu sayar; baslangic ve uzunluk baytlarini saymaz.
  */
-#define IEC104_START_BYTE         0x68U
-#define IEC104_APDU_PREFIX_LEN    2U
-#define IEC104_CONTROL_LEN        4U
-#define IEC104_APCI_LEN           (IEC104_APDU_PREFIX_LEN + IEC104_CONTROL_LEN)
-#define IEC104_APDU_MAX_LEN       255U
-#define IEC104_ASDU_HEADER_LEN    6U
-#define IEC104_ASDU_MAX_LEN       (IEC104_APDU_MAX_LEN - IEC104_APCI_LEN)
-#define IEC104_S_FORMAT_CODE      0x01U
-#define IEC104_IOA_LEN            3U
-#define IEC104_IOA_MAX            0xFFFFFFU
-#define IEC104_CP56TIME2A_LEN     7U
+#define IEC104_FRAME_START_BYTE    0x68U
+#define IEC104_APDU_PREFIX_LEN     2U
+#define IEC104_CONTROL_LEN         4U
+#define IEC104_APCI_LEN            (IEC104_APDU_PREFIX_LEN + IEC104_CONTROL_LEN)
+#define IEC104_APDU_MAX_LEN        255U
+#define IEC104_ASDU_HEADER_LEN     6U
+#define IEC104_ASDU_MAX_LEN        (IEC104_APDU_MAX_LEN - IEC104_APCI_LEN)
+#define IEC104_S_FORMAT_CODE       0x01U
+#define IEC104_IOA_LEN             3U
+#define IEC104_IOA_MAX             0xFFFFFFU
+#define IEC104_CP56TIME2A_LEN      7U
 
 /* ASDU basligindaki COT baytinin yeri ve bitleri: neden[0..5], P/N[6], T[7]. */
 #define IEC104_ASDU_COT_OFFSET     2U
