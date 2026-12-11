@@ -1390,7 +1390,8 @@ bool iec104_set_clock(const iec104_cp56time2a_t *time)
 
 /* ---- Sorgu verisi (C_IC_NA_1) ---- */
 
-/* Eski motor: istasyon sorgusu butun kumeleri, grup 1 yalniz akimlari, grup 2 DIN disindaki kumeleri gonderir. */
+/* Eski motor: istasyon sorgusu butun kumeleri, grup 1 yalniz akimlari, grup 2 akim ve DIN disindaki kumeleri
+ * gonderir. */
 static bool is_data_set_in_qoi(uint8_t qoi, data_set_t data_set)
 {
     bool is_included = false;
@@ -1406,7 +1407,7 @@ static bool is_data_set_in_qoi(uint8_t qoi, data_set_t data_set)
         break;
 
         case IEC104_FRAME_QOI_GROUP_2:
-            is_included = (data_set != DATA_SET_DIN);
+            is_included = (data_set != DATA_SET_CURRENT) && (data_set != DATA_SET_DIN);
         break;
 
         default:

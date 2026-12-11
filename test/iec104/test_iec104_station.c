@@ -1224,25 +1224,24 @@ void test_group_1_interrogation_sends_only_timed_currents(void)
  * @brief Grup 2 sorgusu DIN disindaki kumeleri zaman etiketli tiplerle gonderir; batarya M_SP_NA_1 kalir.
  * On kosul: Hat 1 kullanimda; acma basarisiz callback'i tanimli degil.
  * Yontem:   QOI=22 ile C_IC_NA_1 gonder.
- * Beklenen: ACT_CON; M_ME_TF_1; enerji, yuk akimi ve RF icin M_SP_TB_1; batarya M_SP_NA_1; ACT_TERM. Acma
+ * Beklenen: ACT_CON; enerji, yuk akimi ve RF icin M_SP_TB_1; batarya M_SP_NA_1; ACT_TERM. Akim, acma
  *           basarisiz ailesi ve DIN gonderilmez.
- * Kaynak:   Eski iec104.c poll_interrogation(): DIN yalniz QOI_STATION'da; send_live_line(): get_trip_failed
- *           NULL ise aile atlanir.
+ * Kaynak:   Eski iec104.c poll_interrogation(): grup 2 akim turunu atlayarak baslar (next = MAX_POWER_LINE_COUNT);
+ *           DIN yalniz QOI_STATION'da; send_live_line(): get_trip_failed NULL ise aile atlanir.
  */
 void test_group_2_interrogation_sends_timed_states_without_din(void)
 {
     init_station_with_data(false, 0U);
     const uint16_t first_sequence = interrogate(22U);
 
-    TEST_ASSERT_EQUAL_UINT(7U, transport.frame_count);
-    assert_data_frame(1U, 36U, 22U, 3U, CURRENT_IOA);
-    assert_data_frame(2U, 30U, 22U, 3U, ENERGY_IOA);
-    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[2][15]);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(data_time, &transport.frames[2][16], sizeof(data_time));
-    assert_data_frame(3U, 30U, 22U, 3U, LOAD_IOA);
-    assert_data_frame(4U, 30U, 22U, 3U, RF_IOA);
-    assert_data_frame(5U, 1U, 22U, 1U, BATTERY_IOA);
-    assert_i_frame(6U, (uint16_t)(first_sequence + 6U), 1U, 100U, 0x0AU);
+    TEST_ASSERT_EQUAL_UINT(6U, transport.frame_count);
+    assert_data_frame(1U, 30U, 22U, 3U, ENERGY_IOA);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[1][15]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data_time, &transport.frames[1][16], sizeof(data_time));
+    assert_data_frame(2U, 30U, 22U, 3U, LOAD_IOA);
+    assert_data_frame(3U, 30U, 22U, 3U, RF_IOA);
+    assert_data_frame(4U, 1U, 22U, 1U, BATTERY_IOA);
+    assert_i_frame(5U, (uint16_t)(first_sequence + 5U), 1U, 100U, 0x0AU);
 }
 
 /**
@@ -1265,8 +1264,8 @@ void test_station_interrogation_without_data_ends_positive(void)
  * @brief Callback yoksa durum noktalari gecersiz kaliteyle, bozuk zaman etiketi IV=1 ile gonderilir.
  * On kosul: Hat 1 kullanimda. Enerji callback'i yok; akim callback'i dakika alanini 60 yazar.
  * Yontem:   QOI=22 ile C_IC_NA_1 gonder.
- * Beklenen: Akim nesneleri atlanmaz, zaman etiketi 00 00 80 00 00 00 00 olur. Enerji noktalari SIQ=0x80 ve ayni
- *           gecersiz etiketle gider.
+ * Beklenen: Enerji noktalari SIQ=0x80 ve 00 00 80 00 00 00 00 zaman etiketiyle gider; nesne atlanmaz. Akimin ayni
+ *           etiketle gitmesi test_bad_time_current_is_sent_as_invalid_in_group_1 icinde sinanir.
  * Kaynak:   Eski send_live_line(): callback yoksa IV kalitesi ve IV zaman. Bozuk alanli etiketin IV=1'e
  *           cevrilmesi istasyon modulu kararidir (nesne atlanmasin).
  */
@@ -1284,12 +1283,35 @@ void test_missing_callback_and_bad_time_are_sent_as_invalid(void)
     (void)interrogate(22U);
     data_time_minute = 0U;
 
-    TEST_ASSERT_EQUAL_UINT(6U, transport.frame_count);
-    assert_data_frame(1U, 36U, 22U, 3U, CURRENT_IOA);
+    TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
+    assert_data_frame(1U, 30U, 22U, 3U, ENERGY_IOA);
+    TEST_ASSERT_EQUAL_HEX8(0x80U, transport.frames[1][15]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(invalid_time, &transport.frames[1][16], sizeof(invalid_time));
+}
+
+/**
+ * @brief Bozuk zaman etiketli akim nesnesi atlanmaz, IV=1 etiketle gonderilir.
+ * On kosul: Hat 1 kullanimda; akim callback'i dakika alanini 60 yazar.
+ * Yontem:   QOI=21 ile C_IC_NA_1 gonder.
+ * Beklenen: ACT_CON, uc nesnelik M_ME_TF_1 ve ACT_TERM; zaman etiketi 00 00 80 00 00 00 00.
+ * Kaynak:   Bozuk alanli etiketin IV=1'e cevrilmesi istasyon modulu kararidir (nesne atlanmasin).
+ */
+void test_bad_time_current_is_sent_as_invalid_in_group_1(void)
+{
+    const uint8_t invalid_time[IEC104_CP56TIME2A_LEN] = {0x00U, 0x00U, 0x80U, 0x00U, 0x00U, 0x00U, 0x00U};
+    iec104_config_t config = make_config();
+    const iec104_io_t io = { .send = send_frame, .on_event = on_event, .get_anlik_akim = get_anlik_akim };
+    power_line_t *line = use_line_1();
+
+    line->iec104.anlik_akim[0] = iec104_make_ioa_3byte(CURRENT_IOA);
+    data_time_minute           = 60U;
+    iec104_init(&io, &config);
+    (void)interrogate(21U);
+    data_time_minute = 0U;
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    assert_data_frame(1U, 36U, 21U, 3U, CURRENT_IOA);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(invalid_time, &transport.frames[1][12U + 8U], sizeof(invalid_time));
-    assert_data_frame(2U, 30U, 22U, 3U, ENERGY_IOA);
-    TEST_ASSERT_EQUAL_HEX8(0x80U, transport.frames[2][15]);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(invalid_time, &transport.frames[2][16], sizeof(invalid_time));
 }
 
 /**

@@ -1,7 +1,7 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.47  
-**Tarih:** 2026-12-11
+**Sürüm:** 0.48  
+**Tarih:** 2026-12-12
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
 
@@ -367,7 +367,7 @@ stateDiagram-v2
 
 | `data_index` | Veri kümesi | QOI 20 | QOI 21 | QOI 22 |
 |---|---|---|---|---|
-| 0 | Anlık akım; kullanılan her hat için üç faz | `M_ME_NC_1` | `M_ME_TF_1` | `M_ME_TF_1` |
+| 0 | Anlık akım; kullanılan her hat için üç faz | `M_ME_NC_1` | `M_ME_TF_1` | Yok |
 | 1, 2, 3 | Enerji, yük akımı ve RF haberleşme var/yok | `M_SP_NA_1` | Yok | `M_SP_TB_1` |
 | 4 | Açma başarısız alarmı; `get_trip_failed` yoksa küme boştur | `M_SP_NA_1` | Yok | `M_SP_TB_1` |
 | 5 | Batarya uyarısı; callback veya IOA yoksa küme boştur | `M_SP_NA_1` | Yok | `M_SP_NA_1` |
@@ -750,3 +750,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.45 | Genel gönderim döngüsü (`send_data()`, tip numarası ve boyut tablosu) kaldırıldı; `iec104_1.c` içinde her tip kendi gönderim işlevine sahiptir (`send_m_sp_na_1()`, `send_m_sp_tb_1()`, `send_m_me_nc_1()`, `send_m_me_tf_1()`). Davranış ve hattaki baytlar değişmedi. |
 | 2026-12-12 | 0.46 | Paketleme düzeninin geçici karar olduğu ve GSM/SCADA testlerinden sonra eski düzene dönülebileceği not edildi (3.10). Bozuk zaman etiketinin IV=1 ile gönderilmesi onaylandı. |
 | 2026-12-12 | 0.47 | Yeni yığın firmware derlemesine alındı; eski motor ve şablon port dosyası dışlandı, ürünün grup 3 ve 4 sorgu süreçleri kaldırıldı (7.1). Gerçek replay süreciyle K=1 senaryosu host testine eklendi. |
+| 2026-12-12 | 0.48 | Grup 2 sorgusu (QOI 22) eski motor gibi akım kümesini göndermez; cihaz testinde görülen fark düzeltildi (3.10). Yeni veri türü ekleme adımları ayrı rehbere alındı: `YENI_VERI_TURU_EKLEME.md`. |
