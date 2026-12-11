@@ -1,16 +1,16 @@
 /*
- * test_iec104_adapter.c
+ * test_iec104_station.c
  *
  *  Created on: Dec 11, 2026
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Eski libiec104 API'sini yeni kutuphane uzerinde gercekleyen adaptorun host testleri. Gercek kutuphane ve
- * adaptor derlenir; yalniz urunun io callback'leri ve platform saati taklit edilir.
+ * Eski libiec104 API'sini yeni kutuphane uzerinde gercekleyen istasyon modulunun host testleri. Gercek kutuphane ve
+ * istasyon modulu derlenir; yalniz urunun io callback'leri ve platform saati taklit edilir.
  */
 
 #include "unity.h"
-#include "iec104_adapter.h"
+#include "iec104_station.h"
 #include "iec104_config.h"
 #include "iec104_platform_fake.h"
 #include "iec104_util.h"
@@ -134,7 +134,7 @@ static iec104_config_t make_config(void)
     };
 }
 
-static void init_adapter(const iec104_config_t *config)
+static void init_station(const iec104_config_t *config)
 {
     const iec104_io_t io = {
         .send      = send_frame,
@@ -207,7 +207,7 @@ void setUp(void)
     transport.is_writable = true;
 
     const iec104_config_t config = make_config();
-    init_adapter(&config);
+    init_station(&config);
 }
 
 void tearDown(void)
@@ -277,7 +277,7 @@ void test_link_activated_once_per_started_transition(void)
  * On kosul: Aktarim basladi.
  * Yontem:   QOI=20 ile C_IC_NA_1 gonder.
  * Beklenen: Tek yanit; COT 7 ve P/N=1 (0x47). Olumlu ama bos sorgu gitmez.
- * Kaynak:   Adaptor iskeleti: iec104_is_interrogation_supported() false.
+ * Kaynak:   Istasyon modulu iskeleti: iec104_is_interrogation_supported() false.
  */
 void test_interrogation_is_rejected_until_product_data_is_bound(void)
 {
@@ -413,7 +413,7 @@ void test_relay_overlap_rejects_both_relays(void)
     iec104_config_t config = make_config();
 
     config.ioa_aku_uyarisi = iec104_make_ioa_3byte(RELAY_2_IOA);
-    init_adapter(&config);
+    init_station(&config);
     start_transfer();
     make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);
     receive(command, sizeof(command));
@@ -429,7 +429,7 @@ void test_relay_overlap_rejects_both_relays(void)
  * On kosul: CA=1 ile baslatildi, oturum yok.
  * Yontem:   CA=0 ve CA=65535 ile iec104_apply_config; sonra CA=1'e execute.
  * Beklenen: Iki cagri da false; execute islenir, role bir kez surulur, ACT_CON gider.
- * Kaynak:   iec104_control_init(): CA 0 ve 65535 gecersiz; adaptor basari sozlesmesini korur.
+ * Kaynak:   iec104_control_init(): CA 0 ve 65535 gecersiz; istasyon modulu basari sozlesmesini korur.
  */
 void test_rejected_config_keeps_previous_station_address(void)
 {
@@ -463,7 +463,7 @@ void test_out_of_range_t3_is_clamped_for_session_and_getter(void)
     iec104_config_t      config       = make_config();
 
     config.t3_max = 5U;
-    init_adapter(&config);
+    init_station(&config);
     TEST_ASSERT_EQUAL_UINT16(IEC104_T3_DEFAULT_SECONDS, iec104_get_t3_timeout());
 
     start_transfer();
@@ -495,7 +495,7 @@ void test_invalid_initial_config_is_kept_and_connection_refused(void)
     config.common_address = 0U;
     config.scada_port     = 2404U;
     config.is_sbo_active  = 1U;
-    init_adapter(&config);
+    init_station(&config);
     TEST_ASSERT_EQUAL_UINT16(2404U, iec104_get_listen_port());
 
     make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);

@@ -1,17 +1,17 @@
 /*
- * iec104_adapter.c
+ * iec104_station.c
  *
  *  Created on: Dec 11, 2026
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Eski libiec104 API'sini yeni iec104 kutuphanesi uzerinde gercekler ve kutuphane portlarini urun
- * servislerine (io callback'leri, RTC, tick) baglar.
+ * Kontrollu istasyonun (RTU) IEC 104 tarafi: eski libiec104 API'sini yeni iec104 kutuphanesi uzerinde gercekler
+ * ve kutuphane portlarini urun servislerine (io callback'leri, RTC, tick) baglar.
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
 
-#include "iec104_adapter.h"
+#include "iec104_station.h"
 
 #include "iec104_control.h"
 #include "iec104_frame.h"
@@ -50,8 +50,9 @@
 #define DEFAULT_W            32U
 
 /*
- * Eski API baglam parametresi tasimadigi icin adaptorun durumu dosya kapsamli tek nesnededir. Eski motorla ayni
- * cagri yollarindan (GSM verisi ve IEC 104 sureci) erisilir; ISR erisimi yoktur, erisim sozlesmesi degismez.
+ * Eski API baglam parametresi tasimadigi icin istasyon modulunun durumu dosya kapsamli tek nesnededir. Eski
+ * motorla ayni cagri yollarindan (GSM verisi ve IEC 104 sureci) erisilir; ISR erisimi yoktur, erisim sozlesmesi
+ * degismez.
  */
 typedef struct
 {
@@ -73,14 +74,14 @@ typedef struct
     bool                        is_close_requested;     /* REQUEST_SOCKET_CLOSE bu baglantida bildirildi. */
     bool                        is_reset_pending;       /* C_RP_NA_1 olumlu ACT_CON'un gonderilmesini bekliyor. */
     iec104_close_reason_t       close_reason;           /* Ilk kapanis nedeni; soket reseti temizler. */
-} adapter_t;
+} station_t;
 
-static adapter_t adapter;
+static station_t station;
 
 static void notify_event(iec104_event_t event)
 {
-    if (adapter.io.on_event != NULL) {
-        adapter.io.on_event(event);
+    if (station.io.on_event != NULL) {
+        station.io.on_event(event);
     }
 }
 
@@ -134,15 +135,15 @@ static iec104_close_reason_t to_close_reason(iec104_session_close_reason_t reaso
 /* Ilk kapanis nedeni soket kapanana kadar korunur; sonraki hatalar onu ezmez. Kapatma istegi bir kez gider. */
 static void close_connection(iec104_close_reason_t reason)
 {
-    if (adapter.close_reason == IEC104_CLOSE_NONE) {
-        adapter.close_reason = reason;
+    if (station.close_reason == IEC104_CLOSE_NONE) {
+        station.close_reason = reason;
     }
 
-    if (!adapter.is_close_requested)
+    if (!station.is_close_requested)
     {
-        adapter.is_close_requested = true;
-        adapter.is_reset_pending   = false;
-        CSLOG_WARN("IEC104 Adaptor: Baglanti kapatiliyor, neden=%u\r\n", (unsigned int)adapter.close_reason);
+        station.is_close_requested = true;
+        station.is_reset_pending   = false;
+        CSLOG_WARN("IEC104 Istasyon: Baglanti kapatiliyor, neden=%u\r\n", (unsigned int)station.close_reason);
         notify_event(IEC104_EVT_REQUEST_SOCKET_CLOSE);
     }
 }
@@ -156,7 +157,7 @@ static iec104_session_config_t make_session_config(const iec104_config_t *config
         .t1_ms              = (uint32_t)config->t1_max * MS_PER_SECOND,
         .t2_ms              = (uint32_t)config->t2_max * MS_PER_SECOND,
         .t3_ms              = (uint32_t)config->t3_max * MS_PER_SECOND,
-        .send_times_ms      = adapter.send_times_ms,
+        .send_times_ms      = station.send_times_ms,
         .send_time_capacity = SEND_TIME_SLOTS
     };
 }
@@ -173,21 +174,21 @@ static bool is_config_valid(const iec104_config_t *config)
 /* Eski motorla ayni: SBO suresi saniyedir, 0 ise SBO_SELECT_TIMEOUT kullanilir. Reset IOA'si modem reset IOA'sidir. */
 static bool init_control(void)
 {
-    uint32_t select_timeout_s = (adapter.config.sbo_execute_timeout != 0U) ? adapter.config.sbo_execute_timeout
+    uint32_t select_timeout_s = (station.config.sbo_execute_timeout != 0U) ? station.config.sbo_execute_timeout
                                                                             : (uint32_t)SBO_SELECT_TIMEOUT;
     const iec104_control_config_t control_config = {
-        .station_address   = adapter.config.common_address,
-        .is_sbo_active     = (adapter.config.is_sbo_active != 0U),
+        .station_address   = station.config.common_address,
+        .is_sbo_active     = (station.config.is_sbo_active != 0U),
         .select_timeout_ms = select_timeout_s * MS_PER_SECOND,
-        .reset_ioa         = iec104_ioa_3byte_to_uint32(adapter.config.ioa_modem_reset)
+        .reset_ioa         = iec104_ioa_3byte_to_uint32(station.config.ioa_modem_reset)
     };
 
-    bool is_ready = iec104_control_init(&adapter.control, &control_config);
+    bool is_ready = iec104_control_init(&station.control, &control_config);
 
     if (!is_ready)
     {
-        CSLOG_ERR("IEC104 Adaptor: Kontrol yapilandirmasi gecersiz, CA=%u; komutlar islenmeyecek\r\n",
-                  (unsigned int)adapter.config.common_address);
+        CSLOG_ERR("IEC104 Istasyon: Kontrol yapilandirmasi gecersiz, CA=%u; komutlar islenmeyecek\r\n",
+                  (unsigned int)station.config.common_address);
     }
 
     return is_ready;
@@ -196,19 +197,19 @@ static bool init_control(void)
 /* Reset istegi olumlu ACT_CON gonderilip yuva bosalinca bir kez tuketilir; baglanti once kapanirsa silinir. */
 static void update_reset_request(void)
 {
-    if (!adapter.is_reset_pending) {
+    if (!station.is_reset_pending) {
         return;
     }
 
-    if ((adapter.session.state == IEC104_SESSION_CLOSED) || adapter.is_close_requested)
+    if ((station.session.state == IEC104_SESSION_CLOSED) || station.is_close_requested)
     {
-        adapter.is_reset_pending = false;
-        CSLOG_WARN("IEC104 Adaptor: Reset onayi gonderilmeden baglanti kapandi, istek silindi\r\n");
+        station.is_reset_pending = false;
+        CSLOG_WARN("IEC104 Istasyon: Reset onayi gonderilmeden baglanti kapandi, istek silindi\r\n");
     }
-    else if (adapter.session.reply_len == 0U)
+    else if (station.session.reply_len == 0U)
     {
-        adapter.is_reset_pending = false;
-        CSLOG("IEC104 Adaptor: Reset onayi gonderildi, yeniden baslatma isteniyor\r\n");
+        station.is_reset_pending = false;
+        CSLOG("IEC104 Istasyon: Reset onayi gonderildi, yeniden baslatma isteniyor\r\n");
         notify_event(IEC104_EVT_REBOOT_REQUESTED);
     }
     else
@@ -225,8 +226,8 @@ static void send_end_of_initialization(void)
         .type_id            = IEC104_ASDU_TYPE_M_EI_NA_1,
         .object_count       = 1U,
         .cause              = IEC104_FRAME_COT_INITIALIZED,
-        .originator_address = adapter.config.originator_address,
-        .common_address     = adapter.config.common_address,
+        .originator_address = station.config.originator_address,
+        .common_address     = station.config.common_address,
         .payload            = body,
         .payload_len        = sizeof(body)
     };
@@ -234,25 +235,25 @@ static void send_end_of_initialization(void)
     size_t  asdu_len = 0U;
 
     if (iec104_frame_build_asdu(&header, asdu, sizeof(asdu), &asdu_len) &&
-        iec104_session_send_asdu(&adapter.session, asdu, asdu_len))
+        iec104_session_send_asdu(&station.session, asdu, asdu_len))
     {
-        adapter.is_end_of_init_pending = false;
-        CSLOG("IEC104 Adaptor: Baslatma sonu (M_EI_NA_1) gonderildi\r\n");
+        station.is_end_of_init_pending = false;
+        CSLOG("IEC104 Istasyon: Baslatma sonu (M_EI_NA_1) gonderildi\r\n");
     }
 }
 
 /* Eski motordaki sira: once zaman asimi, sonra yalniz aktarim surerken yeniden deneme. */
 static void update_end_of_initialization(void)
 {
-    if (!adapter.is_end_of_init_pending) {
+    if (!station.is_end_of_init_pending) {
         return;
     }
 
-    if ((iec104_get_uptime_ms() - adapter.session_opened_ms) >= ((uint32_t)adapter.config.t1_max * MS_PER_SECOND))
+    if ((iec104_get_uptime_ms() - station.session_opened_ms) >= ((uint32_t)station.config.t1_max * MS_PER_SECOND))
     {
         close_connection(IEC104_CLOSE_INIT_TIMEOUT);
     }
-    else if (adapter.session.state == IEC104_SESSION_STARTED)
+    else if (station.session.state == IEC104_SESSION_STARTED)
     {
         send_end_of_initialization();
     }
@@ -266,25 +267,25 @@ static void update_end_of_initialization(void)
  * bildirilir. Eski motor olayi M_EI gonderilemese de bildirir; M_EI sonraki turlarda yeniden denenir. */
 static void update_link_state(void)
 {
-    bool is_link_active = (adapter.session.state == IEC104_SESSION_STARTED);
+    bool is_link_active = (station.session.state == IEC104_SESSION_STARTED);
 
-    if (is_link_active && !adapter.was_link_active)
+    if (is_link_active && !station.was_link_active)
     {
-        if (!adapter.has_link_started)
+        if (!station.has_link_started)
         {
-            adapter.has_link_started       = true;
-            adapter.is_end_of_init_pending = true;
+            station.has_link_started       = true;
+            station.is_end_of_init_pending = true;
         }
 
-        if (adapter.is_end_of_init_pending) {
+        if (station.is_end_of_init_pending) {
             send_end_of_initialization();
         }
 
-        CSLOG("IEC104 Adaptor: Veri aktarimi basladi\r\n");
+        CSLOG("IEC104 Istasyon: Veri aktarimi basladi\r\n");
         notify_event(IEC104_EVT_LINK_ACTIVATED);
     }
 
-    adapter.was_link_active = is_link_active;
+    station.was_link_active = is_link_active;
 }
 
 /* Her APDU ve zamanlayici turundan sonra: reset istegi, baglanti durumu ve kapanis bildirimi bu sirayla. Ayni TCP
@@ -294,8 +295,8 @@ static void finish_turn(void)
     update_reset_request();
     update_link_state();
 
-    if (adapter.session.state == IEC104_SESSION_CLOSED) {
-        close_connection(to_close_reason(adapter.session.close_reason));
+    if (station.session.state == IEC104_SESSION_CLOSED) {
+        close_connection(to_close_reason(station.session.close_reason));
     }
 }
 
@@ -304,10 +305,10 @@ static void process_rx_buffer(void)
 {
     size_t offset = 0U;
 
-    while ((offset < adapter.rx_buffer_len) && (adapter.session.state != IEC104_SESSION_CLOSED))
+    while ((offset < station.rx_buffer_len) && (station.session.state != IEC104_SESSION_CLOSED))
     {
-        iec104_rx_result_t received = iec104_rx_process(&adapter.rx, &adapter.session, &adapter.rx_buffer[offset],
-                                                        adapter.rx_buffer_len - offset);
+        iec104_rx_result_t received = iec104_rx_process(&station.rx, &station.session, &station.rx_buffer[offset],
+                                                        station.rx_buffer_len - offset);
         if (received.consumed == 0U) {
             break;
         }
@@ -317,28 +318,28 @@ static void process_rx_buffer(void)
         /* Reset karari, yeni komut yanit yuvasini doldurmadan once verilir. */
         update_reset_request();
 
-        iec104_control_result_t result = iec104_control_process(&adapter.control, &adapter.session, &received);
+        iec104_control_result_t result = iec104_control_process(&station.control, &station.session, &received);
         if (result.status == IEC104_CONTROL_RESET_REQUEST) {
-            adapter.is_reset_pending = true;
+            station.is_reset_pending = true;
         }
 
         /* M_EI gonderilmeden sorgu verisi gitmez (eski motordaki kapi); komut yanitlari beklemez. */
-        if (!adapter.is_end_of_init_pending) {
-            iec104_control_poll(&adapter.control, &adapter.session);
+        if (!station.is_end_of_init_pending) {
+            iec104_control_poll(&station.control, &station.session);
         }
 
         finish_turn();
     }
 
     /* Kalan yarim APDU rx icinde tutulur; kapali oturumda kalan baytlar eski motordaki gibi atilir. */
-    adapter.rx_buffer_len = 0U;
+    station.rx_buffer_len = 0U;
 }
 
 void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config)
 {
-    adapter.io       = (io_cfg != NULL) ? *io_cfg : (iec104_io_t){0};
-    adapter.local_io = (iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS;
-    adapter.config   = (iec104_config_t){
+    station.io       = (io_cfg != NULL) ? *io_cfg : (iec104_io_t){0};
+    station.local_io = (iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS;
+    station.config   = (iec104_config_t){
         .t1_max              = DEFAULT_T1_SECONDS,
         .t2_max              = DEFAULT_T2_SECONDS,
         .t3_max              = IEC104_T3_DEFAULT_SECONDS,
@@ -351,23 +352,23 @@ void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config
 
     /* Eski motorla ayni: verilen ayar oldugu gibi saklanir; port, SBO ve adresler korunur. */
     if (iec104_config == NULL) {
-        CSLOG_WARN("IEC104 Adaptor: Yapilandirma yok, varsayilanlar kullaniliyor\r\n");
+        CSLOG_WARN("IEC104 Istasyon: Yapilandirma yok, varsayilanlar kullaniliyor\r\n");
     } else {
-        adapter.config = *iec104_config;
+        station.config = *iec104_config;
     }
 
     /* Eski motorla ayni: aralik disindaki t3 saklanan ayara varsayilan olarak yazilir. */
-    if ((adapter.config.t3_max < IEC104_T3_MIN_SECONDS) || (adapter.config.t3_max > IEC104_T3_MAX_SECONDS)) {
-        adapter.config.t3_max = IEC104_T3_DEFAULT_SECONDS;
+    if ((station.config.t3_max < IEC104_T3_MIN_SECONDS) || (station.config.t3_max > IEC104_T3_MAX_SECONDS)) {
+        station.config.t3_max = IEC104_T3_DEFAULT_SECONDS;
     }
 
     /* Gecersiz kurulum varsayilanlarla degistirilmez, reddedilir: baglanti kabul edilmez, role surulmez. Web'den
      * duzeltilen ayar soket kapanisinda iec104_apply_config() ile gelir. */
-    adapter.is_config_ready = is_config_valid(&adapter.config);
-    if (!adapter.is_config_ready)
+    station.is_config_ready = is_config_valid(&station.config);
+    if (!station.is_config_ready)
     {
-        CSLOG_ERR("IEC104 Adaptor: Zamanlayici, pencere veya CA gecersiz (CA=%u); baglanti kabul edilmeyecek\r\n",
-                  (unsigned int)adapter.config.common_address);
+        CSLOG_ERR("IEC104 Istasyon: Zamanlayici, pencere veya CA gecersiz (CA=%u); baglanti kabul edilmeyecek\r\n",
+                  (unsigned int)station.config.common_address);
     }
 
     iec104_reset();
@@ -375,14 +376,14 @@ void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config
 
 bool iec104_apply_config(const iec104_config_t *new_config)
 {
-    if (adapter.has_session || (new_config == NULL) || !is_config_valid(new_config) ||
+    if (station.has_session || (new_config == NULL) || !is_config_valid(new_config) ||
         (new_config->t3_max < IEC104_T3_MIN_SECONDS) || (new_config->t3_max > IEC104_T3_MAX_SECONDS))
     {
         return false;
     }
 
-    adapter.config          = *new_config;
-    adapter.is_config_ready = true;
+    station.config          = *new_config;
+    station.is_config_ready = true;
     (void)init_control();
 
     return true;
@@ -390,11 +391,11 @@ bool iec104_apply_config(const iec104_config_t *new_config)
 
 bool iec104_apply_local_io(const iec104_local_io_config_t *settings)
 {
-    if (adapter.has_session || (settings == NULL)) {
+    if (station.has_session || (settings == NULL)) {
         return false;
     }
 
-    adapter.local_io = *settings;
+    station.local_io = *settings;
 
     return true;
 }
@@ -403,57 +404,57 @@ void iec104_data_received(const uint8_t *data, uint16_t length)
 {
     if ((data == NULL) || (length == 0U))
     {
-        CSLOG_WARN("IEC104 Adaptor: Gecersiz alim\r\n");
+        CSLOG_WARN("IEC104 Istasyon: Gecersiz alim\r\n");
 
         return;
     }
 
     /* Kapanis istendikten sonra gelen baytlar soket kapanana kadar islenmez. */
-    if (adapter.is_close_requested) {
+    if (station.is_close_requested) {
         return;
     }
 
-    if ((adapter.rx_buffer_len + length) > sizeof(adapter.rx_buffer))
+    if ((station.rx_buffer_len + length) > sizeof(station.rx_buffer))
     {
         close_connection(IEC104_CLOSE_RX_OVERFLOW);
 
         return;
     }
 
-    (void)memcpy(&adapter.rx_buffer[adapter.rx_buffer_len], data, length);
-    adapter.rx_buffer_len += length;
+    (void)memcpy(&station.rx_buffer[station.rx_buffer_len], data, length);
+    station.rx_buffer_len += length;
 }
 
 void libiec104_poll(void)
 {
     /* Adim 1: Bu soketin ilk verisiyle oturum acilir. Protokol kapanisindan sonra soket reseti gelmeden yeniden
      * acilmaz. Oturum bos baglantida acilmadigi icin TCP yokken t3 islemez. */
-    if (!adapter.is_config_ready && (adapter.rx_buffer_len != 0U))
+    if (!station.is_config_ready && (station.rx_buffer_len != 0U))
     {
         /* Gecersiz kurulumda gelen veri islenmez; kapanis nedeni eski listede olmadigi icin NONE kalir. */
-        adapter.rx_buffer_len = 0U;
+        station.rx_buffer_len = 0U;
         close_connection(IEC104_CLOSE_NONE);
 
         return;
     }
 
-    if (!adapter.has_session && !adapter.is_close_requested && (adapter.rx_buffer_len != 0U))
+    if (!station.has_session && !station.is_close_requested && (station.rx_buffer_len != 0U))
     {
-        const iec104_session_config_t session_config = make_session_config(&adapter.config);
+        const iec104_session_config_t session_config = make_session_config(&station.config);
 
-        adapter.has_session = true;
-        if (!iec104_session_open(&adapter.session, &session_config))
+        station.has_session = true;
+        if (!iec104_session_open(&station.session, &session_config))
         {
             close_connection(IEC104_CLOSE_INVALID_FRAME);
 
             return;
         }
 
-        adapter.session_opened_ms = iec104_get_uptime_ms();
-        CSLOG("IEC104 Adaptor: Oturum acildi\r\n");
+        station.session_opened_ms = iec104_get_uptime_ms();
+        CSLOG("IEC104 Istasyon: Oturum acildi\r\n");
     }
 
-    if (!adapter.has_session || adapter.is_close_requested) {
+    if (!station.has_session || station.is_close_requested) {
         return;
     }
 
@@ -461,18 +462,18 @@ void libiec104_poll(void)
     process_rx_buffer();
 
     /* Adim 3: Zamanlayicilar, bekleyen onaylar, baslatma sonu ve suren sorgu. */
-    if (adapter.session.state != IEC104_SESSION_CLOSED)
+    if (station.session.state != IEC104_SESSION_CLOSED)
     {
-        iec104_session_poll(&adapter.session);
+        iec104_session_poll(&station.session);
 
         /* Oturum bu turda kapandiysa (ornegin ACK_TIMEOUT) ilk neden o olur; eski motorda da onay zaman asimi
          * baslatma zaman asimindan once denetlenir. */
-        if (adapter.session.state != IEC104_SESSION_CLOSED) {
+        if (station.session.state != IEC104_SESSION_CLOSED) {
             update_end_of_initialization();
         }
 
-        if (!adapter.is_end_of_init_pending && !adapter.is_close_requested) {
-            iec104_control_poll(&adapter.control, &adapter.session);
+        if (!station.is_end_of_init_pending && !station.is_close_requested) {
+            iec104_control_poll(&station.control, &station.session);
         }
     }
 
@@ -487,38 +488,38 @@ void iec104_tick(void)
 
 void iec104_reset(void)
 {
-    adapter.session                = (iec104_session_t){ .state = IEC104_SESSION_CLOSED };
-    adapter.rx                     = (iec104_rx_t){0};
-    adapter.rx_buffer_len          = 0U;
-    adapter.has_session            = false;
-    adapter.was_link_active        = false;
-    adapter.has_link_started       = false;
-    adapter.is_end_of_init_pending = false;
-    adapter.session_opened_ms      = 0U;
-    adapter.is_close_requested     = false;
-    adapter.is_reset_pending       = false;
-    adapter.close_reason           = IEC104_CLOSE_NONE;
+    station.session                = (iec104_session_t){ .state = IEC104_SESSION_CLOSED };
+    station.rx                     = (iec104_rx_t){0};
+    station.rx_buffer_len          = 0U;
+    station.has_session            = false;
+    station.was_link_active        = false;
+    station.has_link_started       = false;
+    station.is_end_of_init_pending = false;
+    station.session_opened_ms      = 0U;
+    station.is_close_requested     = false;
+    station.is_reset_pending       = false;
+    station.close_reason           = IEC104_CLOSE_NONE;
     (void)init_control();
 }
 
 iec104_close_reason_t iec104_get_close_reason(void)
 {
-    return adapter.close_reason;
+    return station.close_reason;
 }
 
 bool iec104_is_link_active(void)
 {
-    return adapter.has_session && !adapter.is_close_requested && (adapter.session.state == IEC104_SESSION_STARTED);
+    return station.has_session && !station.is_close_requested && (station.session.state == IEC104_SESSION_STARTED);
 }
 
 uint16_t iec104_get_t3_timeout(void)
 {
-    return adapter.config.t3_max;
+    return station.config.t3_max;
 }
 
 uint16_t iec104_get_listen_port(void)
 {
-    return adapter.config.scada_port;
+    return station.config.scada_port;
 }
 
 /* ---- iec104_port.h gerceklemesi ---- */
@@ -528,11 +529,11 @@ bool iec104_send_frame(void *tx_context, const uint8_t *frame, size_t frame_len)
     (void)tx_context;
 
     /* Eski io.send sozlesmesi: 0 basari, -1 ret. APDU en fazla 255 bayt oldugu icin uint16_t'ye sigar. */
-    if ((adapter.io.send == NULL) || (frame == NULL) || (frame_len == 0U) || (frame_len > IEC104_APDU_MAX_LEN)) {
+    if ((station.io.send == NULL) || (frame == NULL) || (frame_len == 0U) || (frame_len > IEC104_APDU_MAX_LEN)) {
         return false;
     }
 
-    return adapter.io.send(frame, (uint16_t)frame_len) == 0;
+    return station.io.send(frame, (uint16_t)frame_len) == 0;
 }
 
 uint32_t iec104_get_uptime_ms(void)
@@ -554,14 +555,14 @@ static bool covers_local_io(uint32_t first, uint32_t length)
 
     for (size_t relay = 0U; relay < IEC104_RELAY_COUNT; relay++)
     {
-        if (ioa_in_range(adapter.local_io.relay[relay], first, length)) {
+        if (ioa_in_range(station.local_io.relay[relay], first, length)) {
             return true;
         }
     }
 
     for (size_t din = 0U; din < IEC104_DIN_COUNT; din++)
     {
-        if (ioa_in_range(adapter.local_io.din[din], first, length)) {
+        if (ioa_in_range(station.local_io.din[din], first, length)) {
             return true;
         }
     }
@@ -573,8 +574,8 @@ static bool covers_local_io(uint32_t first, uint32_t length)
  * role/DIN IOA'lariyla cakisirsa iki role de reddedilir. */
 static bool has_local_io_overlap(void)
 {
-    if (covers_local_io(iec104_ioa_3byte_to_uint32(adapter.config.ioa_aku_uyarisi), 1U) ||
-        covers_local_io(iec104_ioa_3byte_to_uint32(adapter.config.ioa_modem_reset), 1U))
+    if (covers_local_io(iec104_ioa_3byte_to_uint32(station.config.ioa_aku_uyarisi), 1U) ||
+        covers_local_io(iec104_ioa_3byte_to_uint32(station.config.ioa_modem_reset), 1U))
     {
         return true;
     }
@@ -618,15 +619,15 @@ static bool has_local_io_overlap(void)
 
 bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
 {
-    bool is_relay = (ioa == adapter.local_io.relay[0]) || (ioa == adapter.local_io.relay[1]);
+    bool is_relay = (ioa == station.local_io.relay[0]) || (ioa == station.local_io.relay[1]);
 
-    if (!is_relay || (adapter.io.set_relay == NULL)) {
+    if (!is_relay || (station.io.set_relay == NULL)) {
         return false;
     }
 
     if (has_local_io_overlap())
     {
-        CSLOG_ERR("IEC104 Adaptor: Role/DIN IOA araligi yapilandirilmis noktalarla cakisiyor, IOA=%lu\r\n",
+        CSLOG_ERR("IEC104 Istasyon: Role/DIN IOA araligi yapilandirilmis noktalarla cakisiyor, IOA=%lu\r\n",
                   (unsigned long)ioa);
 
         return false;
@@ -640,11 +641,11 @@ bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value)
     /* iec104_is_c_sc_na_1_supported() IOA'nin iki roleden biri oldugunu dogruladi. */
     uint8_t channel = 1U;
 
-    if (ioa == adapter.local_io.relay[0]) {
+    if (ioa == station.local_io.relay[0]) {
         channel = 0U;
     }
 
-    return (adapter.io.set_relay != NULL) && adapter.io.set_relay(channel, value);
+    return (station.io.set_relay != NULL) && station.io.set_relay(channel, value);
 }
 
 /* Eski cp56time2a_t kablodaki 7 baytlik duzenle aynidir (eski motor _Static_assert ile denetler). */

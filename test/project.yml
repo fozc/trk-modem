@@ -49,12 +49,12 @@
   :source:
     - ../Application/**
     - ../iec104
-    - ../iec104_adapter
+    - ../iec104_station
     - support_sources/**
   :include:
     - ../Application/**
     - ../iec104
-    - ../iec104_adapter
+    - ../iec104_station
     - ../contiki-kernel/**
   :support:
     - support
