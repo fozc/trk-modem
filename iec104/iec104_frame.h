@@ -89,14 +89,16 @@ iec104_apci_result_t iec104_frame_parse_apci(const uint8_t *apdu, size_t apdu_le
  */
 typedef enum
 {
-    IEC104_FRAME_COT_ACT           = 6U,
-    IEC104_FRAME_COT_ACT_CON       = 7U,
-    IEC104_FRAME_COT_DEACT         = 8U,
-    IEC104_FRAME_COT_ACT_TERM      = 10U,
-    IEC104_FRAME_COT_UNKNOWN_TYPE  = 44U,
-    IEC104_FRAME_COT_UNKNOWN_CAUSE = 45U,
-    IEC104_FRAME_COT_UNKNOWN_CA    = 46U,
-    IEC104_FRAME_COT_UNKNOWN_IOA   = 47U
+    IEC104_FRAME_COT_SPONTANEOUS          = 3U,
+    IEC104_FRAME_COT_ACT                  = 6U,
+    IEC104_FRAME_COT_ACT_CON              = 7U,
+    IEC104_FRAME_COT_DEACT                = 8U,
+    IEC104_FRAME_COT_ACT_TERM             = 10U,
+    IEC104_FRAME_COT_INTERROGATED_STATION = 20U,
+    IEC104_FRAME_COT_UNKNOWN_TYPE         = 44U,
+    IEC104_FRAME_COT_UNKNOWN_CAUSE        = 45U,
+    IEC104_FRAME_COT_UNKNOWN_CA           = 46U,
+    IEC104_FRAME_COT_UNKNOWN_IOA          = 47U
 } iec104_frame_cot_t;
 
 /** @brief ASDU basligi cozumleme durumu. */

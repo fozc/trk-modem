@@ -12,6 +12,8 @@
 #include "iec104_frame.h"
 #include "iec104_asdu_single_point.h"
 
+#include <string.h>
+
 /**
  * @brief SQ=0 ile her IOA telden okunur.
  * On kosul: ASDU iki SIQ ve ayri adresler tasir.
@@ -195,6 +197,123 @@ void test_parse_single_points_from_complete_apdu(void)
     TEST_ASSERT_EQUAL_UINT32(101U, points[1].ioa);
     TEST_ASSERT_FALSE(points[1].value);
     TEST_ASSERT_EQUAL_HEX8(0x80U, points[1].quality);
+}
+
+/* Kodlayici testleri icin baslik alanlari: COT=3, OA=2, CA=0x0102. */
+static iec104_asdu_header_result_t make_build_header(bool is_sequence, uint8_t cause)
+{
+    iec104_asdu_header_result_t header = {
+        .cause = cause, .is_sequence = is_sequence, .originator_address = 2U, .common_address = 0x0102U
+    };
+
+    return header;
+}
+
+/**
+ * @brief SQ=0 ile her noktanin IOA'si ve SIQ'su yazilir.
+ * On kosul: Iki nokta; ilkinde IV kalitesi.
+ * Yontem:   COT=3 ile M_SP_NA_1 kodla.
+ * Beklenen: 14 bayt; baslik, iki IOA ve SIQ baytlari beklenen degerlerde.
+ * Kaynak:   IEC 60870-5-101 M_SP_NA_1 nesne duzeni; eski iec104.c DIN gonderimi.
+ */
+void test_build_sq0_writes_each_ioa_and_siq(void)
+{
+    const iec104_single_point_t points[] = {{0x011234U, true, 0x80U}, {120U, false, 0x20U}};
+    const uint8_t expected[] = {1U, 2U, 3U, 2U, 0x02U, 0x01U, 0x34U, 0x12U, 0x01U, 0x81U, 120U, 0U, 0U, 0x20U};
+    iec104_asdu_header_result_t header = make_build_header(false, IEC104_FRAME_COT_SPONTANEOUS);
+    uint8_t asdu[IEC104_ASDU_MAX_LEN] = {0};
+
+    TEST_ASSERT_EQUAL_UINT(sizeof(expected), iec104_asdu_build_single_points(&header, points, 2U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, asdu, sizeof(expected));
+}
+
+/**
+ * @brief SQ=1 ile ilk IOA bir kez yazilir ve cozucu ayni noktalari geri verir.
+ * On kosul: IOA 100, 101 ve 102 ardisik.
+ * Yontem:   COT=20 ile kodla, sonra baslik ve nokta cozuculerinden gecir.
+ * Beklenen: VSQ 0x83; yalniz ilk IOA yazilir; cozulen noktalar giristekiyle ayni.
+ * Kaynak:   lib60870 SQ'ya gore IOA yazimi; iec104_asdu_parse_single_points().
+ */
+void test_build_sq1_writes_first_ioa_once_and_round_trips(void)
+{
+    const iec104_single_point_t points[] = {{100U, true, 0U}, {101U, false, 0x10U}, {102U, true, 0x40U}};
+    const uint8_t expected[] = {1U, 0x83U, 20U, 2U, 0x02U, 0x01U, 100U, 0U, 0U, 0x01U, 0x10U, 0x41U};
+    iec104_asdu_header_result_t header = make_build_header(true, IEC104_FRAME_COT_INTERROGATED_STATION);
+    uint8_t asdu[IEC104_ASDU_MAX_LEN] = {0};
+    iec104_single_point_t decoded[3] = {0};
+
+    size_t asdu_len = iec104_asdu_build_single_points(&header, points, 3U, asdu, sizeof(asdu));
+
+    TEST_ASSERT_EQUAL_UINT(sizeof(expected), asdu_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, asdu, sizeof(expected));
+    iec104_asdu_header_result_t parsed = iec104_frame_parse_asdu_header(asdu, asdu_len);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_SINGLE_POINT_OK, iec104_asdu_parse_single_points(&parsed, decoded, 3U));
+    for (size_t i = 0U; i < 3U; i++)
+    {
+        TEST_ASSERT_EQUAL_UINT32(points[i].ioa, decoded[i].ioa);
+        TEST_ASSERT_EQUAL(points[i].value, decoded[i].value);
+        TEST_ASSERT_EQUAL_HEX8(points[i].quality, decoded[i].quality);
+    }
+}
+
+/**
+ * @brief Gecersiz nokta veya arguman tampona yazmadan reddedilir.
+ * On kosul: Hedef tampon 0xAA ile dolu.
+ * Yontem:   SQ=1'de yalniz son IOA ardisik degil; IOA 24 bit disinda; kalitenin alt biti dolu; sayi 0 ve 128;
+ *           NULL argumanlar.
+ * Beklenen: Her durumda 0 doner, tampon degismez.
+ * Kaynak:   iec104_asdu_build_single_points() sozlesmesi: butun noktalar yazmadan once dogrulanir.
+ */
+void test_build_rejects_invalid_points_without_writing(void)
+{
+    iec104_single_point_t points[3] = {{100U, true, 0U}, {101U, true, 0U}, {103U, true, 0U}};
+    iec104_asdu_header_result_t header = make_build_header(true, IEC104_FRAME_COT_SPONTANEOUS);
+    uint8_t asdu[IEC104_ASDU_MAX_LEN];
+    uint8_t untouched[IEC104_ASDU_MAX_LEN];
+
+    memset(asdu, 0xAA, sizeof(asdu));
+    memset(untouched, 0xAA, sizeof(untouched));
+
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, points, 3U, asdu, sizeof(asdu)));
+    header.is_sequence = false;
+    points[2].ioa      = 0x1000000U;
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, points, 3U, asdu, sizeof(asdu)));
+    points[2].ioa     = 103U;
+    points[2].quality = 0x01U;
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, points, 3U, asdu, sizeof(asdu)));
+    points[2].quality = 0U;
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, points, 0U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, points, 128U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(NULL, points, 3U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, NULL, 3U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, points, 3U, NULL, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(untouched, asdu, sizeof(asdu));
+}
+
+/**
+ * @brief Tek ASDU sinirlari: SQ=0 ile 60, SQ=1 ile 127 nokta.
+ * On kosul: Ardisik IOA'li nokta dizisi.
+ * Yontem:   60/61 (SQ=0) ve 127/128 (SQ=1) noktayi kodla; 60 noktayi bir bayt kisa tampona dene.
+ * Beklenen: 60 nokta 246, 127 nokta 136 bayt; fazlasi ve kisa tampon 0 dondurur.
+ * Kaynak:   249 baytlik ASDU siniri ve 7 bitlik VSQ nesne sayisi.
+ */
+void test_build_object_count_limits(void)
+{
+    static iec104_single_point_t points[128];
+    iec104_asdu_header_result_t header = make_build_header(false, IEC104_FRAME_COT_INTERROGATED_STATION);
+    uint8_t asdu[IEC104_ASDU_MAX_LEN];
+
+    for (size_t i = 0U; i < 128U; i++) {
+        points[i] = (iec104_single_point_t){ .ioa = 1000U + (uint32_t)i, .value = (i % 2U) == 0U };
+    }
+
+    TEST_ASSERT_EQUAL_UINT(246U, iec104_asdu_build_single_points(&header, points, 60U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, points, 61U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, points, 60U, asdu, 245U));
+
+    header.is_sequence = true;
+    TEST_ASSERT_EQUAL_UINT(136U, iec104_asdu_build_single_points(&header, points, 127U, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_single_points(&header, points, 128U, asdu, sizeof(asdu)));
 }
 
 /*** end of file ***/

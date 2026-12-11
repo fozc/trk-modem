@@ -50,10 +50,10 @@ flowchart LR
 | [Oturum](iec104_session.c) | Veri aktarım durumunu, sıra numaralarını, bekleyen yanıtları ve zaman aşımını yönetir. Gönderilemeyen komut yanıtını tek yanıt yuvasında tutar. | Oturum durumu, tek yanıt yuvası (en fazla 249 bayt) ve uygulamanın ayırdığı gönderim zamanı dizisi. |
 | [Komut nesneleri](iec104_asdu_command.c) | Komut Type ID listesini ve oturumdan önceki komut başlığı denetimini tutar. `C_IC_NA_1` için IOA ve QOI, `C_SC_NA_1` için IOA ve SCO alanlarını çözer. | Sonuçlar değer olarak çağırana döner. |
 | [Kontrol](iec104_control.c) | Alım sonucundaki komutta ret sırasını (3.1) uygular. Tek komutta QU, SBO ve uygulama çağrısı adımlarını yürütür, yanıtı kodlayıp oturuma verir (3.5). Kabul edilen `STOPDT_ACT` ile SBO seçimlerini temizler. `C_IC_NA_1` için yalnız ortak denetimleri yapar ve sorgu isteğini uygulamaya verir. | İstasyon adresi, SBO ayarı ve IOA'ya göre tutulan iki yerlik SBO seçim tablosu. IOA'nın neye karşılık geldiğini bilmez. |
-| [Tek nokta bilgisi](iec104_asdu_single_point.c) | `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kaliteyi; zamanlı tip için CP56Time2a etiketini çözer. | Noktalar çağıranın ayırdığı diziye yazılır. |
+| [Tek nokta bilgisi](iec104_asdu_single_point.c) | `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kaliteyi; zamanlı tip için CP56Time2a etiketini çözer ve aynı alanlardan ASDU kodlar (3.6). Takvim doğrulaması çözücü ve kodlayıcıda ortaktır. | Çözülen noktalar çağıranın dizisine, kodlanan ASDU çağıranın tamponuna yazılır. |
 | [Port](iec104_port.h) | TX'i, monoton zamanı ve tek komutları platforma bağlar. Tek komut IOA'sının röle, dijital çıkış veya başka bir işlem olduğuna uygulama karar verir. Alınan TCP baytlarını uygulama doğrudan `iec104_rx_process()` işlevine verir. | Platform tamponları ve saat kaynağı uygulamaya aittir. |
 
-Çağıran, `iec104_rx_process()` sonucunu okuduktan sonra aynı TCP parçasında `data + consumed` konumundan devam eder. `consumed` sıfırsa ya da oturum `CLOSED` ise ilerlemeyi bırakır. Eksik APDU sonraki TCP parçasından tamamlanır. `M_SP_NA_1` ve `M_SP_TB_1` çözücüleri bağımsız arayüzlerdir. [Alım girişi testleri](../test/iec104/test_iec104_rx.c)
+Çağıran, `iec104_rx_process()` sonucunu okuduktan sonra aynı TCP parçasında `data + consumed` konumundan devam eder. `consumed` sıfırsa ya da oturum `CLOSED` ise ilerlemeyi bırakır. Eksik APDU sonraki TCP parçasından tamamlanır. `M_SP_NA_1` ve `M_SP_TB_1` çözücüleri ve kodlayıcıları alım akışından bağımsız arayüzlerdir. [Alım girişi testleri](../test/iec104/test_iec104_rx.c)
 
 Çağıran, dönen ASDU’yu yineleme içinde, RX tamponunu tekrar kullanmadan önce işlemelidir. Oturum zaten `CLOSED` iken yapılan çağrı kalan baytları RX tamponuna yazmadan atar ve `DISCARDED` ile `consumed = length` döner. Bağlantının kapanıp kapanmadığı oturum durumundan okunur.
 
@@ -323,6 +323,31 @@ Bu adımda mevcut reset yolu (`C_RP_NA_1`, olumlu yanıt TX'e kabul edildikten s
 
 `INTERROGATION_REQUEST`, sorgunun kabul edildiği veya yanıtlandığı anlamına gelmez. QOI denetimi, sorgu sürerken gelen ikinci sorgu, `ACT_CON` ve sorgu yanıtları uygulamaya aittir. Sonuç QOI'yi, isteğin OA'sını ve yanıtta kullanılacak CA'yı (genel adreste istasyon adresi) değer olarak taşır.
 
+### 3.6 İzleme bilgisinin kodlanması
+
+RTU izleme yönünde `M_SP_NA_1` ve `M_SP_TB_1` gönderir. Kodlayıcılar çözücülerin nokta tiplerini (`iec104_single_point_t`, `iec104_timed_single_point_t`) kullanır; böylece çözme ve kodlama simetriktir. [Kodlayıcı sözleşmesi](iec104_asdu_single_point.h) · [M_SP_NA_1 testleri](../test/iec104/test_iec104_asdu_single_point.c) · [M_SP_TB_1 testleri](../test/iec104/test_iec104_asdu_timed_single_point.c)
+
+```mermaid
+flowchart LR
+    APP[Uygulama noktaları] --> CHECK{Bütün noktalar geçerli mi?}
+    CHECK -->|Hayır| ZERO[0 döner, tampona yazılmaz]
+    CHECK -->|Evet| HEAD[iec104_frame_build_asdu ile başlık]
+    HEAD --> BODY[IOA, SIQ ve varsa CP56Time2a]
+    BODY --> SEND[iec104_session_send_asdu]
+```
+
+**Kurallar:**
+
+| Konu | Kural |
+|---|---|
+| Başlık | COT, T, SQ, OA ve CA çağıranın verdiği başlıktan alınır. Type ID işlevden, nesne sayısı `point_count` değerinden yazılır. COT seçimi (`3` kendiliğinden, `20` istasyon sorgusu) uygulamaya aittir. |
+| SQ | `SQ=0` ile her noktadan önce IOA yazılır. `SQ=1` ile IOA'lar ardışık olmalıdır ve yalnız ilk IOA yazılır. Zamanlı tipte SQ yalnız IOA'yı etkiler; her noktanın yedi baytlık zamanı ayrı yazılır. |
+| Kalite | `quality` yalnız SIQ üst dört bitini (BL, SB, NT, IV) taşır. Alt bitlerden biri doluysa kodlama reddedilir. |
+| Zaman | `VALID` ise takvim alanları doğrulanır ve SU korunur. `SOURCE_INVALID` ise giriş alanları kullanılmaz ve etiket `00 00 80 00 00 00 00` yazılır (eski ürünle aynı). `INVALID_FIELDS` reddedilir. |
+| Sınırlar | Tek ASDU en fazla `M_SP_NA_1` için SQ=0 ile 60, SQ=1 ile 127; `M_SP_TB_1` için SQ=0 ile 22, SQ=1 ile 30 nokta taşır. Fazlasını uygulama birden çok ASDU'ya böler. |
+| Hata | Bütün noktalar yazmadan önce doğrulanır. Hatada `0` döner ve hedef tampon değişmez. Başarıda yazılan bayt sayısı döner. |
+| Gönderim | Uygulama ASDU'yu `iec104_session_send_asdu()` ile verir. `false` dönerse (aktarım başlamamış, pencere dolu veya komut yanıtı bekliyor) olayı kendi kuyruğunda tutar. Sorgu sürerken kendiliğinden olay gönderilmemesi kararı genel sorgu adımına aittir. |
+
 ## 4. Oturum ve U çerçeveleri
 
 ```mermaid
@@ -521,7 +546,7 @@ sequenceDiagram
 - Zaman portu duvar saati ayarlarından bağımsız monoton milisaniye döndürmelidir.
 - Tek komut portu (`iec104_execute_single_command`) beklemeden dönmeli ve `true` ile yalnız komutun kabul edildiğini bildirmelidir. IOA'ya göre röle, dijital çıkış veya başka bir işlem seçilir.
 - Uygulama, yeni TCP bağlantısında `iec104_control_reset()` çağırmalıdır. Kontrol ayarları `iec104_control_init()` ile verilir; başarısız init sonrasında kontrol hiçbir komutu işlemez.
-- **Entegrasyonda yapılacak:** `iec104_is_single_command_supported()`, röle IOA'larını tanımalı ve eski üründeki röle ve DIN IOA çakışma denetimini (`configured_ioa_overlaps`) tek bir uygulama girişinden çağırmalıdır. Çakışma varsa iki röle IOA'sı için de `false` döner. Gerçek bir DIN çakışmasının portu `false` döndürdüğü ürün tarafında ayrıca sınanmalıdır. Eski ürünün `sbo_execute_timeout = 0 → 60 s` dönüşümü uygulamada yapılır.
+- **Entegrasyonda yapılacak:** `iec104_is_single_command_supported()`, röle IOA'larını tanımalı ve eski üründeki röle ve DIN IOA çakışma denetimini (`configured_ioa_overlaps`) tek bir uygulama girişinden çağırmalıdır. Çakışma varsa iki röle IOA'sı için de `false` döner. Gerçek bir DIN çakışmasının portu `false` döndürdüğü ürün tarafında ayrıca sınanmalıdır. Eski ürünün `sbo_execute_timeout = 0 → 60 s` dönüşümü uygulamada yapılır. Zaman etiketi RTC'den uygulamada üretilir ve `iec104_cp56time2a_t` yapısına çevrilir; RTC geçerli değilse durum `SOURCE_INVALID` verilir. Eski `cp56time2a.c` modülü `bsp.h` ve RTC'ye bağlı olduğu için kütüphaneye alınmaz.
 
 Şablon TX ve iki tek komut işlevi için `false`, zaman için `0` döndürür. Ürün portu bu gövdeleri doldurur. [Port sözleşmesi](iec104_port.h) · [Port şablonu](iec104_port.c)
 
@@ -550,6 +575,7 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | `STARTDT_ACT` geldiğinde bekleyen yanıt | `STARTDT_ACT` işlenirken yüksek öncelikli kuyruk temizlenir (`HighPriorityASDUQueue_resetConnectionQueue`); aktarım durmadan önce gönderilemeyen yanıtlar kaybolur. [STARTDT akışı](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c) | Eski ürün gibi yanıt yuvada kalır ve `STARTDT_CON` sonrasında gönderilir. `t1` aktarım durmuşken de işler. | Referans daha gevşek: komut onayı sessizce kaybolur ve SCADA komutun sonucunu öğrenemez. Eski ürünün davranışı korunur. |
 | `C_SC_NA_1` ve SBO | Tek komut genel ASDU işleyicisine düşer; SBO, değer eşleşmesi ve röle çıkışı uygulamaya bırakılır. [Komut yönlendirmesi](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c#L2484-L2496) · [Komut yöntemleri](https://github.com/mz-automation/lib60870/blob/master/user_guide.adoc#command-procedures) | SBO ayarına göre doğrudan execute veya select-before-operate (3.5). Eski ürünün seçim, tüketim ve QU kuralları korunur. | Referansta eski üründe olmayan bir `C_SC_NA_1` davranışı yoktur. SBO ayarına uyum, kılavuzdaki ayar tanımından gelir. |
 | `C_SC_NA_1`, `COT=8` (`DEACT`) | Uygulamaya bırakılır. | `COT=45` ile reddedilir. | **Ertelenmiş özellik.** Seçim iptali gerekirse `DEACT_CON` ile birlikte eklenebilir. |
+| İzleme ASDU'sunda SQ ve zaman | `M_SP_NA_1` ve `M_SP_TB_1` nesnelerini SQ'ya göre yazar; SQ=1'de yalnız ilk IOA yazılır, zamanlı tipte her noktanın zamanı ayrı taşınır. Zaman alanlarını kodlarken denetlemez. [Bilgi nesnesi kodlayıcıları](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs101/cs101_information_objects.c) | SQ=1 kodlaması eklendi (eski ürün yalnız SQ=0 gönderiyordu). Hatalı takvim alanı ve kalite alt bitleri reddedilir. | Referanstaki SQ=1 desteği alınır; alan denetiminde sıkı davranış korunur. |
 | Uyumlu davranışlar | `N(S)` / `N(R)` hatası ve aktarım başlamadan gelen I çerçevesi bağlantıyı kapatır. Bilinmeyen tip `COT=44`, bilinmeyen CA `COT=46`, genel sorguda `IOA != 0` ise `COT=47` ile reddedilir. [Sunucu kaynağı](https://github.com/mz-automation/lib60870/blob/master/lib60870-C/src/iec60870/cs104/cs104_slave.c) | Aynı kapanış kuralları ve COT kararları geçerlidir. | Mevcut sıra, aktarım durumu ve adres denetimleri korunur. [Oturum kodu](iec104_session.c) · [Eski ürünün COT kararları](../Application/libiec104/iec104.c) |
 
 **Sonraki adımlar için kurallar:**
@@ -579,3 +605,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-10 | 0.15 | Gönderim A adımı: `iec104_frame_cot_t` COT değerleri ve `iec104_frame_build_asdu()` yanıt ASDU kodlayıcısı eklendi. Çağıranın ret sırası altı adım olarak yazıldı. lib60870 tablosuna yanıt gönderim sonucu satırı eklendi. |
 | 2026-12-10 | 0.16 | Gönderim B adımı: oturuma tek komut yanıtı yuvası ve `iec104_session_send_reply()` eklendi (5.1). `ACT_CON` sonrası `ACT_TERM` devri, dolu yuva için `REPLY_OVERLOAD`, yuva süresi için `REPLY_TIMEOUT`. Alım girişi dolu yuvayla gelen I komutunu uygulamaya vermez. COT bayt düzeni sabitleri `iec104_frame.h` içinde public oldu. lib60870 tablosuna `STARTDT` satırı eklendi. |
 | 2026-12-10 | 0.17 | Tek komut adımı: `iec104_control` modülü ret sırasını, QU, SBO (ayara göre, IOA'ya göre iki yerlik tablo) ve uygulama çağrısını tek akışta uygular (3.5). Süresi dolan seçimler her alım sonucunda silinir. Porta `iec104_is_single_command_supported()` ve `iec104_execute_single_command()` eklendi; IOA'nın neye karşılık geldiğine uygulama karar verir. Alım sonucu çözülen APCI'yi taşır. lib60870 tablosuna `C_SC_NA_1` satırları eklendi. |
+| 2026-12-11 | 0.18 | İzleme kodlayıcıları: `iec104_asdu_build_single_points()` ve `iec104_asdu_build_timed_single_points()` eklendi (3.6). SQ=1 desteği, sabit geçersiz zaman etiketi, ortak CP56Time2a doğrulaması. COT enum'una `SPONTANEOUS` (3) ve `INTERROGATED_STATION` (20) eklendi. |

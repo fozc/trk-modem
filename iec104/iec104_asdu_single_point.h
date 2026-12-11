@@ -92,6 +92,38 @@ iec104_asdu_single_point_status_t iec104_asdu_parse_timed_single_points(const ie
                                                                        iec104_timed_single_point_t *points,
                                                                        size_t point_capacity);
 
+/**
+ * @brief M_SP_NA_1 ASDU'sunu verilen basliktan ve noktalardan kodlar.
+ * @param[in] header COT, T, SQ, OA ve CA alanlari okunur. Type ID, nesne sayisi ve payload alanlari kullanilmaz.
+ * @param[in] points Kodlanacak noktalar. quality yalniz SIQ ust dort bitini (BL, SB, NT, IV) tasiyabilir.
+ * @param[in] point_count Nokta sayisi, 1..127. VSQ nesne sayisi bu degerden yazilir.
+ * @param[out] asdu Hedef tampon. points ile ortusmemelidir.
+ * @param[in] asdu_size Hedef tamponun bayt sayisi.
+ * @return Yazilan ASDU bayt sayisi. Hatada 0 doner ve hedef tampona yazilmaz.
+ * @note SQ=1 icin IOA'lar ardisik olmalidir; yalniz ilk IOA yazilir. Tek ASDU en fazla SQ=0 ile 60,
+ *       SQ=1 ile 127 nokta tasir. Butun noktalar dogrulandiktan sonra yazmaya baslanir.
+ * @note COT secimi (ornegin 3 kendiliginden, 20 istasyon sorgusu) cagirana aittir.
+ */
+size_t iec104_asdu_build_single_points(const iec104_asdu_header_result_t *header,
+                                       const iec104_single_point_t *points, size_t point_count,
+                                       uint8_t *asdu, size_t asdu_size);
+
+/**
+ * @brief M_SP_TB_1 ASDU'sunu verilen basliktan ve zaman etiketli noktalardan kodlar.
+ * @param[in] header COT, T, SQ, OA ve CA alanlari okunur. Type ID, nesne sayisi ve payload alanlari kullanilmaz.
+ * @param[in] points Kodlanacak noktalar. Her noktanin yedi baytlik zaman etiketi ayri yazilir.
+ * @param[in] point_count Nokta sayisi, 1..127. VSQ nesne sayisi bu degerden yazilir.
+ * @param[out] asdu Hedef tampon. points ile ortusmemelidir.
+ * @param[in] asdu_size Hedef tamponun bayt sayisi.
+ * @return Yazilan ASDU bayt sayisi. Hatada 0 doner ve hedef tampona yazilmaz.
+ * @note Zaman durumu VALID ise alanlar dogrulanir ve SU korunur. SOURCE_INVALID ise giris alanlari
+ *       kullanilmaz, etiket 00 00 80 00 00 00 00 olarak yazilir. INVALID_FIELDS reddedilir.
+ * @note SQ=1 icin IOA'lar ardisik olmalidir. Tek ASDU en fazla SQ=0 ile 22, SQ=1 ile 30 nokta tasir.
+ */
+size_t iec104_asdu_build_timed_single_points(const iec104_asdu_header_result_t *header,
+                                             const iec104_timed_single_point_t *points, size_t point_count,
+                                             uint8_t *asdu, size_t asdu_size);
+
 #endif /* IEC104_ASDU_SINGLE_POINT_H */
 
 /*** end of file ***/
