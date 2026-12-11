@@ -32,7 +32,7 @@ flowchart LR
     CONTROL -->|Sorgu isteği| APP[Üst uygulama katmanı]
     CONTROL -->|Tek komut| EXEC[iec104_execute_single_command]
     CONTROL -->|Ret veya komut yanıtı| BUILD
-    SESSION -->|Bekleyen işlem| POLL[iec104_session_poll]
+    SESSION -->|Bekleyen gönderim| PENDING[iec104_session_send_pending]
     APP -->|Olay alanları| BUILD[iec104_frame_build_asdu]
     BUILD -->|Olay ASDU'su| SEND[iec104_session_send_asdu]
     BUILD -->|Komut yanıtı| REPLY[iec104_session_send_reply]
@@ -150,7 +150,7 @@ sequenceDiagram
         alt Yapısal başlık uygun
             C->>O: iec104_session_handle_apci
             O-->>C: ACCEPTED veya REJECTED
-            C->>O: Oturum açıksa poll
+            C->>O: Oturum açıksa send_pending (t1 kararı yok)
             Note over C: ACCEPTED ise tip işleme adımına geçilir
         else ASDU başlığı geçersiz
             C->>O: iec104_session_close, INVALID_FRAME
@@ -159,7 +159,7 @@ sequenceDiagram
     else S veya U çerçevesi
         C->>O: iec104_session_handle_apci
         O-->>C: ACCEPTED veya REJECTED
-        C->>O: Oturum açıksa poll
+        C->>O: Oturum açıksa send_pending (t1 kararı yok)
     end
     C-->>T: consumed, oturum sonucu ve varsa ASDU başlığı ile tip sonucu
 ```
@@ -418,7 +418,7 @@ sequenceDiagram
 
 `STOPDT_ACT`, henüz TX’e kabul edilmemiş `STARTDT_CON` yanıtını iptal eder. `STOPDT_CON` iki yöndeki onaylar tamamlanınca gönderime verilir. RX tarafında gelen `TESTFR_ACT`, oturum durumunu koruyarak `TESTFR_CON` yanıtı bekletir. Oturumun kendi TESTFR isteği §6’dadır. [Oturum geçişleri](iec104_session.c) · [STARTDT ve gelen TESTFR testleri](../test/iec104/test_iec104_session.c)
 
-`poll()` süresi dolmuş işlemleri denetledikten sonra sırasıyla `TESTFR_CON`, `STARTDT_CON`, S onayı ve `STOPDT_CON` yanıtlarına bakar. Yerel bağlantı testi bu işlemlerden sonra değerlendirilir.
+`poll()` süresi dolmuş işlemleri denetler, sonra `send_pending()` ile sırasıyla `TESTFR_CON`, `STARTDT_CON`, komut yanıtı, S onayı ve `STOPDT_CON` yanıtlarına bakar. Yerel bağlantı testi (t3) yalnız `poll()` içinde, bu işlemlerden sonra değerlendirilir. Alım akışı APDU'dan sonra yalnız `send_pending()` çağırır.
 
 ## 5. I/S sıraları ve onay zamanı
 
@@ -464,9 +464,9 @@ Komut yanıtı (`ACT_CON` veya olumsuz yanıt) `iec104_session_send_reply()` ile
 |---|---|
 | Kabul koşulu | Yeni yanıt yalnız `STARTED` durumunda alınır. Yanıt kabul edilen bir I çerçevesinden doğduğu için normal akışta bu koşul sağlanır. |
 | `ACT_TERM` | `should_send_act_term=true` yalnız olumlu `ACT_CON` (`COT=7`, `P/N=0`) ile verilebilir. `ACT_CON` TX’e kabul edilince aynı kare `ACT_TERM` olur: COT 10, T biti korunur, P/N sıfır. Yanıtın süresi, giden I çerçevesinin `t1` süresi gibi TX kabulünden sonra okunan saatle yeniden başlar. |
-| Gönderim sırası | `poll`, yuvayı `STARTDT_CON` bloğundan sonra ve S onayından önce dener. Yuva doluyken `iec104_session_send_asdu()` olay göndermez; komut yanıtı olaylardan önce gider. |
+| Gönderim sırası | `send_pending`, yuvayı `STARTDT_CON` bloğundan sonra ve S onayından önce dener. Yuva doluyken `iec104_session_send_asdu()` olay göndermez; komut yanıtı olaylardan önce gider. |
 | Dolu yuvaya yeni yanıt | Oturum `REPLY_OVERLOAD` ile kapanır, çağrı `false` döner. |
-| Dolu yuvayla kabul edilen I çerçevesi | Alım girişi `poll` sonrasında yuvayı denetler. Yuva tamamen boşalmadıysa komut uygulamaya verilmez ve oturum `REPLY_OVERLOAD` ile kapanır. `k=1` iken `ACT_CON` gidip `ACT_TERM` yuvada kalabilir; bu durumda da kapanış olur. Denetim yalnız oturumun kabul ettiği I çerçevelerine uygulanır; S ve U çerçeveleri etkilenmez. |
+| Dolu yuvayla kabul edilen I çerçevesi | Alım girişi `send_pending` sonrasında yuvayı denetler. Yuva tamamen boşalmadıysa komut uygulamaya verilmez ve oturum `REPLY_OVERLOAD` ile kapanır. `k=1` iken `ACT_CON` gidip `ACT_TERM` yuvada kalabilir; bu durumda da kapanış olur. Denetim yalnız oturumun kabul ettiği I çerçevelerine uygulanır; S ve U çerçeveleri etkilenmez. |
 | Süre | Yanıt `t1` içinde gönderilemezse oturum `REPLY_TIMEOUT` ile kapanır. Süre aktarım durmuşken de işler. |
 | STOPDT ve STARTDT | `STOPDT_CON` yuvayı beklemez; yuvadaki yanıt henüz gönderilmiş bir I çerçevesi değildir. Yanıt aktarım durmuşken gönderilmez. `STARTDT_CON` TX’e kabul edildikten sonra aynı `poll` içinde denenir. |
 
@@ -536,6 +536,16 @@ sequenceDiagram
 Yeni kütüphanede `REPLY_TIMEOUT`, eski üründeki bekleyen komut yanıtı sınıfına ek olarak, TX’e verilemeyen yerel U yanıtlarını ve S onayını kapsar. `REPLY_OVERLOAD` (5.1) eski ürünle aynı anlamda eklendi. `INIT_TIMEOUT` ve `RX_OVERFLOW` eski üründeki diğer kapanış nedenleridir. [Eski zaman aşımı yolları](../Application/libiec104/iec104.c) · [Ürün olay kodları](../Application/iec104_process.c)
 
 Saat ölçümü `iec104_get_uptime_ms()` ile yapılır. Geçen süre işaretsiz milisaniye farkıyla hesaplanır, böylece 32 bit saatin sıfıra dönmesi zamanlayıcıyı yeniden başlatmaz. [t3 ve TESTFR sınır testleri](../test/iec104/test_iec104_session_sequence.c)
+
+**Tur kuralı:** t1 kararı her turda bir kez, turun girişinde verilir: alım turunda `iec104_session_handle_apci()` girişinde, periyodik turda `iec104_session_poll()` girişinde. `iec104_rx_process()` APDU'dan sonra `poll` yerine t1 kararı vermeyen `iec104_session_send_pending()` çağırır; ACK ile açılan pencere ve bekleyen yanıt aynı turda gider. `iec104_session_send_asdu()` ve `iec104_session_send_reply()` t1 denetlemez; kapalı veya başlamamış oturumu durumdan reddeder. Normal uygulama döngüsü önce `poll`, sonra `send_asdu` çağırır.
+
+| Durum | Sonuç |
+|---|---|
+| Tur t1 dolmadan başladı, süre tur içinde doldu | Turdaki ACK ve gönderimler tamamlanır. Oturum bir sonraki turun girişinde kapanır. |
+| Tur t1 dolduktan sonra başladı | Gelen ACK oturumu kurtaramaz. Oturum girişte kapanır, sayaçlar ilerlemez. |
+| Oturum alım ile kontrol arasında kapandı | Kontrol `IGNORED` döner; komut işlenmez, yanıt denenmez. |
+
+Her işlev saati kendisi okur; tur zamanı parametre olarak taşınmaz. Standart t1, t2 ve t3 sürelerini 1 saniye çözünürlükle tanımlar, eski ürün de 1 saniyelik `protocol_tick` ile karar verir. Bu yüzden bir tur içindeki milisaniye farkları önemsizdir. Uygulama, veri gelmediğinde de zamanlayıcıların işlemesi için `iec104_session_poll()` işlevini periyodik çağırmalıdır. [Tur testleri](../test/iec104/test_iec104_session_sequence.c)
 
 ## 7. Port ve bağlantı yaşam döngüsü
 
@@ -635,3 +645,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.19 | Kontrol katmanında ret zinciri tip bazında `switch` ile düzenlendi; davranış ve yanıt baytları değişmedi. Alım sonucundaki `asdu_kind` yerine Type ID taşıyan `asdu_type` geldi. `iec104_asdu_type_t` eski ürünün `iec104_data_types.h` listesinden alındı ve `iec104_command_type_t` ile `M_SP_*_TYPE_ID` sabitlerinin yerini aldı. `NONE` tel aralığının dışında (256) tutulur; böylece telden gelen Type ID 0 da `COT=44` alır. Fonksiyon uzunluk sınırı 150 satıra çıkarıldı. İşaretçilerde `_ptr` soneki kullanılabilir (CS-7.1 revizyonu): alımda `data_ptr`, tek nokta çözücülerinde `payload_ptr`. |
 | 2026-12-11 | 0.20 | `C_TS_TA_1` eklendi (3.7): `iec104_asdu_parse_test_command()`, alım sonucunda `test_command` üyesi ve kontrolde ortak ret sırasından sonra istekteki gövdeyi aynen döndüren olumlu `ACT_CON`. lib60870 ile genel adres ve COT sırası farkı tabloya yazıldı. |
 | 2026-12-11 | 0.21 | `C_CS_NA_1` eklendi (3.8): `iec104_asdu_parse_clock_sync()`, alım sonucunda `clock_sync` üyesi, `iec104_set_clock()` portu ve P/N sonucu. Geçersiz zamanda port çağrılmaz. CP56Time2a tipi ve işlevleri çerçeve modülüne taşındı. Yanıttaki zamanın uygulamaca değiştirilmesi ertelendi. `iec104_get_time_ms()` adı `iec104_get_uptime_ms()` oldu; RTC'den tarih-saat okuyan `iec104_get_clock()` portu eklendi. |
+| 2026-12-11 | 0.22 | Tur kuralı (6): t1 kararı turda bir kez, `handle_apci` veya `poll` girişinde verilir. `poll` gövdesinden t1 kararı vermeyen `iec104_session_send_pending()` ayrıldı; RX bunu çağırır. `send_asdu` ve `send_reply` t1 denetimini bıraktı. Süre tur içinde dolarsa komut yanıtı tamamlanır ve oturum sonraki turda kapanır. Oturum alım ile kontrol arasında kapandıysa kontrol `IGNORED` döner. |

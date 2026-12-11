@@ -196,10 +196,11 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
         }
     }
 
-    /* Adim 3: Oturum sira numaralarini ve kontrol isteklerini isler, bekleyen onaylari gonderir. */
+    /* Adim 3: Oturum turun t1 kararini verir, sira numaralarini ve kontrol isteklerini isler, bekleyen
+     * onaylari ikinci t1 karari vermeden gonderir. */
     result.session_result = iec104_session_handle_apci(session, &result.apci);
     if (session->state != IEC104_SESSION_CLOSED) {
-        iec104_session_poll(session);
+        iec104_session_send_pending(session);
     }
 
     if ((session->state == IEC104_SESSION_CLOSED) ||
@@ -208,7 +209,7 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
         return result;
     }
 
-    /* Adim 4: Onceki komutun yaniti poll sonrasinda hala yuvadaysa yeni komut uygulamaya verilmez. */
+    /* Adim 4: Onceki komutun yaniti bekleyen gonderimden sonra hala yuvadaysa yeni komut uygulamaya verilmez. */
     if (session->reply_len != 0U)
     {
         CSLOG_ERR("IEC104 RX: Onceki komut yaniti gonderilemedi, yeni I cercevesi islenmiyor\r\n");

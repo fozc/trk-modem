@@ -729,6 +729,85 @@ void test_late_s_ack_cannot_complete_stopdt_after_t1(void)
 }
 
 /**
+ * @brief Tur t1 dolmadan basladiysa sure tur icinde dolsa da gonderim tamamlanir.
+ * On kosul: Aktarim basladi, ilk I cercevesi onaysiz, t1=100 ms.
+ * Yontem:   99 ms'de poll cagir, saati 100 ms'ye ilerletip ayni turda I gonder, sonra poll cagir.
+ * Beklenen: Gonderim kabul edilir ve oturum acik kalir; sonraki poll CLOSED / ACK_TIMEOUT yapar.
+ * Kaynak:   Tur kurali: t1 karari yalniz handle_apci ve poll girisinde verilir.
+ */
+void test_t1_expiring_within_turn_lets_send_complete(void)
+{
+    transport_t transport = { .writable = true };
+    const iec104_session_config_t config = { .t1_ms = 100U, .k = 2U };
+    iec104_session_t session = {0};
+
+    start_session(&session, &transport, &config);
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, asdu, sizeof(asdu)));
+
+    now_ms = 99U;
+    iec104_session_poll(&session);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
+
+    now_ms = 100U;
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
+
+    iec104_session_poll(&session);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_ACK_TIMEOUT, session.close_reason);
+}
+
+/**
+ * @brief Kapali oturumda bekleyen cerceveler gonderilmez.
+ * On kosul: Aktarim basladi; TX doluyken TESTFR_ACT alindi, TESTFR_CON bekliyor.
+ * Yontem:   Oturumu kapat, TX'i ac ve send_pending cagir.
+ * Beklenen: TX cagrilmaz.
+ * Kaynak:   iec104_session_send_pending() sozlesmesi.
+ */
+void test_send_pending_sends_nothing_on_closed_session(void)
+{
+    transport_t transport = { .writable = true };
+    const iec104_session_config_t config = { .t1_ms = 100U, .k = 2U };
+    iec104_session_t session = {0};
+
+    start_session(&session, &transport, &config);
+    transport.writable = false;
+    iec104_apci_result_t apci = iec104_frame_parse_apci(testfr_act, sizeof(testfr_act));
+    TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, iec104_session_handle_apci(&session, &apci));
+    TEST_ASSERT_TRUE(session.should_send_testfr_con);
+
+    iec104_session_close(&session, IEC104_SESSION_CLOSE_INVALID_FRAME);
+    transport.writable = true;
+    size_t attempts    = transport.attempts;
+    iec104_session_send_pending(&session);
+
+    TEST_ASSERT_EQUAL_UINT(attempts, transport.attempts);
+}
+
+/**
+ * @brief Tur t1 dolduktan sonra basladiysa gelen ACK oturumu kurtaramaz.
+ * On kosul: Aktarim basladi, ilk I cercevesi onaysiz, t1=100 ms.
+ * Yontem:   100 ms'de (poll cagrilmadan) N(R)=1 tasiyan S onayi al.
+ * Beklenen: REJECTED, CLOSED / ACK_TIMEOUT; onaylanan sira ilerlemez.
+ * Kaynak:   Tur kurali; eski urunde t1, protocol_tick ile ACK isleminden once denetlenir.
+ */
+void test_t1_expired_before_turn_rejects_late_ack(void)
+{
+    transport_t transport = { .writable = true };
+    const iec104_session_config_t config = { .t1_ms = 100U, .k = 2U };
+    iec104_session_t session = {0};
+
+    start_session(&session, &transport, &config);
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, asdu, sizeof(asdu)));
+
+    now_ms = 100U;
+    TEST_ASSERT_EQUAL(IEC104_SESSION_REJECTED, receive_ack(&session, 1U));
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_ACK_TIMEOUT, session.close_reason);
+    TEST_ASSERT_EQUAL_UINT16(0U, session.oldest_unacked_sequence);
+}
+
+/**
  * @brief Tekrarlanan STOPDT, TX'te bekleyen kontrol onayinin suresini uzatmaz.
  * On kosul: Aktarim baslamis, TX dolu ve I'dan bekleyen onay yok.
  * Yontem:   STOPDT'yi iki kez al, t1 sinirinda TX'i tekrar yazilabilir yap.

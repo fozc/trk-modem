@@ -89,6 +89,7 @@ void iec104_control_reset(iec104_control_t *control);
  *         REPLY_FAILED: yanit gonderilemedi. INTERROGATION_REQUEST: C_IC_NA_1 ortak denetimlerden gecti.
  * @note Kabul edilen STOPDT_ACT, STOPDT_CON beklenmeden SBO secimlerini temizler.
  * @note asdu_type NONE ise (ornegin dolu yuva nedeniyle REPLY_OVERLOAD) tek komut portu cagrilmaz.
+ * @note Oturum alim ile bu cagri arasinda kapandiysa sonuc IGNORED olur; komut islenmez, yanit denenmez.
  * @note Ret sirasi: tip (44), CA (46), govde boyu (44), COT ACT degil (45), T veya P/N (olumsuz ACT_CON),
  *       IOA (47). Tek komutta IOA adimi iec104_is_single_command_supported() ile select ve execute icin sorulur.
  * @note Her alim sonucunda, komut tasimasa da, suresi dolan SBO secimleri silinir.

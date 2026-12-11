@@ -120,8 +120,18 @@ void iec104_session_close(iec104_session_t *session, iec104_session_close_reason
 iec104_session_result_t iec104_session_handle_apci(iec104_session_t *session, const iec104_apci_result_t *apci);
 
 /**
- * @brief Zaman asimlarini, bekleyen yanitlari ve t3 baglanti testini isler.
+ * @brief Bekleyen U yanitlarini, komut yanitini, S onayini (w veya t2) ve STOPDT_CON'u gonderir.
+ * @param[in,out] session Guncellenecek oturum. CLOSED ise hicbir sey gonderilmez.
+ * @note t1 karari vermez; alim turunda karar handle_apci girisinde verilir. iec104_rx_process() APDU'dan
+ *       sonra bu islevi cagirir. Veri gelmediginde zamanlayicilar icin iec104_session_poll() kullanilir.
+ * @pre Ayni oturuma tek baglamdan erisilir. ISR icinden cagrilmaz.
+ */
+void iec104_session_send_pending(iec104_session_t *session);
+
+/**
+ * @brief Periyodik tur: t1 kararini verir, bekleyen cerceveleri gonderir ve t3 baglanti testini isler.
  * @param[in,out] session Guncellenecek oturum.
+ * @note Uygulama dongusunde once poll, sonra iec104_session_send_asdu() cagrilir; send_asdu t1 denetlemez.
  * @note Aktarim STARTDT_CON kabul edilince baslar. Kabul edilmeyen onay bekler.
  * @note STOPDT_CON iki yondeki I cercevesi onaylari tamamlaninca gonderime verilir.
  * @note CLOSED durumunda TCP baglantisini cagiran kod kapatir.

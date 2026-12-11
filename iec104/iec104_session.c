@@ -39,13 +39,12 @@ static bool has_pending_u_reply(const iec104_session_t *session)
            (session->state == IEC104_SESSION_STOPPING);
 }
 
-/* t1 dolmussa oturumu ilgili nedenle kapatir. Oturum kapaliysa (onceden de olsa) true doner. */
+/*
+ * t1 dolmussa oturumu ilgili nedenle kapatir ve true doner. Yalniz tur girislerinde (handle_apci, poll)
+ * cagrilir: tur t1 dolmadan basladiysa turdaki ACK ve gonderimler tamamlanir, kapanis sonraki turdadir.
+ */
 static bool close_if_t1_expired(iec104_session_t *session, uint32_t now_ms)
 {
-    if (session->state == IEC104_SESSION_CLOSED) {
-        return true;
-    }
-
     iec104_session_close_reason_t reason;
     uint32_t idle_ms = (uint32_t)(now_ms - session->last_rx_ms);
 
@@ -212,7 +211,7 @@ static bool send_i_frame(iec104_session_t *session, const uint8_t *asdu, size_t 
 
 /*
  * Yuvadaki komut yanitini gonderir. ACT_CON gidince ayni kare ACT_TERM'e cevrilir ve suresi yeniden baslar.
- * Pencere dolu veya TX kabul etmezse yanit yuvada kalir; t1 denetimi close_if_t1_expired() icindedir.
+ * Pencere dolu veya TX kabul etmezse yanit yuvada kalir; t1 karari tur girislerinde verilir.
  */
 static void send_pending_reply(iec104_session_t *session)
 {
@@ -294,9 +293,9 @@ iec104_session_result_t iec104_session_handle_apci(iec104_session_t *session, co
         return IEC104_SESSION_REJECTED;
     }
 
-    /* Tam sinirda gelen ACK, suresi dolan oturumun sayaclarini ilerletemez. */
+    /* Tur t1 dolduktan sonra basladiysa gelen ACK oturumu kurtaramaz. */
     uint32_t now_ms = iec104_get_uptime_ms();
-    if (close_if_t1_expired(session, now_ms)) {
+    if ((session->state == IEC104_SESSION_CLOSED) || close_if_t1_expired(session, now_ms)) {
         return IEC104_SESSION_REJECTED;
     }
 
@@ -409,18 +408,14 @@ static void send_testfr_act_if_idle(iec104_session_t *session, uint32_t now_ms)
     }
 }
 
-void iec104_session_poll(iec104_session_t *session)
+void iec104_session_send_pending(iec104_session_t *session)
 {
     static const uint8_t startdt_con[] = {IEC104_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_STARTDT_CON, 0U, 0U, 0U};
     static const uint8_t stopdt_con[]  = {IEC104_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_STOPDT_CON, 0U, 0U, 0U};
     static const uint8_t testfr_con[]  = {IEC104_START_BYTE, IEC104_CONTROL_LEN, IEC104_U_TESTFR_CON, 0U, 0U, 0U};
 
-    if (session == NULL) {
-        return;
-    }
-
-    uint32_t now_ms = iec104_get_uptime_ms();
-    if (close_if_t1_expired(session, now_ms)) {
+    /* t1 karari burada verilmez; turun girisi (handle_apci veya poll) karar vermistir. */
+    if ((session == NULL) || (session->state == IEC104_SESSION_CLOSED)) {
         return;
     }
 
@@ -463,7 +458,7 @@ void iec104_session_poll(iec104_session_t *session)
     bool is_stopping = (session->state == IEC104_SESSION_STOPPING);
     if ((session->unacked_rx_count > 0U) &&
         (is_stopping || (session->unacked_rx_count >= session->config.w) ||
-         has_elapsed(now_ms, session->first_unacked_rx_ms, session->config.t2_ms)))
+         has_elapsed(iec104_get_uptime_ms(), session->first_unacked_rx_ms, session->config.t2_ms)))
     {
         uint16_t receive_control = (uint16_t)((uint32_t)session->receive_sequence << 1U);
         const uint8_t ack_frame[] = {IEC104_START_BYTE, IEC104_CONTROL_LEN, IEC104_S_FORMAT_CODE, 0U,
@@ -495,7 +490,20 @@ void iec104_session_poll(iec104_session_t *session)
             CSLOG("IEC104 Oturum: TX STOPDT_CON yanitini kabul etmedi\r\n");
         }
     }
+}
 
+void iec104_session_poll(iec104_session_t *session)
+{
+    if (session == NULL) {
+        return;
+    }
+
+    uint32_t now_ms = iec104_get_uptime_ms();
+    if ((session->state == IEC104_SESSION_CLOSED) || close_if_t1_expired(session, now_ms)) {
+        return;
+    }
+
+    iec104_session_send_pending(session);
     send_testfr_act_if_idle(session, now_ms);
 }
 
@@ -506,10 +514,7 @@ bool iec104_session_send_asdu(iec104_session_t *session, const uint8_t *asdu, si
         return false;
     }
 
-    if (close_if_t1_expired(session, iec104_get_uptime_ms())) {
-        return false;
-    }
-
+    /* t1 burada denetlenmez; kapali veya baslamamis oturum can_send_i_frame() ile reddedilir. */
     if (!can_send_i_frame(session)) {
         return false;
     }
@@ -549,11 +554,7 @@ bool iec104_session_send_reply(iec104_session_t *session, const uint8_t *asdu, s
         return false;
     }
 
-    uint32_t now_ms = iec104_get_uptime_ms();
-    if (close_if_t1_expired(session, now_ms)) {
-        return false;
-    }
-
+    /* t1 burada denetlenmez; kapali oturum da STARTED olmadigi icin reddedilir. */
     if (session->state != IEC104_SESSION_STARTED)
     {
         CSLOG_WARN("IEC104 Oturum: Veri aktarimi kapaliyken komut yaniti istendi\r\n");
@@ -573,7 +574,7 @@ bool iec104_session_send_reply(iec104_session_t *session, const uint8_t *asdu, s
     (void)memcpy(session->reply_asdu, asdu, asdu_len);
     session->reply_len              = asdu_len;
     session->should_send_act_term   = should_send_act_term;
-    session->reply_pending_since_ms = now_ms;
+    session->reply_pending_since_ms = iec104_get_uptime_ms();
     send_pending_reply(session);
 
     return true;

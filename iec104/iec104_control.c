@@ -255,6 +255,14 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
         return result;
     }
 
+    /* Oturum alim ile kontrol arasinda kapandiysa komut islenmez ve yanit denenmez. */
+    if (session->state == IEC104_SESSION_CLOSED)
+    {
+        CSLOG_WARN("IEC104 Kontrol: Oturum kapali, ASDU islenmedi, tip=%u\r\n", (unsigned int)received->asdu_type);
+
+        return result;
+    }
+
     /* Adim 3: Her tip, ortak ret sirasinin kullandigi alanlari doldurur. Yeni komut tipi buraya bir case ekler. */
     const iec104_asdu_header_result_t *request          = &received->asdu_header;
     iec104_asdu_header_result_t       reply             = *request;

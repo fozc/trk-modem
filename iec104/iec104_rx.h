@@ -79,8 +79,9 @@ typedef struct
  * @note CLOSED durumda girdi RX tamponuna yazilmadan atilir. Sonuc DISCARDED ve consumed=length olur.
  * @note ASDU basligi deger olarak doner. Basliktaki payload adresi RX tamponunu gosterir
  *       ve ayni rx ile yapilacak sonraki alima kadar gecerlidir.
- * @note APDU isledikten sonra iec104_session_poll() cagrilir. Bu cagri bekleyen S onayini,
- *       STARTDT/STOPDT/TESTFR onaylarini ve yuvadaki komut yanitini iec104_send_frame() ile gonderebilir.
+ * @note APDU isledikten sonra iec104_session_send_pending() cagrilir. Bu cagri t1 karari vermez; bekleyen
+ *       S onayini, STARTDT/STOPDT/TESTFR onaylarini ve yuvadaki komut yanitini iec104_send_frame() ile
+ *       gonderebilir. Turun t1 karari iec104_session_handle_apci() girisinde verilir.
  * @note Kabul edilen I cercevesinden sonra yanit yuvasi hala doluysa ASDU uygulamaya verilmez,
  *       oturum REPLY_OVERLOAD ile kapanir ve asdu_type NONE olur.
  * @note rx veya session NULL ise ya da alici durumu bozuksa consumed sifir olabilir. Cagiran

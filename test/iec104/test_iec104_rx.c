@@ -25,8 +25,26 @@ static const uint8_t startdt_con[] = {0x68U, 4U, 11U, 0U, 0U, 0U};
 static const uint8_t testfr[]      = {0x68U, 4U, 0x43U, 0U, 0U, 0U};
 static const uint8_t ack_two[]     = {0x68U, 4U, 1U, 0U, 4U, 0U};
 
-static size_t tx_count;
-static bool   is_tx_checked;
+static size_t   tx_count;
+static bool     is_tx_checked;
+static uint32_t clock_ms;
+static uint32_t next_clock_ms;
+static bool     should_advance_clock;
+
+/* Saat okunduktan sonra istenirse bir kez ilerler; tur icindeki ikinci okumayi sinamak icindir. */
+static uint32_t get_uptime(int call_count)
+{
+    (void)call_count;
+    uint32_t value = clock_ms;
+
+    if (should_advance_clock)
+    {
+        clock_ms             = next_clock_ms;
+        should_advance_clock = false;
+    }
+
+    return value;
+}
 
 /* Aktarim akisi testleri gonderilen cerceveleri sirayla denetler; RX testleri yalniz kabul eder. */
 static bool send_frame(void *context, const uint8_t *frame, size_t frame_len, int call_count)
@@ -49,9 +67,11 @@ static bool send_frame(void *context, const uint8_t *frame, size_t frame_len, in
 
 void setUp(void)
 {
-    tx_count      = 0U;
-    is_tx_checked = false;
-    iec104_get_uptime_ms_IgnoreAndReturn(0U);
+    tx_count             = 0U;
+    is_tx_checked        = false;
+    clock_ms             = 0U;
+    should_advance_clock = false;
+    iec104_get_uptime_ms_Stub(get_uptime);
     iec104_send_frame_Stub(send_frame);
 }
 
@@ -424,6 +444,40 @@ void test_process_dispatches_interrogation_after_session_acceptance(void)
     TEST_ASSERT_EQUAL_UINT32(0U, result.asdu.interrogation.ioa);
     TEST_ASSERT_EQUAL_UINT8(20U, result.asdu.interrogation.qoi);
     TEST_ASSERT_EQUAL_UINT16(1U, session.receive_sequence);
+}
+
+/**
+ * @brief Alim turunda t1 karari yalniz handle_apci girisinde verilir.
+ * On kosul: Aktarim acik, k=1, t1=20 ms; 0 ms'de gonderilen I cercevesi onaysiz.
+ * Yontem:   handle_apci 19 ms okusun, sonraki okumalar 20 ms olsun; ayni turda sorgu I cercevesini al.
+ * Beklenen: Sorgu uygulamaya verilir ve oturum acik kalir; sonraki poll CLOSED / ACK_TIMEOUT yapar.
+ * Kaynak:   Tur kurali: RX, APDU'dan sonra poll yerine t1 karari vermeyen send_pending cagirir.
+ */
+void test_process_decides_t1_once_per_turn(void)
+{
+    const uint8_t interrogation[] = {
+        0x68U, 14U, 0U, 0U, 0U, 0U, IEC104_ASDU_TYPE_C_IC_NA_1, 0x01U, 6U, 0U, 1U, 0U, 0U, 0U, 0U, 20U
+    };
+    const uint8_t event_asdu[] = {IEC104_ASDU_TYPE_M_SP_NA_1, 1U, 3U, 0U, 1U, 0U, 1U, 0U, 0U, 1U};
+    iec104_rx_t rx = {0};
+    iec104_session_t session = {0};
+
+    open_transfer(&rx, &session);
+    is_tx_checked = false;
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, event_asdu, sizeof(event_asdu)));
+
+    clock_ms             = 19U;
+    next_clock_ms        = 20U;
+    should_advance_clock = true;
+    iec104_rx_result_t result = iec104_rx_process(&rx, &session, interrogation, sizeof(interrogation));
+
+    TEST_ASSERT_FALSE(should_advance_clock);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_IC_NA_1, result.asdu_type);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
+
+    iec104_session_poll(&session);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_ACK_TIMEOUT, session.close_reason);
 }
 
 /**

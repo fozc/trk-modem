@@ -1136,13 +1136,38 @@ void test_reply_overload_does_not_execute_command(void)
 }
 
 /**
- * @brief Komut uygulanip yanit gonderilemezse iki adim ayri raporlanir.
- * On kosul: SBO kapali; onaylanmamis olayin t1 suresi komut alindiktan sonra doluyor.
- * Yontem:   Komutu alim akisindan gecir, saati t1'e ilerlet, sonra kontrolu cagir.
- * Beklenen: REPLY_FAILED ve is_command_executed=true; uygulama bir kez cagrildi, oturum kapandi.
- * Kaynak:   iec104_session_send_reply() t1 denetimi; iec104_control.h REPLY_FAILED notu.
+ * @brief Oturum alim ile kontrol arasinda kapandiysa komut islenmez.
+ * On kosul: SBO kapali; gecerli execute alindi.
+ * Yontem:   Alimdan sonra oturumu kapat (TCP koptu), sonra kontrolu cagir.
+ * Beklenen: IGNORED, is_command_executed=false; komut portu cagrilmaz, yanit gonderilmez.
+ * Kaynak:   iec104_control.h sonuc sozlesmesi: REPLY_FAILED yalniz denenen yanit icindir.
  */
-void test_reply_failure_after_execute_is_reported_separately(void)
+void test_closed_session_between_receive_and_control_ignores_command(void)
+{
+    uint8_t asdu[COMMAND_ASDU_LEN];
+
+    start(12U, false);
+    make_single_command(asdu, FIRST_IOA, SCO_EXECUTE_ON);
+    receive_asdu_only(asdu, sizeof(asdu));
+    iec104_session_close(&session, IEC104_SESSION_CLOSE_INVALID_FRAME);
+    transport.frame_count = 0U;
+
+    iec104_control_result_t result = iec104_control_process(&control, &session, &received);
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_IGNORED, result.status);
+    TEST_ASSERT_FALSE(result.is_command_executed);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+}
+
+/**
+ * @brief t1 tur icinde dolarsa komut yaniti tamamlanir, oturum sonraki turda kapanir.
+ * On kosul: SBO kapali; onaylanmamis olayin t1 suresi komut alindiktan sonra doluyor.
+ * Yontem:   Komutu alim akisindan gecir, saati t1'e ilerlet, kontrolu cagir, sonra poll cagir.
+ * Beklenen: REPLIED, uygulama bir kez cagrildi, ACT_CON ve ACT_TERM gitti; poll'da CLOSED / ACK_TIMEOUT.
+ * Kaynak:   Tur kurali: t1 karari yalniz tur girislerinde (alim ve poll) verilir.
+ */
+void test_t1_expiring_within_turn_lets_reply_complete(void)
 {
     uint8_t asdu[COMMAND_ASDU_LEN];
 
@@ -1153,13 +1178,19 @@ void test_reply_failure_after_execute_is_reported_separately(void)
     receive_asdu_only(asdu, sizeof(asdu));
     TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_SC_NA_1, received.asdu_type);
 
-    now_ms = T1_MS;
+    now_ms                  = T1_MS;
+    transport.frame_count   = 0U;
     iec104_control_result_t result = iec104_control_process(&control, &session, &received);
 
-    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLY_FAILED, result.status);
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
     TEST_ASSERT_TRUE(result.is_command_executed);
     TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
+
+    iec104_session_poll(&session);
     TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_ACK_TIMEOUT, session.close_reason);
 }
 
 /**
