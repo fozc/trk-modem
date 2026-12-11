@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.45  
+**Sürüm:** 0.46  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -378,6 +378,7 @@ stateDiagram-v2
 - Callback tanımlı değilse veya alanı doldurmazsa nokta geçersiz kalite (IV=1) ve geçersiz zaman etiketiyle gönderilir.
 - Alanları bozuk zaman etiketi kodlanamaz. Nesne atlanmasın diye istasyon modülü böyle etiketi kaynağı geçersiz (IV=1) olarak gönderir.
 - Eski motor her hat için üç nesnelik ayrı ASDU gönderirdi. Yeni yapıda bir küme bütün hatları taşır ve kütüphane ASDU sınırına göre böler; nesneler ve sıraları aynıdır.
+- **Geçici karar (2026-12-12):** Bu paketleme ve RF durumu gönderimindeki sıra (önce bütün RF, sonra bütün açma başarısız noktaları) şimdilik kalır. Gerçek GSM ve SCADA testlerinde sorun çıkarsa eski motorun düzenine (hat başına ayrı ASDU, faz başına RF ve açma başarısız art arda) dönülecektir. Arıza kaydı sorgularında fark yoktur.
 - Arıza kaydı sorgularında (QOI 23 geçici, QOI 24 kalıcı) `data_index = (hat × faz sayısı + faz) × 4 + alan` biçiminde numaralanır; alan sırası akım, süre (`M_ME_TF_1`), yük akımı, enerji (`M_SP_TB_1`). Her küme bir hattın bir fazındaki kayıtların tek alanıdır, en yeni kayıt önce gelir ve en fazla 15 nesne taşır; ASDU sınırları eski motorla aynıdır. Kullanılmayan hat ve kaydı olmayan faz boş küme döner.
 
 ## 4. Oturum ve U çerçeveleri
@@ -745,3 +746,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.43 | Arıza kaydı sorguları (QOI 23 ve 24) sorgu portuna bağlandı (3.10, 7.1). Gerçeklenmeyen eski API işlevleri listelendi. |
 | 2026-12-11 | 0.44 | `iec104_event_ack_pending()` gönderim kapısı geçici olarak kapalıyken de `true` döner; replay sorgu boyunca hata saymadan bekler (7.1). |
 | 2026-12-11 | 0.45 | Genel gönderim döngüsü (`send_data()`, tip numarası ve boyut tablosu) kaldırıldı; `iec104_1.c` içinde her tip kendi gönderim işlevine sahiptir (`send_m_sp_na_1()`, `send_m_sp_tb_1()`, `send_m_me_nc_1()`, `send_m_me_tf_1()`). Davranış ve hattaki baytlar değişmedi. |
+| 2026-12-12 | 0.46 | Paketleme düzeninin geçici karar olduğu ve GSM/SCADA testlerinden sonra eski düzene dönülebileceği not edildi (3.10). Bozuk zaman etiketinin IV=1 ile gönderilmesi onaylandı. |

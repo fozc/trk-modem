@@ -563,6 +563,15 @@ static iec104_cp56time2a_t convert_timestamp(const cp56time2a_t *timestamp)
     return time;
 }
 
+/*
+ * NOTE: Paketleme eski motordan farklidir (kullanici karari 2026-12-12, gecici). Eski motor her hat icin uc
+ * nesnelik ayri ASDU gonderirdi; burada bir aile (akim, enerji, yuk akimi, RF, acma basarisiz) kullanilan butun
+ * hatlari tek veri kumesinde tasir ve kutuphane ASDU sinirina gore boler. IOA'lar, degerler ve COT aynidir; yalniz
+ * cerceve sayisi ve sinirlari degisir. Gercek GSM/SCADA testlerinde sorun cikarsa eski duzene donulecektir:
+ * fill_currents() ve fill_states() hat basina cagrilacak sekilde degistirilir. Sorgu, periyodik yayin ve
+ * iec104_send_rf_communication_states() bu iki islevi kullanir.
+ */
+
 /* Kullanilan hatlarin anlik akimlarini veri kumesi tamponuna yazar; nesne sayisini dondurur. */
 static size_t fill_currents(bool is_timed)
 {
@@ -835,6 +844,9 @@ bool iec104_send_din_states(cause_of_transmission_t cause)
  */
 bool iec104_send_rf_communication_states(cause_of_transmission_t cause)
 {
+    /* NOTE: Sira eski motordan farklidir (kullanici karari 2026-12-12, gecici): once butun RF, sonra butun acma
+     * basarisiz noktalari gider. Eski motor faz basina RF ve acma basarisiz noktalarini art arda yazardi. Gercek
+     * GSM/SCADA testlerinde sorun cikarsa eski siraya donulecektir; bkz. fill_currents() ustundeki not. */
     /* Guvenli: COT alti bitlik alandir; eski enum degerleri 0..63 araligindadir. */
     const uint8_t  cot    = (uint8_t)cause;
     send_cursor_t *cursor = &station.rf_states;
