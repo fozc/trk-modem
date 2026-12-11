@@ -1088,7 +1088,7 @@ static uint8_t get_din_states(void)
 }
 
 /* Hat 1 kullanimda; her ailenin IOA'si taban + faz. Butun callback'ler ve batarya IOA'si tanimli. */
-static void init_station_with_data(bool has_trip_failed)
+static void init_station_with_data(bool has_trip_failed, uint32_t periodic_interval_s)
 {
     iec104_config_t config = make_config();
     const iec104_io_t io = {
@@ -1114,8 +1114,9 @@ static void init_station_with_data(bool has_trip_failed)
         line->iec104.trip_failed[phase]          = iec104_make_ioa_3byte(TRIP_FAILED_IOA + phase);
     }
 
-    data_time_minute       = 0U;
-    config.ioa_aku_uyarisi = iec104_make_ioa_3byte(BATTERY_IOA);
+    data_time_minute                = 0U;
+    config.periodical_send_interval = periodic_interval_s;
+    config.ioa_aku_uyarisi          = iec104_make_ioa_3byte(BATTERY_IOA);
     product.battery_siq    = 0x01U;
     iec104_init(&io, &config);
 }
@@ -1167,7 +1168,7 @@ void test_station_interrogation_sends_all_data_sets_untimed(void)
     /* 11.5f = 0x41380000; hat 1, faz 1. */
     const uint8_t second_current[] = {0x00U, 0x00U, 0x38U, 0x41U, 0x00U};
 
-    init_station_with_data(true);
+    init_station_with_data(true, 0U);
     const uint16_t first_sequence = interrogate(20U);
 
     TEST_ASSERT_EQUAL_UINT(9U, transport.frame_count);
@@ -1198,7 +1199,7 @@ void test_station_interrogation_sends_all_data_sets_untimed(void)
  */
 void test_group_1_interrogation_sends_only_timed_currents(void)
 {
-    init_station_with_data(true);
+    init_station_with_data(true, 0U);
     const uint16_t first_sequence = interrogate(21U);
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
@@ -1220,7 +1221,7 @@ void test_group_1_interrogation_sends_only_timed_currents(void)
  */
 void test_group_2_interrogation_sends_timed_states_without_din(void)
 {
-    init_station_with_data(false);
+    init_station_with_data(false, 0U);
     const uint16_t first_sequence = interrogate(22U);
 
     TEST_ASSERT_EQUAL_UINT(7U, transport.frame_count);
@@ -1290,13 +1291,172 @@ void test_missing_callback_and_bad_time_are_sent_as_invalid(void)
  */
 void test_station_interrogation_skips_din_on_ioa_overlap(void)
 {
-    init_station_with_data(false);
+    init_station_with_data(false, 0U);
     use_line_1()->iec104.anlik_akim[0] = iec104_make_ioa_3byte(IEC104_DIN_IOA_FIRST);
     const uint16_t first_sequence = interrogate(20U);
 
     TEST_ASSERT_EQUAL_UINT(7U, transport.frame_count);
     assert_data_frame(5U, 1U, 20U, 1U, BATTERY_IOA);
     assert_i_frame(6U, (uint16_t)(first_sequence + 6U), 1U, 100U, 0x0AU);
+}
+
+/* ---- Periyodik ve kendiliginden gonderim ---- */
+
+/* Aktarimi baslatir; STARTDT_CON, M_EI ve varsa batarya uyarisi kayitlardan silinir. */
+static void start_with_data(void)
+{
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+    transport.frame_count = 0U;
+}
+
+/**
+ * @brief Periyodik yayin aralik dolunca akim, enerji, yuk akimi ve RF ailelerini COT 3 ile gonderir.
+ * On kosul: Hat 1 kullanimda, aralik 2 s, aktarim basladi.
+ * Yontem:   Bir tick ve poll; ikinci tick ve poll; tekrar poll; iki tick daha ve poll.
+ * Beklenen: Ilk tick'te cerceve yok. Aralik dolunca M_ME_TF_1 ve uc M_SP_TB_1 (ucer nesne); acma basarisiz ailesi
+ *           yok. Sayac sifirlandigi icin hemen ardindan gelen poll gondermez; yeni aralik dolunca yayin yinelenir.
+ * Kaynak:   Eski iec104.c iec104_send_periodic_update(): PERIODIC_CURRENT, _ENERGY, _LOAD, _RF; sayac yayin
+ *           bitince sifirlanir.
+ */
+void test_periodic_update_sends_line_data_after_interval(void)
+{
+    init_station_with_data(true, 2U);
+    start_with_data();
+
+    iec104_tick();
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+
+    iec104_tick();
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
+    assert_data_frame(0U, 36U, 3U, 3U, CURRENT_IOA);
+    assert_data_frame(1U, 30U, 3U, 3U, ENERGY_IOA);
+    assert_data_frame(2U, 30U, 3U, 3U, LOAD_IOA);
+    assert_data_frame(3U, 30U, 3U, 3U, RF_IOA);
+
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
+
+    iec104_tick();
+    iec104_tick();
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(8U, transport.frame_count);
+    assert_data_frame(4U, 36U, 3U, 3U, CURRENT_IOA);
+}
+
+/**
+ * @brief TX bir aileyi reddederse periyodik yayin kaldigi aileden surer; gonderilen aile yinelenmez.
+ * On kosul: Aralik 1 s. Tasima M_SP_TB_1 cercevelerini reddediyor.
+ * Yontem:   Tick ve poll; sonra reddi kaldir ve poll.
+ * Beklenen: Ilk poll yalniz M_ME_TF_1 gonderir. Ikinci poll enerji, yuk akimi ve RF ailelerini gonderir; akim
+ *           yeniden gitmez.
+ * Kaynak:   Eski iec104.c: periodic_next reddedilen ailede bekler.
+ */
+void test_periodic_update_resumes_after_tx_reject(void)
+{
+    init_station_with_data(true, 1U);
+    start_with_data();
+    transport.rejected_type_id = 30U;
+
+    iec104_tick();
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 36U, 3U, 3U, CURRENT_IOA);
+
+    transport.rejected_type_id = 0U;
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
+    assert_data_frame(1U, 30U, 3U, 3U, ENERGY_IOA);
+    assert_data_frame(3U, 30U, 3U, 3U, RF_IOA);
+}
+
+/**
+ * @brief Aralik 0 ise periyodik yayin kapalidir.
+ * On kosul: Hat 1 kullanimda, aralik 0, aktarim basladi.
+ * Yontem:   Bes tick ve poll.
+ * Beklenen: Cerceve gitmez.
+ * Kaynak:   Eski iec104.c: periodical_send_interval 0 ise yayin yapilmaz.
+ */
+void test_periodic_update_is_disabled_with_zero_interval(void)
+{
+    init_station_with_data(true, 0U);
+    start_with_data();
+
+    for (uint8_t i = 0U; i < 5U; i++) {
+        iec104_tick();
+    }
+
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+}
+
+/**
+ * @brief iec104_send_din_states() kapi acikken dort DIN noktasini M_SP_NA_1 ile gonderir.
+ * On kosul: DIN callback'i tanimli (durum 0x05).
+ * Yontem:   Aktarim baslamadan ve basladiktan sonra COT_SPONTANEOUS ile cagir.
+ * Beklenen: Baslamadan once false ve cerceve yok. Sonra true; tek cerceve, COT 3, dort nokta, ilk IOA 10004,
+ *           degerler 1, 0, 1, 0.
+ * Kaynak:   Eski iec104_send_din_states(): kapi kapaliyken false; replay sureci sonucu izler.
+ */
+void test_send_din_states_reports_current_inputs(void)
+{
+    init_station_with_data(true, 0U);
+
+    TEST_ASSERT_FALSE(iec104_send_din_states(COT_SPONTANEOUS));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+
+    start_with_data();
+    TEST_ASSERT_TRUE(iec104_send_din_states(COT_SPONTANEOUS));
+
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 1U, 3U, 4U, IEC104_DIN_IOA_FIRST);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[0][15]);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, transport.frames[0][19]);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[0][23]);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, transport.frames[0][27]);
+}
+
+/**
+ * @brief DIN callback'i yoksa iec104_send_din_states() gonderecek veri olmadigi icin true doner.
+ * On kosul: Varsayilan istasyon (DIN callback'i yok), aktarim basladi.
+ * Yontem:   COT_SPONTANEOUS ile cagir.
+ * Beklenen: true; cerceve yok.
+ * Kaynak:   Eski iec104_send_din_states(): get_din_states NULL ise true.
+ */
+void test_send_din_states_without_callback_has_nothing_to_send(void)
+{
+    start_transfer();
+
+    TEST_ASSERT_TRUE(iec104_send_din_states(COT_SPONTANEOUS));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+}
+
+/**
+ * @brief iec104_send_rf_communication_states() RF ve acma basarisiz ailelerini gonderir; ret sonrasi surer.
+ * On kosul: Hat 1 kullanimda, acma basarisiz callback'i tanimli.
+ * Yontem:   Aktarim baslamadan cagir; basladiktan sonra M_SP_TB_1 reddedilirken ve ret kalkinca cagir.
+ * Beklenen: Baslamadan once ve ret sirasinda false, cerceve yok. Sonra true; iki M_SP_TB_1 (COT 3, ucer nokta):
+ *           once RF, sonra acma basarisiz.
+ * Kaynak:   Eski iec104_send_rf_communication_states(): tamamlaninca true; rf_snapshot_next ile surer.
+ */
+void test_send_rf_communication_states_sends_rf_and_trip_failed(void)
+{
+    init_station_with_data(true, 0U);
+    TEST_ASSERT_FALSE(iec104_send_rf_communication_states(COT_SPONTANEOUS));
+
+    start_with_data();
+    transport.rejected_type_id = 30U;
+    TEST_ASSERT_FALSE(iec104_send_rf_communication_states(COT_SPONTANEOUS));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+
+    transport.rejected_type_id = 0U;
+    TEST_ASSERT_TRUE(iec104_send_rf_communication_states(COT_SPONTANEOUS));
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_data_frame(0U, 30U, 3U, 3U, RF_IOA);
+    assert_data_frame(1U, 30U, 3U, 3U, TRIP_FAILED_IOA);
 }
 
 /*** end of file ***/

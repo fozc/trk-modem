@@ -64,6 +64,14 @@ typedef enum
 
 _Static_assert(DATA_SET_MAX_OBJECTS >= IEC104_DIN_COUNT, "DIN noktalari veri kumesi tamponuna sigmali");
 
+/* Birden fazla turda suren gonderimin kaldigi yer. */
+typedef struct
+{
+    data_set_t  data_set;   /* Siradaki veri kumesi. */
+    size_t      offset;     /* Bu kumede gonderilmis nesne sayisi. */
+    bool        is_active;  /* Gonderim basladi ve henuz bitmedi. */
+} send_cursor_t;
+
 /* Sorgu portunun kutuphaneye verdigi dizi. Ayni anda tek kume kullanildigi icin tipler ayni bellegi paylasir. */
 typedef union
 {
@@ -91,7 +99,10 @@ typedef struct
     iec104_close_reason_t       close_reason;       /* Ilk kapanis nedeni; soket reseti temizler. */
     bool                        has_battery_sent;   /* Bu baglantida batarya uyarisi TX'e kabul edildi. */
     uint8_t                     last_battery_siq;   /* Son kabul edilen batarya SIQ'su (hattaki bayt). */
-    data_objects_t              data_objects;       /* Sorgu portunun sectigi son veri kumesi. */
+    data_objects_t              data_objects;       /* Son okunan veri kumesi (sorgu, periyodik, kendiliginden). */
+    uint32_t                    periodic_elapsed_s; /* Son periyodik yayindan beri gecen saniye; aralikta durur. */
+    send_cursor_t               periodic;           /* Suren periyodik yayinin kaldigi yer. */
+    send_cursor_t               rf_states;          /* Suren RF durumu gonderiminin kaldigi yer. */
 } station_t;
 
 static station_t station;
@@ -253,7 +264,9 @@ bool iec104_set_config(const iec104_config_t *new_config)
         return false;
     }
 
-    station.config = *new_config;
+    station.config             = *new_config;
+    station.periodic_elapsed_s = 0U;
+    station.periodic           = (send_cursor_t){0};
     apply_config();
 
     return station.is_config_ready;
@@ -356,126 +369,7 @@ static void send_battery_warning(void)
     }
 }
 
-void libiec104_poll(void)
-{
-    /* Adim 1: Gecersiz kurulumda gelen veri islenmez; kapanis nedeni eski listede olmadigi icin NONE kalir. */
-    if (!station.is_config_ready && (station.rx_buffer_len != 0U))
-    {
-        station.rx_buffer_len = 0U;
-        close_connection(IEC104_CLOSE_NONE);
-
-        return;
-    }
-
-    /* Adim 2: Bu soketin ilk verisiyle oturum acilir. Protokol kapanisindan sonra soket reseti gelmeden yeniden
-     * acilmaz. Oturum bos baglantida acilmadigi icin TCP yokken t3 islemez. */
-    if (!station.has_session && !station.is_close_requested && (station.rx_buffer_len != 0U))
-    {
-        station.has_session = true;
-        if (!iec104_open())
-        {
-            close_connection(IEC104_CLOSE_INVALID_FRAME);
-
-            return;
-        }
-    }
-
-    if (!station.has_session || station.is_close_requested) {
-        return;
-    }
-
-    /* Adim 3: GSM'den gelen baytlar eski motordaki gibi burada, IEC 104 surecinde islenir. Yarim APDU kutuphanede
-     * tutulur. */
-    iec104_data_received_1(station.rx_buffer, station.rx_buffer_len);
-    station.rx_buffer_len = 0U;
-
-    /* Adim 4: Zamanlayicilar, bekleyen onaylar, baslatma sonu ve suren sorgu. */
-    iec104_poll_1();
-
-    /* Adim 5: Kendiliginden gonderimler. Kapi kapaliyken urun verisi okunmaz. */
-    if (!station.is_close_requested && iec104_can_send_data()) {
-        send_battery_warning();
-    }
-}
-
-void iec104_tick(void)
-{
-    /* Yeni kutuphane sureleri iec104_get_uptime_ms() ile milisaniye olarak olcer; urun sureci degismesin diye
-     * eski 1 s tick girisi korunur. */
-}
-
-void iec104_reset(void)
-{
-    station.rx_buffer_len      = 0U;
-    station.has_session        = false;
-    station.is_close_requested = false;
-    station.close_reason       = IEC104_CLOSE_NONE;
-    station.has_battery_sent   = false;
-    station.last_battery_siq   = 0U;
-    iec104_close();
-}
-
-iec104_close_reason_t iec104_get_close_reason(void)
-{
-    return station.close_reason;
-}
-
-bool iec104_is_link_active(void)
-{
-    return station.has_session && !station.is_close_requested && iec104_is_link_active_1();
-}
-
-uint16_t iec104_get_t3_timeout(void)
-{
-    return station.config.t3_max;
-}
-
-uint16_t iec104_get_listen_port(void)
-{
-    return station.config.scada_port;
-}
-
-/* ---- iec104_port.h gerceklemesi ---- */
-
-/* Kutuphane olaylari eski io.on_event olaylarina cevrilir. */
-void iec104_handle_event(iec104_port_event_t event)
-{
-    switch (event)
-    {
-        case IEC104_PORT_EVENT_LINK_STARTED:
-            notify_event(IEC104_EVT_LINK_ACTIVATED);
-        break;
-
-        case IEC104_PORT_EVENT_RESET_CONFIRMED:
-            CSLOG("IEC104 Istasyon: Reset onayi gonderildi, yeniden baslatma isteniyor\r\n");
-            notify_event(IEC104_EVT_REBOOT_REQUESTED);
-        break;
-
-        case IEC104_PORT_EVENT_CLOSED:
-            close_connection(map_close_reason(iec104_get_close_reason_1()));
-        break;
-
-        default:
-            /* Bilinmeyen olay yok sayilir. */
-        break;
-    }
-}
-
-bool iec104_send_frame(const uint8_t *frame, size_t frame_len)
-{
-
-    /* Eski io.send sozlesmesi: 0 basari, -1 ret. APDU en fazla 255 bayt oldugu icin uint16_t'ye sigar. */
-    if ((station.io.send == NULL) || (frame == NULL) || (frame_len == 0U) || (frame_len > IEC104_APDU_MAX_LEN)) {
-        return false;
-    }
-
-    return station.io.send(frame, (uint16_t)frame_len) == 0;
-}
-
-uint32_t iec104_get_uptime_ms(void)
-{
-    return bsp_get_tick();
-}
+/* ---- Urun verisi: IOA cakisma denetimi ve veri kumeleri ---- */
 
 static bool ioa_in_range(uint32_t ioa, uint32_t first, uint32_t length)
 {
@@ -561,83 +455,6 @@ static bool is_relay_or_din_ioa_used(void)
     return false;
 }
 
-bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
-{
-    /* IOA 0 "kullanilmiyor" demektir; IOA'si 0 birakilmis role IOA=0 komutuyla surulmez. */
-    bool is_relay = (ioa != 0U) && ((ioa == station.local_io.relay[0]) || (ioa == station.local_io.relay[1]));
-
-    if (!is_relay || (station.io.set_relay == NULL)) {
-        return false;
-    }
-
-    if (is_relay_or_din_ioa_used())
-    {
-        CSLOG_ERR("IEC104 Istasyon: Role/DIN IOA araligi yapilandirilmis noktalarla cakisiyor, IOA=%lu\r\n",
-                  (unsigned long)ioa);
-
-        return false;
-    }
-
-    return true;
-}
-
-bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value)
-{
-    /* iec104_is_c_sc_na_1_supported() IOA'nin iki roleden biri oldugunu dogruladi. */
-    uint8_t channel = 1U;
-
-    if (ioa == station.local_io.relay[0]) {
-        channel = 0U;
-    }
-
-    return (station.io.set_relay != NULL) && station.io.set_relay(channel, value);
-}
-
-/* Eski cp56time2a_t kablodaki 7 baytlik duzenle aynidir (eski motor _Static_assert ile denetler). */
-iec104_cp56time2a_t iec104_get_clock(void)
-{
-    const cp56time2a_t now = cp56time2a_now();
-    uint8_t bytes[IEC104_CP56TIME2A_LEN];
-
-    _Static_assert(sizeof(now) == IEC104_CP56TIME2A_LEN, "cp56time2a_t kablo duzeninde 7 bayt olmali");
-    (void)memcpy(bytes, &now, sizeof(bytes));
-
-    return iec104_frame_parse_cp56time2a(bytes);
-}
-
-/* Eski apply_clock_time() ile ayni yol: dogrulanan zaman RTC'ye RTC_SOURCE_IEC104 kaynagiyla yazilir. */
-bool iec104_set_clock(const iec104_cp56time2a_t *time)
-{
-    uint8_t      bytes[IEC104_CP56TIME2A_LEN];
-    cp56time2a_t timestamp;
-
-    if (time == NULL) {
-        return false;
-    }
-
-    iec104_frame_write_cp56time2a(time, bytes);
-    (void)memcpy(&timestamp, bytes, sizeof(timestamp));
-
-    if (!cp56time2a_is_valid(&timestamp)) {
-        return false;
-    }
-
-    const bsp_rtc_t decoded  = cp56time2a_to_rtc(&timestamp);
-    const rtc_t     new_time = {
-        .millisec = decoded.millisec,
-        .second   = decoded.second,
-        .minute   = decoded.minute,
-        .hour     = decoded.hour,
-        .day      = decoded.day,
-        .month    = decoded.month,
-        .year     = decoded.year
-    };
-
-    return rtc_sync_with_source(&new_time, RTC_SOURCE_IEC104);
-}
-
-/* ---- Sorgu verisi (C_IC_NA_1): urun verisinden veri kumeleri ---- */
-
 /* Eski QDS bit alanini hattaki bayta cevirir; ayrilmis bitler 1-3 temizlenir. */
 static uint8_t qds_to_byte(const qds_t *quality)
 {
@@ -667,33 +484,6 @@ static iec104_cp56time2a_t convert_timestamp(const cp56time2a_t *timestamp)
     }
 
     return time;
-}
-
-/* Eski motor: istasyon sorgusu butun kumeleri, grup 1 yalniz akimlari, grup 2 DIN disindaki kumeleri gonderir. */
-static bool is_data_set_in_qoi(uint8_t qoi, data_set_t data_set)
-{
-    bool is_included = false;
-
-    switch (qoi)
-    {
-        case IEC104_FRAME_QOI_STATION:
-            is_included = true;
-        break;
-
-        case IEC104_FRAME_QOI_GROUP_1:
-            is_included = (data_set == DATA_SET_CURRENT);
-        break;
-
-        case IEC104_FRAME_QOI_GROUP_2:
-            is_included = (data_set != DATA_SET_DIN);
-        break;
-
-        default:
-            is_included = false;
-        break;
-    }
-
-    return is_included;
 }
 
 /* Kullanilan hatlarin anlik akimlarini veri kumesi tamponuna yazar; nesne sayisini dondurur. */
@@ -861,6 +651,333 @@ static size_t fill_din_states(void)
     }
 
     return IEC104_DIN_COUNT;
+}
+
+/* ---- Kendiliginden ve periyodik gonderim ---- */
+
+/*
+ * Imlecin gosterdigi kumeden last_set'e kadar olan kumeleri zaman etiketli tiplerle gonderir. Pencere dolarsa veya
+ * gonderim kapisi kapaliysa false doner ve imlec kaldigi nesnede bekler; hepsi gidince imlec basa doner ve true
+ * doner. Veri her cagrida yeniden okunur; nesnelerin sirasi degismez.
+ */
+static bool send_data_sets(send_cursor_t *cursor, data_set_t first_set, data_set_t last_set, uint8_t cause)
+{
+    if (!cursor->is_active) {
+        *cursor = (send_cursor_t){ .data_set = first_set, .is_active = true };
+    }
+
+    while (cursor->data_set <= last_set)
+    {
+        size_t count = 0U;
+
+        if (cursor->data_set == DATA_SET_CURRENT)
+        {
+            count = fill_currents(true);
+            if (cursor->offset < count)
+            {
+                cursor->offset += iec104_send_m_me_tf_1(cause, &station.data_objects.m_me_tf_1[cursor->offset],
+                                                        count - cursor->offset);
+            }
+        }
+        else
+        {
+            count = fill_states(cursor->data_set, true);
+            if (cursor->offset < count)
+            {
+                cursor->offset += iec104_send_m_sp_tb_1(cause, &station.data_objects.m_sp_tb_1[cursor->offset],
+                                                        count - cursor->offset);
+            }
+        }
+
+        if (cursor->offset < count) {
+            return false;
+        }
+
+        /* Guvenli: data_set <= last_set < DATA_SET_COUNT; bir sonraki deger enum araliginda kalir. */
+        cursor->data_set = (data_set_t)(cursor->data_set + 1U);
+        cursor->offset   = 0U;
+    }
+
+    cursor->is_active = false;
+
+    return true;
+}
+
+/*
+ * Periyodik yayin: aralik dolunca kullanilan hatlarin akim, enerji, yuk akimi ve RF haberlesme degerleri COT 3 ile
+ * gonderilir. Aralik 0 ise yayin kapalidir. Sayac yayin tamamlaninca sifirlanir; pencere dolarsa kalan nesneler
+ * sonraki turda gider. Eski motor: iec104_send_periodic_update().
+ */
+static void send_periodic_update(void)
+{
+    const uint32_t interval_s = station.config.periodical_send_interval;
+
+    if ((interval_s == 0U) || (!station.periodic.is_active && (station.periodic_elapsed_s < interval_s))) {
+        return;
+    }
+
+    if (send_data_sets(&station.periodic, DATA_SET_CURRENT, DATA_SET_RF, IEC104_FRAME_COT_SPONTANEOUS)) {
+        station.periodic_elapsed_s = 0U;
+    }
+}
+
+/* Eski API: dijital giris durumlarini gonderir. Gonderilecek veri yoksa true, kapi kapali veya TX dolu ise false. */
+bool iec104_send_din_states(cause_of_transmission_t cause)
+{
+    if (!iec104_can_send_data()) {
+        return false;
+    }
+
+    const size_t count = fill_din_states();
+    if (count == 0U) {
+        return true;
+    }
+
+    /* Guvenli: COT alti bitlik alandir; eski enum degerleri 0..63 araligindadir. */
+    return iec104_send_m_sp_na_1((uint8_t)cause, station.data_objects.m_sp_na_1, count) == count;
+}
+
+/*
+ * Eski API: kullanilan hatlarin RF haberlesme ve acma basarisiz durumlarini M_SP_TB_1 ile gonderir. Hepsi gidince
+ * true doner; pencere dolarsa false doner ve sonraki cagri kaldigi nesneden surer.
+ */
+bool iec104_send_rf_communication_states(cause_of_transmission_t cause)
+{
+    /* Guvenli: COT alti bitlik alandir; eski enum degerleri 0..63 araligindadir. */
+    return send_data_sets(&station.rf_states, DATA_SET_RF, DATA_SET_TRIP_FAILED, (uint8_t)cause);
+}
+
+void libiec104_poll(void)
+{
+    /* Adim 1: Gecersiz kurulumda gelen veri islenmez; kapanis nedeni eski listede olmadigi icin NONE kalir. */
+    if (!station.is_config_ready && (station.rx_buffer_len != 0U))
+    {
+        station.rx_buffer_len = 0U;
+        close_connection(IEC104_CLOSE_NONE);
+
+        return;
+    }
+
+    /* Adim 2: Bu soketin ilk verisiyle oturum acilir. Protokol kapanisindan sonra soket reseti gelmeden yeniden
+     * acilmaz. Oturum bos baglantida acilmadigi icin TCP yokken t3 islemez. */
+    if (!station.has_session && !station.is_close_requested && (station.rx_buffer_len != 0U))
+    {
+        station.has_session = true;
+        if (!iec104_open())
+        {
+            close_connection(IEC104_CLOSE_INVALID_FRAME);
+
+            return;
+        }
+    }
+
+    if (!station.has_session || station.is_close_requested) {
+        return;
+    }
+
+    /* Adim 3: GSM'den gelen baytlar eski motordaki gibi burada, IEC 104 surecinde islenir. Yarim APDU kutuphanede
+     * tutulur. */
+    iec104_data_received_1(station.rx_buffer, station.rx_buffer_len);
+    station.rx_buffer_len = 0U;
+
+    /* Adim 4: Zamanlayicilar, bekleyen onaylar, baslatma sonu ve suren sorgu. */
+    iec104_poll_1();
+
+    /* Adim 5: Kendiliginden gonderimler. Kapi kapaliyken urun verisi okunmaz. */
+    if (!station.is_close_requested && iec104_can_send_data())
+    {
+        send_battery_warning();
+        send_periodic_update();
+    }
+}
+
+void iec104_tick(void)
+{
+    /* Kutuphane sureleri iec104_get_uptime_ms() ile milisaniye olarak olcer. Eski 1 s tick girisi yalniz periyodik
+     * yayin araligini sayar; sayac araliga ulasinca durur ve yayin tamamlaninca sifirlanir. */
+    if (station.periodic_elapsed_s < station.config.periodical_send_interval) {
+        station.periodic_elapsed_s++;
+    }
+}
+
+void iec104_reset(void)
+{
+    station.rx_buffer_len      = 0U;
+    station.has_session        = false;
+    station.is_close_requested = false;
+    station.close_reason       = IEC104_CLOSE_NONE;
+    station.has_battery_sent   = false;
+    station.last_battery_siq   = 0U;
+    station.periodic_elapsed_s = 0U;
+    station.periodic           = (send_cursor_t){0};
+    station.rf_states          = (send_cursor_t){0};
+    iec104_close();
+}
+
+iec104_close_reason_t iec104_get_close_reason(void)
+{
+    return station.close_reason;
+}
+
+bool iec104_is_link_active(void)
+{
+    return station.has_session && !station.is_close_requested && iec104_is_link_active_1();
+}
+
+uint16_t iec104_get_t3_timeout(void)
+{
+    return station.config.t3_max;
+}
+
+uint16_t iec104_get_listen_port(void)
+{
+    return station.config.scada_port;
+}
+
+/* ---- iec104_port.h gerceklemesi ---- */
+
+/* Kutuphane olaylari eski io.on_event olaylarina cevrilir. */
+void iec104_handle_event(iec104_port_event_t event)
+{
+    switch (event)
+    {
+        case IEC104_PORT_EVENT_LINK_STARTED:
+            notify_event(IEC104_EVT_LINK_ACTIVATED);
+        break;
+
+        case IEC104_PORT_EVENT_RESET_CONFIRMED:
+            CSLOG("IEC104 Istasyon: Reset onayi gonderildi, yeniden baslatma isteniyor\r\n");
+            notify_event(IEC104_EVT_REBOOT_REQUESTED);
+        break;
+
+        case IEC104_PORT_EVENT_CLOSED:
+            close_connection(map_close_reason(iec104_get_close_reason_1()));
+        break;
+
+        default:
+            /* Bilinmeyen olay yok sayilir. */
+        break;
+    }
+}
+
+bool iec104_send_frame(const uint8_t *frame, size_t frame_len)
+{
+
+    /* Eski io.send sozlesmesi: 0 basari, -1 ret. APDU en fazla 255 bayt oldugu icin uint16_t'ye sigar. */
+    if ((station.io.send == NULL) || (frame == NULL) || (frame_len == 0U) || (frame_len > IEC104_APDU_MAX_LEN)) {
+        return false;
+    }
+
+    return station.io.send(frame, (uint16_t)frame_len) == 0;
+}
+
+uint32_t iec104_get_uptime_ms(void)
+{
+    return bsp_get_tick();
+}
+
+bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
+{
+    /* IOA 0 "kullanilmiyor" demektir; IOA'si 0 birakilmis role IOA=0 komutuyla surulmez. */
+    bool is_relay = (ioa != 0U) && ((ioa == station.local_io.relay[0]) || (ioa == station.local_io.relay[1]));
+
+    if (!is_relay || (station.io.set_relay == NULL)) {
+        return false;
+    }
+
+    if (is_relay_or_din_ioa_used())
+    {
+        CSLOG_ERR("IEC104 Istasyon: Role/DIN IOA araligi yapilandirilmis noktalarla cakisiyor, IOA=%lu\r\n",
+                  (unsigned long)ioa);
+
+        return false;
+    }
+
+    return true;
+}
+
+bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value)
+{
+    /* iec104_is_c_sc_na_1_supported() IOA'nin iki roleden biri oldugunu dogruladi. */
+    uint8_t channel = 1U;
+
+    if (ioa == station.local_io.relay[0]) {
+        channel = 0U;
+    }
+
+    return (station.io.set_relay != NULL) && station.io.set_relay(channel, value);
+}
+
+/* Eski cp56time2a_t kablodaki 7 baytlik duzenle aynidir (eski motor _Static_assert ile denetler). */
+iec104_cp56time2a_t iec104_get_clock(void)
+{
+    const cp56time2a_t now = cp56time2a_now();
+    uint8_t bytes[IEC104_CP56TIME2A_LEN];
+
+    _Static_assert(sizeof(now) == IEC104_CP56TIME2A_LEN, "cp56time2a_t kablo duzeninde 7 bayt olmali");
+    (void)memcpy(bytes, &now, sizeof(bytes));
+
+    return iec104_frame_parse_cp56time2a(bytes);
+}
+
+/* Eski apply_clock_time() ile ayni yol: dogrulanan zaman RTC'ye RTC_SOURCE_IEC104 kaynagiyla yazilir. */
+bool iec104_set_clock(const iec104_cp56time2a_t *time)
+{
+    uint8_t      bytes[IEC104_CP56TIME2A_LEN];
+    cp56time2a_t timestamp;
+
+    if (time == NULL) {
+        return false;
+    }
+
+    iec104_frame_write_cp56time2a(time, bytes);
+    (void)memcpy(&timestamp, bytes, sizeof(timestamp));
+
+    if (!cp56time2a_is_valid(&timestamp)) {
+        return false;
+    }
+
+    const bsp_rtc_t decoded  = cp56time2a_to_rtc(&timestamp);
+    const rtc_t     new_time = {
+        .millisec = decoded.millisec,
+        .second   = decoded.second,
+        .minute   = decoded.minute,
+        .hour     = decoded.hour,
+        .day      = decoded.day,
+        .month    = decoded.month,
+        .year     = decoded.year
+    };
+
+    return rtc_sync_with_source(&new_time, RTC_SOURCE_IEC104);
+}
+
+/* ---- Sorgu verisi (C_IC_NA_1) ---- */
+
+/* Eski motor: istasyon sorgusu butun kumeleri, grup 1 yalniz akimlari, grup 2 DIN disindaki kumeleri gonderir. */
+static bool is_data_set_in_qoi(uint8_t qoi, data_set_t data_set)
+{
+    bool is_included = false;
+
+    switch (qoi)
+    {
+        case IEC104_FRAME_QOI_STATION:
+            is_included = true;
+        break;
+
+        case IEC104_FRAME_QOI_GROUP_1:
+            is_included = (data_set == DATA_SET_CURRENT);
+        break;
+
+        case IEC104_FRAME_QOI_GROUP_2:
+            is_included = (data_set != DATA_SET_DIN);
+        break;
+
+        default:
+            is_included = false;
+        break;
+    }
+
+    return is_included;
 }
 
 /* Istasyon sorgusu ile grup 1 ve 2 desteklenir. Grup 3 ve 4 (ariza kayitlari) henuz baglanmadi. */
