@@ -5,7 +5,8 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Tasima, zaman ve tek komut portunun uygulamaya uyarlanacak baslangic islevleri.
+ * Tasima, zaman ve tek komut portunun uygulamaya uyarlanacak baslangic islevleri. Sablon dosyadir; firmware
+ * derlemesinde yer almaz, portlari iec104_station gercekler.
  */
 
 #include "iec104_port.h"

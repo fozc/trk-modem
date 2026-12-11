@@ -91,7 +91,7 @@ bool iec104_is_interrogation_supported(uint8_t qoi);
 /** @brief Sorgu verisi portunun sonucu. */
 typedef enum
 {
-    IEC104_INTERROGATION_DATA_OK = 0,   /* ASDU kodlandi; asdu_len gecerli. */
+    IEC104_INTERROGATION_DATA_OK = 0,   /* Veri kumesi dolduruldu; bos olabilir. */
     IEC104_INTERROGATION_DATA_END,      /* Bu QOI icin gonderilecek veri kalmadi. */
     IEC104_INTERROGATION_DATA_ERROR     /* Veri okunamadi; sorgu olumsuz ACT_TERM ile biter. */
 } iec104_interrogation_data_status_t;

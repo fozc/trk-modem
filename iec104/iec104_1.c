@@ -516,8 +516,8 @@ static void handle_c_ic_na_1(iec104_asdu_header_result_t *reply)
 }
 
 /*
- * Oturumun kabul ettigi I cercevesindeki ASDU: ortak ret sirasi, sonra tipe gore isleyici. Yeni komut tipi iki
- * switch'e birer case ekler.
+ * Oturumun kabul ettigi I cercevesindeki ASDU: ortak ret sirasi, sonra tipe gore isleyici. Yeni komut tipi
+ * buradaki iki switch'e ve is_command_header_valid() icindeki tip listesine birer case ekler.
  */
 static void handle_command(const iec104_asdu_header_result_t *request, uint32_t now_ms)
 {
@@ -736,7 +736,7 @@ static void log_skipped_object(uint8_t type_id, size_t object_index)
 
 /* Tek nokta (M_SP_NA_1). */
 static size_t send_m_sp_na_1(const iec104_asdu_header_result_t *header, const iec104_m_sp_na_1_t *points,
-                        size_t point_count)
+                             size_t point_count)
 {
     size_t done_count = 0U;
 
@@ -779,7 +779,7 @@ static size_t send_m_sp_na_1(const iec104_asdu_header_result_t *header, const ie
 
 /* Zaman etiketli tek nokta (M_SP_TB_1). */
 static size_t send_m_sp_tb_1(const iec104_asdu_header_result_t *header, const iec104_m_sp_tb_1_t *points,
-                        size_t point_count)
+                             size_t point_count)
 {
     size_t done_count = 0U;
 
@@ -822,7 +822,7 @@ static size_t send_m_sp_tb_1(const iec104_asdu_header_result_t *header, const ie
 
 /* Kisa kayan noktali olcum (M_ME_NC_1). */
 static size_t send_m_me_nc_1(const iec104_asdu_header_result_t *header, const iec104_m_me_nc_1_t *values,
-                        size_t value_count)
+                             size_t value_count)
 {
     size_t done_count = 0U;
 
@@ -865,7 +865,7 @@ static size_t send_m_me_nc_1(const iec104_asdu_header_result_t *header, const ie
 
 /* Zaman etiketli kisa kayan noktali olcum (M_ME_TF_1). */
 static size_t send_m_me_tf_1(const iec104_asdu_header_result_t *header, const iec104_m_me_tf_1_t *values,
-                        size_t value_count)
+                             size_t value_count)
 {
     size_t done_count = 0U;
 

@@ -5,7 +5,7 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Izleme yonundeki veri ASDU'larini (M_SP_NA_1, M_SP_TB_1, M_ME_TF_1) nesne dizilerinden kodlar.
+ * Izleme yonundeki veri ASDU'larini (M_SP_NA_1, M_SP_TB_1, M_ME_NC_1, M_ME_TF_1) nesne dizilerinden kodlar.
  */
 
 #ifndef IEC104_ASDU_BUILDER_H

@@ -21,7 +21,8 @@
 
 /*
  * Adlandirma: eski libiec104 ile ayni ada sahip islev ve tipler gecici olarak _1 ile biter (iec104_init_1,
- * iec104_data_received_1 ...). Eski motor derlemeden cikinca ek kaldirilir.
+ * iec104_data_received_1 ...). Eski API adlarini iec104_station gercekledigi icin ek simdilik kalir; kaldirilmasi
+ * ayri bir adlandirma kararidir.
  *
  * Uygulama yalniz bu basligi ve iec104_port.h icindeki portlari kullanir. Alim, komut isleme, sorgu ve
  * baslatma sonu iec104_1.c icindedir; uygulama cagri sirasini bilmek zorunda degildir.
