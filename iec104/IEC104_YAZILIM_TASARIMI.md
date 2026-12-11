@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.44  
+**Sürüm:** 0.45  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -744,3 +744,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.42 | Kalıcı kayıtların SCADA onayına bağlı teslimi eklendi (7.1): oturumda tek onay işareti (`iec104_session_track_ack()`), kütüphanede `iec104_track_ack()` ve `iec104_is_tracked_ack_received()`, istasyon modülünde dört kayıt türü ve atlama yolu. |
 | 2026-12-11 | 0.43 | Arıza kaydı sorguları (QOI 23 ve 24) sorgu portuna bağlandı (3.10, 7.1). Gerçeklenmeyen eski API işlevleri listelendi. |
 | 2026-12-11 | 0.44 | `iec104_event_ack_pending()` gönderim kapısı geçici olarak kapalıyken de `true` döner; replay sorgu boyunca hata saymadan bekler (7.1). |
+| 2026-12-11 | 0.45 | Genel gönderim döngüsü (`send_data()`, tip numarası ve boyut tablosu) kaldırıldı; `iec104_1.c` içinde her tip kendi gönderim işlevine sahiptir (`send_m_sp_na_1()`, `send_m_sp_tb_1()`, `send_m_me_nc_1()`, `send_m_me_tf_1()`). Davranış ve hattaki baytlar değişmedi. |

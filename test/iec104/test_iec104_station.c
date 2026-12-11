@@ -1388,6 +1388,41 @@ void test_periodic_interval_starts_at_first_startdt(void)
 }
 
 /**
+ * @brief Periyodik sayac STOPDT sirasinda islemeye devam eder; yayin aktarim yeniden baslayinca gider.
+ * On kosul: Hat 1 kullanimda, aralik 2 s; aktarim basladi ve gonderilen cerceveler onaylandi.
+ * Yontem:   STOPDT_ACT al; iki tick ve poll; sonra STARTDT_ACT al ve poll.
+ * Beklenen: Aktarim kapaliyken veri gitmez. STARTDT'den sonraki ilk turda, yeni tick beklenmeden periyodik yayin
+ *           gider (STARTDT_CON ve dort veri cercevesi).
+ * Kaynak:   Eski iec104.c iec104_tick(): sayac session_started ile islemeye devam eder; STOPDT onu sifirlamaz.
+ */
+void test_periodic_interval_keeps_counting_during_stopdt(void)
+{
+    static const uint8_t stopdt_con[] = {0x68U, 0x04U, 0x23U, 0x00U, 0x00U, 0x00U};
+
+    init_station_with_data(true, 2U);
+    start_with_data();
+    acknowledge(2U);
+
+    receive(stopdt_act, sizeof(stopdt_act));
+    libiec104_poll();
+    TEST_ASSERT_FALSE(iec104_is_link_active());
+
+    iec104_tick();
+    iec104_tick();
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(stopdt_con, transport.frames[0], sizeof(stopdt_con));
+
+    transport.frame_count = 0U;
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
+    assert_data_frame(1U, 36U, 3U, 3U, CURRENT_IOA);
+    assert_data_frame(4U, 30U, 3U, 3U, RF_IOA);
+}
+
+/**
  * @brief Iki hat kullanimdayken bir aile tek ASDU'da, hat sirasiyla gider.
  * On kosul: Hat 1 ve hat 2 kullanimda; hat 2'nin akim IOA'lari CURRENT_IOA + 10 + faz. Aralik 1 s.
  * Yontem:   Tick ve poll.
