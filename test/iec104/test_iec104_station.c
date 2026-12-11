@@ -304,26 +304,6 @@ void test_link_activated_once_per_started_transition(void)
 }
 
 /**
- * @brief Ariza kaydi gruplari (QOI 23, 24) urune baglanana kadar olumsuz ACT_CON alir.
- * On kosul: Aktarim basladi.
- * Yontem:   QOI=23 ile C_IC_NA_1 gonder.
- * Beklenen: Tek yanit; COT 7 ve P/N=1 (0x47). Olumlu ama bos sorgu gitmez.
- * Kaynak:   iec104_is_interrogation_supported(): yalniz QOI 20, 21 ve 22 desteklenir.
- */
-void test_fault_group_interrogation_is_rejected_until_bound(void)
-{
-    uint8_t interrogation[16];
-
-    start_transfer();
-    make_i_frame(interrogation, 0U, 100U, 0U, 23U);
-    receive(interrogation, sizeof(interrogation));
-    libiec104_poll();
-
-    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
-    assert_i_frame(0U, 1U, 1U, 100U, 0x47U);
-}
-
-/**
  * @brief Giris tamponu tasarsa baglanti RX_OVERFLOW ile bir kez kapatilir; soket reseti nedeni temizler.
  * On kosul: Oturum henuz acilmadi.
  * Yontem:   Poll cagirmadan 1280 bayti asan veri ver; poll; sonra iec104_reset.
@@ -1888,6 +1868,122 @@ void test_record_ack_followed_by_close_in_same_segment_is_delivered(void)
     TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
     TEST_ASSERT_EQUAL_UINT16(RECORD_ID, record_ack.record_id);
     TEST_ASSERT_EQUAL(IEC104_CLOSE_INVALID_FRAME, iec104_get_close_reason());
+}
+
+/* ---- Ariza kaydi sorgulari (QOI 23, 24) ---- */
+
+/* Hat 1 kullanimda; gecici ariza blogu 5000, kalici ariza blogu 6000 tabanindan baslar. */
+static void use_line_1_with_fault_ioas(void)
+{
+    power_line_t *line = use_line_1();
+
+    line->iec104.temporary_fault = iec104_make_ioa_3byte(5000U);
+    line->iec104.permanent_fault = iec104_make_ioa_3byte(6000U);
+}
+
+/**
+ * @brief Grup 3 sorgusu gecici ariza kayitlarini hat, faz ve alan sirasiyla gonderir.
+ * On kosul: Hat 1 kullanimda; faz 1'de 15, faz 2'de 2 gecici kayit. Ayrica hat 1'de kalici kayitlar ve
+ *           kullanilmayan hat 2'de gecici kayit var.
+ * Yontem:   QOI=23 ile C_IC_NA_1 gonder.
+ * Beklenen: ACT_CON; faz 1 icin akim ve sure (M_ME_TF_1, 15'er nesne), yuk akimi ve enerji (M_SP_TB_1, 15'er
+ *           nokta); faz 2 icin ayni dort ASDU ikiser nesneyle; ACT_TERM. Veri COT'u 23. Kalici kayitlar ve
+ *           kullanilmayan hat gonderilmez.
+ * Kaynak:   Eski iec104_application.c grup 3 sureci ve iec104.c emit_feeder_faults(): alan sirasi akim, sure,
+ *           yuk akimi, enerji.
+ */
+void test_group_3_interrogation_sends_temporary_fault_records(void)
+{
+    /* Ikinci kaydin suresi 2 ms: 2.0f = 0x40000000. */
+    const uint8_t second_duration[] = {0x00U, 0x00U, 0x00U, 0x40U};
+
+    use_line_1_with_fault_ioas();
+    mock_fault_log_fill(1U, 1U, FAULT_LOG_TYPE_TEMPORARY, 15U);
+    mock_fault_log_fill(1U, 2U, FAULT_LOG_TYPE_TEMPORARY, 2U);
+    mock_fault_log_fill(1U, 1U, FAULT_LOG_TYPE_PERMANENT, 3U);
+    mock_fault_log_fill(2U, 0U, FAULT_LOG_TYPE_TEMPORARY, 1U);
+
+    const uint16_t first_sequence = interrogate(23U);
+
+    TEST_ASSERT_EQUAL_UINT(10U, transport.frame_count);
+    assert_i_frame(0U, first_sequence, 1U, 100U, 0x07U);
+    assert_data_frame(1U, 36U, 23U, 15U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_ariza_akimi_ioa(1U, 1U, 0U)));
+    assert_data_frame(2U, 36U, 23U, 15U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_ariza_suresi_ioa(1U, 1U, 0U)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(second_duration, &transport.frames[2][12U + 15U + 3U], sizeof(second_duration));
+    assert_data_frame(3U, 30U, 23U, 15U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_yuk_akimi_varyok_ioa(1U, 1U, 0U)));
+    TEST_ASSERT_EQUAL_HEX8(0x00U, transport.frames[3][15]);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[3][12U + 11U + 3U]);
+    assert_data_frame(4U, 30U, 23U, 15U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_enerji_varyok_ioa(1U, 1U, 0U)));
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[4][15]);
+    assert_data_frame(5U, 36U, 23U, 2U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_ariza_akimi_ioa(1U, 2U, 0U)));
+    assert_data_frame(8U, 30U, 23U, 2U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_enerji_varyok_ioa(1U, 2U, 0U)));
+    assert_i_frame(9U, (uint16_t)(first_sequence + 9U), 1U, 100U, 0x0AU);
+}
+
+/**
+ * @brief Grup 4 sorgusu kalici ariza kayitlarini kalici ariza IOA blogundan gonderir.
+ * On kosul: Hat 1 kullanimda; faz 0'da 3 kalici ve 5 gecici kayit.
+ * Yontem:   QOI=24 ile C_IC_NA_1 gonder.
+ * Beklenen: ACT_CON, ucer nesneli dort ASDU (COT 24, kalici ariza IOA'lari) ve ACT_TERM; gecici kayitlar gitmez.
+ * Kaynak:   Eski iec104_application.c grup 4 sureci.
+ */
+void test_group_4_interrogation_sends_permanent_fault_records(void)
+{
+    use_line_1_with_fault_ioas();
+    mock_fault_log_fill(1U, 0U, FAULT_LOG_TYPE_PERMANENT, 3U);
+    mock_fault_log_fill(1U, 0U, FAULT_LOG_TYPE_TEMPORARY, 5U);
+
+    const uint16_t first_sequence = interrogate(24U);
+
+    TEST_ASSERT_EQUAL_UINT(6U, transport.frame_count);
+    assert_data_frame(1U, 36U, 24U, 3U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_permanent_fault_ariza_akimi_ioa(1U, 0U, 0U)));
+    assert_data_frame(2U, 36U, 24U, 3U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_permanent_fault_ariza_suresi_ioa(1U, 0U, 0U)));
+    assert_data_frame(3U, 30U, 24U, 3U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_permanent_fault_yuk_akimi_varyok_ioa(1U, 0U, 0U)));
+    assert_data_frame(4U, 30U, 24U, 3U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_permanent_fault_enerji_varyok_ioa(1U, 0U, 0U)));
+    assert_i_frame(5U, (uint16_t)(first_sequence + 5U), 1U, 100U, 0x0AU);
+}
+
+/**
+ * @brief Ariza kaydi yokken grup 3 sorgusu bos ama olumlu biter.
+ * On kosul: Hat 1 kullanimda; ariza gunlugu bos.
+ * Yontem:   QOI=23 ile C_IC_NA_1 gonder.
+ * Beklenen: Yalniz ACT_CON ve olumlu ACT_TERM.
+ * Kaynak:   Eski iec104.c send_fault_me_tf_1(): kayit yoksa cerceve gonderilmez.
+ */
+void test_group_3_interrogation_without_records_ends_positive(void)
+{
+    use_line_1_with_fault_ioas();
+
+    const uint16_t first_sequence = interrogate(23U);
+
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_i_frame(0U, first_sequence, 1U, 100U, 0x07U);
+    assert_i_frame(1U, (uint16_t)(first_sequence + 1U), 1U, 100U, 0x0AU);
+}
+
+/**
+ * @brief Desteklenmeyen grup (QOI 25) olumsuz ACT_CON alir.
+ * On kosul: Aktarim basladi.
+ * Yontem:   QOI=25 ile C_IC_NA_1 gonder.
+ * Beklenen: Tek yanit; COT 7 ve P/N=1 (0x47).
+ * Kaynak:   iec104_is_interrogation_supported(): yalniz QOI 20-24 desteklenir (eski motorla ayni aralik).
+ */
+void test_unsupported_group_interrogation_is_rejected(void)
+{
+    const uint16_t first_sequence = interrogate(25U);
+
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_i_frame(0U, first_sequence, 1U, 100U, 0x47U);
 }
 
 /*** end of file ***/

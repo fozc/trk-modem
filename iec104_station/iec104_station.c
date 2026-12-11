@@ -33,8 +33,9 @@
  *   iec104_is_c_sc_na_1_supported()     Komut IOA'si bir roleye ait mi?
  *   iec104_execute_c_sc_na_1()          Role surulur.
  *   iec104_get_clock(), _set_clock()    RTC.
- *   iec104_get_interrogation_data()     Sorgunun siradaki veri kumesi: fill_currents(), fill_states(),
- *                                       fill_din_states(), read_battery_point().
+ *   iec104_get_interrogation_data()     Sorgunun siradaki veri kumesi. QOI 20, 21, 22: fill_currents(),
+ *                                       fill_states(), fill_din_states(), read_battery_point(). QOI 23, 24:
+ *                                       get_fault_data() ariza gunlugunden okur.
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
@@ -90,6 +91,22 @@ typedef enum
 #define DATA_SET_MAX_OBJECTS    ((size_t)MAX_POWER_LINE_COUNT * (size_t)PHASE_MAX)
 
 _Static_assert(DATA_SET_MAX_OBJECTS >= IEC104_DIN_COUNT, "DIN noktalari veri kumesi tamponuna sigmali");
+
+/* Ariza sorgusunda bir kaydin alanlari; eski motorun gonderim sirasi. */
+typedef enum
+{
+    FAULT_FIELD_CURRENT = 0,    /* Ariza akimi, M_ME_TF_1. */
+    FAULT_FIELD_DURATION,       /* Ariza suresi, M_ME_TF_1. */
+    FAULT_FIELD_LOAD,           /* Yuk akimi var/yok, M_SP_TB_1. */
+    FAULT_FIELD_ENERGY,         /* Enerji var/yok, M_SP_TB_1. */
+    FAULT_FIELD_COUNT
+} fault_field_t;
+
+/* Ariza sorgusunun veri kumesi sayisi: her hattin her fazi icin dort alan. */
+#define FAULT_DATA_SET_COUNT    ((size_t)MAX_POWER_LINE_COUNT * (size_t)PHASE_MAX * (size_t)FAULT_FIELD_COUNT)
+
+_Static_assert(DATA_SET_MAX_OBJECTS >= TEMPORARY_FAULT_COUNT, "Gecici ariza kayitlari veri kumesi tamponuna sigmali");
+_Static_assert(DATA_SET_MAX_OBJECTS >= PERMANENT_FAULT_COUNT, "Kalici ariza kayitlari veri kumesi tamponuna sigmali");
 
 /* Birden fazla turda suren gonderimin kaldigi yer. */
 typedef struct
@@ -1382,11 +1399,131 @@ static bool is_data_set_in_qoi(uint8_t qoi, data_set_t data_set)
     return is_included;
 }
 
-/* Istasyon sorgusu ile grup 1 ve 2 desteklenir. Grup 3 ve 4 (ariza kayitlari) henuz baglanmadi. */
+/* Ariza gunlugundeki kayitlarin akim (veya sure) degerlerini M_ME_TF_1 olarak veri kumesi tamponuna yazar. */
+static size_t fill_fault_values(uint8_t feeder, uint8_t phase, fault_log_type_t type, fault_field_t field)
+{
+    const bool    is_permanent = (type == FAULT_LOG_TYPE_PERMANENT);
+    const uint8_t fault_count  = is_permanent ? fault_log_get_perm_count(feeder, phase) :
+                                                fault_log_get_temp_count(feeder, phase);
+    size_t        count        = 0U;
+
+    for (uint8_t index = 0U; (index < fault_count) && (count < DATA_SET_MAX_OBJECTS); index++)
+    {
+        fault_log_t fault;
+
+        /* CRC'si bozuk kayit eski motordaki gibi atlanir. */
+        if (!fault_log_read_nth(feeder, phase, type, index, &fault)) {
+            continue;
+        }
+
+        ioa_3byte_t ioa;
+
+        if (field == FAULT_FIELD_CURRENT) {
+            ioa = is_permanent ? iec104_get_feeder_permanent_fault_ariza_akimi_ioa(feeder, phase, index) :
+                                 iec104_get_feeder_temporary_fault_ariza_akimi_ioa(feeder, phase, index);
+        } else {
+            ioa = is_permanent ? iec104_get_feeder_permanent_fault_ariza_suresi_ioa(feeder, phase, index) :
+                                 iec104_get_feeder_temporary_fault_ariza_suresi_ioa(feeder, phase, index);
+        }
+
+        const cp56time2a_t record_time = fault.tm;
+
+        station.data_objects.m_me_tf_1[count] = (iec104_m_me_tf_1_t){
+            .ioa       = iec104_ioa_3byte_to_uint32(ioa),
+            .value     = (field == FAULT_FIELD_CURRENT) ? fault_log_current_amps(&fault) :
+                                                          (float)fault.fault_duration_ms,
+            .timestamp = convert_timestamp(&record_time)
+        };
+        count++;
+    }
+
+    return count;
+}
+
+/* Ariza gunlugundeki kayitlarin yuk akimi (veya enerji) durumlarini M_SP_TB_1 olarak veri kumesi tamponuna yazar. */
+static size_t fill_fault_states(uint8_t feeder, uint8_t phase, fault_log_type_t type, fault_field_t field)
+{
+    const bool    is_permanent = (type == FAULT_LOG_TYPE_PERMANENT);
+    const uint8_t fault_count  = is_permanent ? fault_log_get_perm_count(feeder, phase) :
+                                                fault_log_get_temp_count(feeder, phase);
+    size_t        count        = 0U;
+
+    for (uint8_t index = 0U; (index < fault_count) && (count < DATA_SET_MAX_OBJECTS); index++)
+    {
+        fault_log_t fault;
+
+        if (!fault_log_read_nth(feeder, phase, type, index, &fault)) {
+            continue;
+        }
+
+        ioa_3byte_t ioa;
+
+        if (field == FAULT_FIELD_LOAD) {
+            ioa = is_permanent ? iec104_get_feeder_permanent_fault_yuk_akimi_varyok_ioa(feeder, phase, index) :
+                                 iec104_get_feeder_temporary_fault_yuk_akimi_varyok_ioa(feeder, phase, index);
+        } else {
+            ioa = is_permanent ? iec104_get_feeder_permanent_fault_enerji_varyok_ioa(feeder, phase, index) :
+                                 iec104_get_feeder_temporary_fault_enerji_varyok_ioa(feeder, phase, index);
+        }
+
+        const cp56time2a_t record_time = fault.tm;
+
+        station.data_objects.m_sp_tb_1[count] = (iec104_m_sp_tb_1_t){
+            .ioa       = iec104_ioa_3byte_to_uint32(ioa),
+            .value     = (field == FAULT_FIELD_LOAD) ? (fault.info.nominal_current_status != 0U) :
+                                                       (fault.info.power_status != 0U),
+            .timestamp = convert_timestamp(&record_time)
+        };
+        count++;
+    }
+
+    return count;
+}
+
+/*
+ * Ariza sorgusu (QOI 23: gecici, QOI 24: kalici ariza kayitlari). Veri kumeleri hat, faz ve alan sirasiyla
+ * numaralanir: data_index = (hat * faz sayisi + faz) * alan sayisi + alan. Her kume bir ASDU'dur: bir hattin bir
+ * fazindaki kayitlarin tek alani, en yeni kayit once. Kullanilmayan hat ve kaydi olmayan faz bos kume doner.
+ * Eski motor: iec104_application.c grup 3/4 surecleri ve emit_feeder_faults().
+ */
+static iec104_interrogation_data_status_t get_fault_data(uint8_t qoi, size_t data_index,
+                                                         iec104_interrogation_data_t *data)
+{
+    if (data_index >= FAULT_DATA_SET_COUNT) {
+        return IEC104_INTERROGATION_DATA_END;
+    }
+
+    /* Guvenli: data_index < hat * faz * alan sayisi; uc deger de kendi sinirinin altindadir. */
+    const uint8_t          feeder = (uint8_t)(data_index / ((size_t)PHASE_MAX * (size_t)FAULT_FIELD_COUNT));
+    const uint8_t          phase  = (uint8_t)((data_index / (size_t)FAULT_FIELD_COUNT) % (size_t)PHASE_MAX);
+    const fault_field_t    field  = (fault_field_t)(data_index % (size_t)FAULT_FIELD_COUNT);
+    const fault_log_type_t type   = (qoi == IEC104_FRAME_QOI_GROUP_3) ? FAULT_LOG_TYPE_TEMPORARY :
+                                                                        FAULT_LOG_TYPE_PERMANENT;
+    const power_line_t    *line   = breaker_get_power_line_by_idx(feeder);
+
+    *data = (iec104_interrogation_data_t){ .objects = &station.data_objects };
+    if ((line == NULL) || (line->iec104.in_use == 0U)) {
+        return IEC104_INTERROGATION_DATA_OK;
+    }
+
+    if ((field == FAULT_FIELD_CURRENT) || (field == FAULT_FIELD_DURATION))
+    {
+        data->type_id      = IEC104_ASDU_TYPE_M_ME_TF_1;
+        data->object_count = fill_fault_values(feeder, phase, type, field);
+    }
+    else
+    {
+        data->type_id      = IEC104_ASDU_TYPE_M_SP_TB_1;
+        data->object_count = fill_fault_states(feeder, phase, type, field);
+    }
+
+    return IEC104_INTERROGATION_DATA_OK;
+}
+
+/* Istasyon sorgusu ile dort grup desteklenir: 1 akimlar, 2 anlik durumlar, 3 gecici, 4 kalici ariza kayitlari. */
 bool iec104_is_interrogation_supported(uint8_t qoi)
 {
-    return (qoi == IEC104_FRAME_QOI_STATION) || (qoi == IEC104_FRAME_QOI_GROUP_1) ||
-           (qoi == IEC104_FRAME_QOI_GROUP_2);
+    return (qoi >= IEC104_FRAME_QOI_STATION) && (qoi <= IEC104_FRAME_QOI_GROUP_4);
 }
 
 /*
@@ -1396,7 +1533,16 @@ bool iec104_is_interrogation_supported(uint8_t qoi)
 iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
                                                                  iec104_interrogation_data_t *data)
 {
-    if ((data == NULL) || (data_index >= (size_t)DATA_SET_COUNT)) {
+    if (data == NULL) {
+        return IEC104_INTERROGATION_DATA_END;
+    }
+
+    /* Ariza kaydi sorgulari ariza gunlugunden, digerleri anlik urun verisinden okunur. */
+    if ((qoi == IEC104_FRAME_QOI_GROUP_3) || (qoi == IEC104_FRAME_QOI_GROUP_4)) {
+        return get_fault_data(qoi, data_index, data);
+    }
+
+    if (data_index >= (size_t)DATA_SET_COUNT) {
         return IEC104_INTERROGATION_DATA_END;
     }
 

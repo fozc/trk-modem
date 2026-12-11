@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.42  
+**Sürüm:** 0.43  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -363,7 +363,7 @@ stateDiagram-v2
 | Çağrı sırası | `iec104_poll_1()` ve `iec104_data_received_1()`, oturum işleminden sonra `run_interrogation()` çağırır; bekleyen komut yanıtı sorgu çerçevelerinden önce gider. |
 | T biti | Sorgunun T biti `ACT_CON` ve `ACT_TERM`'de korunur. |
 
-**İstasyon modülündeki eşleme:** `iec104_is_interrogation_supported()` QOI 20, 21 ve 22 için `true` döner. `iec104_get_interrogation_data()` veri kümelerini eski motorun `poll_interrogation()` sırasıyla verir; `data_index` küme numarasıdır:
+**İstasyon modülündeki eşleme:** `iec104_is_interrogation_supported()` QOI 20-24 için `true` döner. `iec104_get_interrogation_data()` veri kümelerini eski motorun `poll_interrogation()` sırasıyla verir; `data_index` küme numarasıdır:
 
 | `data_index` | Veri kümesi | QOI 20 | QOI 21 | QOI 22 |
 |---|---|---|---|---|
@@ -378,7 +378,7 @@ stateDiagram-v2
 - Callback tanımlı değilse veya alanı doldurmazsa nokta geçersiz kalite (IV=1) ve geçersiz zaman etiketiyle gönderilir.
 - Alanları bozuk zaman etiketi kodlanamaz. Nesne atlanmasın diye istasyon modülü böyle etiketi kaynağı geçersiz (IV=1) olarak gönderir.
 - Eski motor her hat için üç nesnelik ayrı ASDU gönderirdi. Yeni yapıda bir küme bütün hatları taşır ve kütüphane ASDU sınırına göre böler; nesneler ve sıraları aynıdır.
-- Arıza kayıtları (QOI 23 ve 24) henüz bağlanmadı; bu sorgular olumsuz `ACT_CON` alır.
+- Arıza kaydı sorgularında (QOI 23 geçici, QOI 24 kalıcı) `data_index = (hat × faz sayısı + faz) × 4 + alan` biçiminde numaralanır; alan sırası akım, süre (`M_ME_TF_1`), yük akımı, enerji (`M_SP_TB_1`). Her küme bir hattın bir fazındaki kayıtların tek alanıdır, en yeni kayıt önce gelir ve en fazla 15 nesne taşır; ASDU sınırları eski motorla aynıdır. Kullanılmayan hat ve kaydı olmayan faz boş küme döner.
 
 ## 4. Oturum ve U çerçeveleri
 
@@ -615,7 +615,8 @@ sequenceDiagram
 | Ürünün çağırdığı gönderimler | `iec104_send_din_states()` dört DIN noktasını `M_SP_NA_1` ile gönderir: kapı kapalıysa veya TX reddederse `false`, gönderilecek veri yoksa `true` döner. `iec104_send_rf_communication_states()` RF haberleşme ve açma başarısız ailelerini `M_SP_TB_1` ile gönderir; hepsi gidince `true` döner, aksi hâlde sonraki çağrı kaldığı nesneden sürer. Eski motor iki aileyi faz başına sırayla yazardı; yeni yapıda önce RF, sonra açma başarısız ailesi gider. |
 | Kalıcı kayıtların teslimi | `iec104_emit_event_record_tracked()` aynı anda tek kaydı gönderir ve SCADA onayını izler. Arıza kaydı iki ASDU'dur: akım ve süre `M_ME_TF_1`, enerji ve yük akımı `M_SP_TB_1`. Açma başarısız alarmı, alarm onayı (IOA 300000 + fider × 3 + faz) ve DIN değişimi tek `M_SP_TB_1` taşır. Nesnelerin hepsi gönderimden önce kurulur. İkinci ASDU pencereye sığmazsa istasyon modülünde saklanır ve `libiec104_poll()` gönderir. Son ASDU gidince `iec104_track_ack()` çağrılır; oturum, bu çerçeveyi kapsayan geçerli N(R) geldiğinde tek bir işaret koyar ve `on_ack` sonraki `poll` turunda çağrılır. İşaret oturum kapansa da korunur: onay ile kapanış aynı TCP parçasında gelirse kayıt teslim edilmiş sayılır. Soket reseti bekleyen kaydı geri çağrı yapmadan bırakır; kayıt gönderilmemiş kalır. |
 | Gönderilemeyen kayıt | Yapısal olarak geçersiz kayıt (arıza veya alarm kaydında geçersiz fider ya da faz, bilinmeyen kayıt türü) uyarı loguyla atlanır ve `on_ack` hemen çağrılır. Kalıcı günlük yalnız en yeni kaydı ilerletebildiği için atlanan kayıt da gönderilmiş işaretlenir; aksi hâlde arkasındaki kayıtlar gitmez. IOA'sı tanımsız alarm, aralığı çakışan alarm onayı ve geçersiz kanallı DIN kaydı eski motordaki gibi reddedilir (`false`) ve replay yeniden dener. |
-| Henüz yok | Arıza kaydı sorguları (QOI 23 ve 24 olumsuz `ACT_CON` alır) ve arıza yayıcıları (`iec104_emit_feeder_*_faults()`). `M_DP_TB_1` gönderimini ürün çağırmadığı için kodlayıcısı eklenmedi. |
+| Arıza kaydı sorguları | QOI 23 geçici, QOI 24 kalıcı arıza kayıtlarını arıza günlüğünden okur (3.10). `ACT_CON`, veri ve `ACT_TERM` sırasını kütüphane yürütür; eski motorda bu işi ürün süreçleri yapıyordu. |
+| Gerçeklenmeyen eski API | `iec104_emit_feeder_*_faults()` ve `iec104_send_general_interrogation_con/term()`: arıza sorgusunu kütüphane yürüttüğü için gerekmez; `iec104_application.c` içindeki grup 3 ve 4 süreçleri devreye almada kaldırılır. `iec104_emit_event_record()`, `iec104_emit_evtlog_record()` ve `M_DP_TB_1` gönderimini ürün çağırmaz. |
 
 ### 7.2 Kütüphane girişi
 
@@ -740,3 +741,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.40 | İstasyon modülüne periyodik yayın ile `iec104_send_din_states()` ve `iec104_send_rf_communication_states()` eklendi (7.1). Veri kümesi doldurma işlevleri sorgu, periyodik yayın ve kendiliğinden gönderimde ortaktır. `M_DP_TB_1` ürün tarafından çağrılmadığı için eklenmedi. |
 | 2026-12-11 | 0.41 | Periyodik yayın sayacı bağlantının ilk STARTDT'sine bağlandı (7.1); önceki sürümde bağlantı yokken de sayıyordu. |
 | 2026-12-11 | 0.42 | Kalıcı kayıtların SCADA onayına bağlı teslimi eklendi (7.1): oturumda tek onay işareti (`iec104_session_track_ack()`), kütüphanede `iec104_track_ack()` ve `iec104_is_tracked_ack_received()`, istasyon modülünde dört kayıt türü ve atlama yolu. |
+| 2026-12-11 | 0.43 | Arıza kaydı sorguları (QOI 23 ve 24) sorgu portuna bağlandı (3.10, 7.1). Gerçeklenmeyen eski API işlevleri listelendi. |
