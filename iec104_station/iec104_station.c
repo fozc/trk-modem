@@ -8,6 +8,27 @@
  * Kontrollu istasyonun (RTU) urun tarafi: eski libiec104 API'sini yeni iec104 kutuphanesine baglar ve kutuphane
  * portlarini urun servisleriyle (io callback'leri, RTC, tick, IOA haritasi) gercekler. Protokol akisi
  * kutuphanededir (iec104_1.c).
+ *
+ * Akis haritasi (urun sureci bu uc girisi cagirir):
+ *
+ *   iec104_data_received()   GSM baytlari rx_buffer'a eklenir; islenmez.
+ *   iec104_tick()            1 s: periyodik yayin araligini sayar.
+ *   libiec104_poll()         Her turda:
+ *     1. iec104_open()                  Soketin ilk verisinde oturum acilir.
+ *     2. iec104_data_received_1()       Baytlar kutuphaneye verilir: komut, yanit, sorgu.
+ *     3. iec104_poll_1()                Zamanlayicilar, M_EI, suren sorgu.
+ *     4. send_battery_warning()         Kapi aciksa: batarya uyarisi degistiyse gonderilir.
+ *     5. send_periodic_update()         Kapi aciksa: aralik dolduysa akim, enerji, yuk, RF.
+ *
+ * Kutuphanenin istasyon modulunu cagirdigi yerler (iec104_port.h):
+ *
+ *   iec104_send_frame()                 Hazir APDU GSM'e yazilir.
+ *   iec104_handle_event()               Aktarim basladi, reset onaylandi, oturum kapandi.
+ *   iec104_is_c_sc_na_1_supported()     Komut IOA'si bir roleye ait mi?
+ *   iec104_execute_c_sc_na_1()          Role surulur.
+ *   iec104_get_clock(), _set_clock()    RTC.
+ *   iec104_get_interrogation_data()     Sorgunun siradaki veri kumesi: fill_currents(), fill_states(),
+ *                                       fill_din_states(), read_battery_point().
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
@@ -67,8 +88,8 @@ _Static_assert(DATA_SET_MAX_OBJECTS >= IEC104_DIN_COUNT, "DIN noktalari veri kum
 /* Birden fazla turda suren gonderimin kaldigi yer. */
 typedef struct
 {
-    data_set_t  data_set;   /* Siradaki veri kumesi. */
-    size_t      offset;     /* Bu kumede gonderilmis nesne sayisi. */
+    data_set_t  data_set;   /* Siradaki aile. */
+    size_t      offset;     /* Bu ailede gonderilmis nesne sayisi. */
     bool        is_active;  /* Gonderim basladi ve henuz bitmedi. */
 } send_cursor_t;
 
@@ -657,67 +678,82 @@ static size_t fill_din_states(void)
 /* ---- Kendiliginden ve periyodik gonderim ---- */
 
 /*
- * Imlecin gosterdigi kumeden last_set'e kadar olan kumeleri zaman etiketli tiplerle gonderir. Pencere dolarsa veya
- * gonderim kapisi kapaliysa false doner ve imlec kaldigi nesnede bekler; hepsi gidince imlec basa doner ve true
- * doner. Veri her cagrida yeniden okunur; nesnelerin sirasi degismez.
+ * Akim ailesini okur ve *offset'ten itibaren M_ME_TF_1 ile gonderir. Aile bittiyse (veya bossa) *offset sifirlanir
+ * ve true doner; pencere doluysa veya kapi kapaliysa *offset gonderilen nesne kadar ilerler ve false doner. Veri her
+ * cagrida yeniden okunur; nesnelerin sirasi degismez.
  */
-static bool send_data_sets(send_cursor_t *cursor, data_set_t first_set, data_set_t last_set, uint8_t cause)
+static bool send_currents(uint8_t cause, size_t *offset)
 {
-    if (!cursor->is_active) {
-        *cursor = (send_cursor_t){ .data_set = first_set, .is_active = true };
+    const size_t count = fill_currents(true);
+
+    if (*offset < count) {
+        *offset += iec104_send_m_me_tf_1(cause, &station.data_objects.m_me_tf_1[*offset], count - *offset);
     }
 
-    while (cursor->data_set <= last_set)
-    {
-        size_t count = 0U;
-
-        if (cursor->data_set == DATA_SET_CURRENT)
-        {
-            count = fill_currents(true);
-            if (cursor->offset < count)
-            {
-                cursor->offset += iec104_send_m_me_tf_1(cause, &station.data_objects.m_me_tf_1[cursor->offset],
-                                                        count - cursor->offset);
-            }
-        }
-        else
-        {
-            count = fill_states(cursor->data_set, true);
-            if (cursor->offset < count)
-            {
-                cursor->offset += iec104_send_m_sp_tb_1(cause, &station.data_objects.m_sp_tb_1[cursor->offset],
-                                                        count - cursor->offset);
-            }
-        }
-
-        if (cursor->offset < count) {
-            return false;
-        }
-
-        /* Guvenli: data_set <= last_set < DATA_SET_COUNT; bir sonraki deger enum araliginda kalir. */
-        cursor->data_set = (data_set_t)(cursor->data_set + 1U);
-        cursor->offset   = 0U;
+    if (*offset < count) {
+        return false;
     }
 
-    cursor->is_active = false;
+    *offset = 0U;
+
+    return true;
+}
+
+/* Bir durum ailesini okur ve *offset'ten itibaren M_SP_TB_1 ile gonderir; donus send_currents() ile aynidir. */
+static bool send_states(data_set_t data_set, uint8_t cause, size_t *offset)
+{
+    const size_t count = fill_states(data_set, true);
+
+    if (*offset < count) {
+        *offset += iec104_send_m_sp_tb_1(cause, &station.data_objects.m_sp_tb_1[*offset], count - *offset);
+    }
+
+    if (*offset < count) {
+        return false;
+    }
+
+    *offset = 0U;
 
     return true;
 }
 
 /*
- * Periyodik yayin: aralik dolunca kullanilan hatlarin akim, enerji, yuk akimi ve RF haberlesme degerleri COT 3 ile
- * gonderilir. Aralik 0 ise yayin kapalidir. Sayac yayin tamamlaninca sifirlanir; pencere dolarsa kalan nesneler
- * sonraki turda gider. Eski motor: iec104_send_periodic_update().
+ * Periyodik yayin (COT 3): akim, enerji, yuk akimi ve RF haberlesme aileleri bu sirayla gider. Aralik 0 ise yayin
+ * kapalidir. Eski motor: iec104_send_periodic_update().
  */
 static void send_periodic_update(void)
 {
-    const uint32_t interval_s = station.config.periodical_send_interval;
+    const uint8_t   cause      = IEC104_FRAME_COT_SPONTANEOUS;
+    const uint32_t  interval_s = station.config.periodical_send_interval;
+    send_cursor_t  *cursor     = &station.periodic;
 
-    if ((interval_s == 0U) || (!station.periodic.is_active && (station.periodic_elapsed_s < interval_s))) {
+    /* Adim 1: Yeni yayin aralik dolunca baslar; yarim kalan yayin araligi beklemeden surer. */
+    if ((interval_s == 0U) || (!cursor->is_active && (station.periodic_elapsed_s < interval_s))) {
         return;
     }
 
-    if (send_data_sets(&station.periodic, DATA_SET_CURRENT, DATA_SET_RF, IEC104_FRAME_COT_SPONTANEOUS)) {
+    if (!cursor->is_active) {
+        *cursor = (send_cursor_t){ .data_set = DATA_SET_CURRENT, .is_active = true };
+    }
+
+    /* Adim 2: Aileler sirayla gonderilir. Bir aile bitmeden sonrakine gecilmez; pencere dolarsa imlec o ailede
+     * ve nesnede bekler, sonraki tur buradan surer. */
+    if ((cursor->data_set == DATA_SET_CURRENT) && send_currents(cause, &cursor->offset)) {
+        cursor->data_set = DATA_SET_ENERGY;
+    }
+
+    if ((cursor->data_set == DATA_SET_ENERGY) && send_states(DATA_SET_ENERGY, cause, &cursor->offset)) {
+        cursor->data_set = DATA_SET_LOAD;
+    }
+
+    if ((cursor->data_set == DATA_SET_LOAD) && send_states(DATA_SET_LOAD, cause, &cursor->offset)) {
+        cursor->data_set = DATA_SET_RF;
+    }
+
+    /* Adim 3: Son aile de gidince yayin biter ve aralik yeniden sayilir. */
+    if ((cursor->data_set == DATA_SET_RF) && send_states(DATA_SET_RF, cause, &cursor->offset))
+    {
+        cursor->is_active          = false;
         station.periodic_elapsed_s = 0U;
     }
 }
@@ -745,7 +781,25 @@ bool iec104_send_din_states(cause_of_transmission_t cause)
 bool iec104_send_rf_communication_states(cause_of_transmission_t cause)
 {
     /* Guvenli: COT alti bitlik alandir; eski enum degerleri 0..63 araligindadir. */
-    return send_data_sets(&station.rf_states, DATA_SET_RF, DATA_SET_TRIP_FAILED, (uint8_t)cause);
+    const uint8_t  cot    = (uint8_t)cause;
+    send_cursor_t *cursor = &station.rf_states;
+
+    if (!cursor->is_active) {
+        *cursor = (send_cursor_t){ .data_set = DATA_SET_RF, .is_active = true };
+    }
+
+    if ((cursor->data_set == DATA_SET_RF) && send_states(DATA_SET_RF, cot, &cursor->offset)) {
+        cursor->data_set = DATA_SET_TRIP_FAILED;
+    }
+
+    if ((cursor->data_set == DATA_SET_TRIP_FAILED) && send_states(DATA_SET_TRIP_FAILED, cot, &cursor->offset))
+    {
+        cursor->is_active = false;
+
+        return true;
+    }
+
+    return false;
 }
 
 void libiec104_poll(void)

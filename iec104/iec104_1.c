@@ -6,7 +6,34 @@
  *              fatihozcan@gmail.com
  *
  * Kontrollu istasyonun IEC 104 akisi: TCP baytlarindan APDU toplar, komutu denetler, yurutur ve yanitlar; sorguyu,
- * baslatma sonunu ve izleme verisi gonderimini yurutur. Dosya, bir baytin izledigi yol sirasiyla okunur.
+ * baslatma sonunu ve izleme verisi gonderimini yurutur.
+ *
+ * Akis haritasi (static islevler kullanimdan once tanimlandigi icin girisler dosyanin sonundadir; bolum numaralari
+ * dosyadaki basliklardir):
+ *
+ *   iec104_data_received_1()            [8] Uygulama TCP baytlarini verir. Her APDU icin:
+ *     assemble_apdu()                   [1] Baytlardan tam APDU toplanir.
+ *     process_apdu()                    [7] Bir APDU'nun yolu:
+ *       iec104_frame_parse_apci()           Kontrol alani ve ASDU basligi cozulur.
+ *       iec104_session_handle_apci()        Sira numaralari, onaylar, STARTDT/STOPDT/TESTFR.
+ *       handle_command()                [3] Ortak denetimler, sonra Type ID'ye gore:
+ *         handle_c_sc_na_1()                Tek komut: select kaydi veya role.
+ *         handle_c_cs_na_1()                Saat ayari.
+ *         handle_c_rp_na_1()                Reset istegi.
+ *         handle_c_ic_na_1()                Sorgu kabulu.
+ *         send_reply()                  [2] Yanit ASDU'su oturumun yanit yuvasina verilir.
+ *     run_interrogation()               [6] Kabul edilen sorgu: ACT_CON, veri, ACT_TERM.
+ *     handle_session_changes()          [4] Aktarim basladi (M_EI), reset onaylandi, oturum kapandi.
+ *
+ *   iec104_poll_1()                     [8] Uygulama her turda cagirir:
+ *     iec104_session_poll()                 t1, t2, t3, bekleyen onaylar ve komut yaniti.
+ *     send_end_of_initialization()      [4] M_EI gonderilene kadar yeniden denenir.
+ *     run_interrogation()               [6] Pencere acildikca sorgu surer.
+ *     handle_session_changes()          [4]
+ *
+ *   iec104_send_m_*()                   [9] Uygulama izleme verisi gonderir:
+ *     iec104_can_send_data()                Kapi: aktarim acik, M_EI gitti, sorgu ve bekleyen yanit yok.
+ *     send_data()                       [5] Dizi ASDU'lara bolunur, kodlanir, I cercevesi olarak gonderilir.
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
