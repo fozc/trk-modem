@@ -181,6 +181,7 @@ typedef enum
 typedef enum
 {
     IEC104_FRAME_COT_SPONTANEOUS          = 3U,
+    IEC104_FRAME_COT_INITIALIZED          = 4U,
     IEC104_FRAME_COT_ACT                  = 6U,
     IEC104_FRAME_COT_ACT_CON              = 7U,
     IEC104_FRAME_COT_DEACT                = 8U,

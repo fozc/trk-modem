@@ -37,6 +37,9 @@
 
 #define MS_PER_SECOND        1000U
 
+/* COI (IEC 60870-5-101 7.2.6.21): eski urun her zaman 0 (yerel acilis) gonderir. */
+#define COI_LOCAL_POWER_ON   0U
+
 /* Genel adres (65535) istasyon adresi olamaz; 0 kullanilmaz. */
 #define BROADCAST_ADDRESS    UINT16_C(0xFFFF)
 
@@ -64,6 +67,9 @@ typedef struct
     bool                        is_config_ready;        /* Saklanan ayar gecerli; degilse baglanti kabul edilmez. */
     bool                        has_session;            /* Bu soket icin oturum acildi; soket reseti temizler. */
     bool                        was_link_active;        /* Onceki turda oturum STARTED idi. */
+    bool                        has_link_started;       /* Bu TCP oturumunda ilk STARTDT kabul edildi. */
+    bool                        is_end_of_init_pending; /* M_EI_NA_1 henuz TX'e kabul edilmedi. */
+    uint32_t                    session_opened_ms;      /* INIT_TIMEOUT suresi bu andan sayilir. */
     bool                        is_close_requested;     /* REQUEST_SOCKET_CLOSE bu baglantida bildirildi. */
     bool                        is_reset_pending;       /* C_RP_NA_1 olumlu ACT_CON'un gonderilmesini bekliyor. */
     iec104_close_reason_t       close_reason;           /* Ilk kapanis nedeni; soket reseti temizler. */
@@ -211,13 +217,69 @@ static void update_reset_request(void)
     }
 }
 
-/* LINK_ACTIVATED her STARTED gecisinde bir kez gider; STOPDT sonrasi yeni STARTDT yeniden bildirir. */
+/* M_EI_NA_1 (tip 70): COT=4, IOA=0, COI=0. Eski iec104_send_end_of_initialization() ile ayni ASDU. */
+static void send_end_of_initialization(void)
+{
+    const uint8_t body[IEC104_IOA_LEN + 1U] = {0U, 0U, 0U, COI_LOCAL_POWER_ON};
+    const iec104_asdu_header_result_t header = {
+        .type_id            = IEC104_ASDU_TYPE_M_EI_NA_1,
+        .object_count       = 1U,
+        .cause              = IEC104_FRAME_COT_INITIALIZED,
+        .originator_address = adapter.config.originator_address,
+        .common_address     = adapter.config.common_address,
+        .payload            = body,
+        .payload_len        = sizeof(body)
+    };
+    uint8_t asdu[IEC104_ASDU_HEADER_LEN + sizeof(body)];
+    size_t  asdu_len = 0U;
+
+    if (iec104_frame_build_asdu(&header, asdu, sizeof(asdu), &asdu_len) &&
+        iec104_session_send_asdu(&adapter.session, asdu, asdu_len))
+    {
+        adapter.is_end_of_init_pending = false;
+        CSLOG("IEC104 Adaptor: Baslatma sonu (M_EI_NA_1) gonderildi\r\n");
+    }
+}
+
+/* Eski motordaki sira: once zaman asimi, sonra yalniz aktarim surerken yeniden deneme. */
+static void update_end_of_initialization(void)
+{
+    if (!adapter.is_end_of_init_pending) {
+        return;
+    }
+
+    if ((iec104_get_uptime_ms() - adapter.session_opened_ms) >= ((uint32_t)adapter.config.t1_max * MS_PER_SECOND))
+    {
+        close_connection(IEC104_CLOSE_INIT_TIMEOUT);
+    }
+    else if (adapter.session.state == IEC104_SESSION_STARTED)
+    {
+        send_end_of_initialization();
+    }
+    else
+    {
+        /* STOPDT surerken bekler. */
+    }
+}
+
+/* Her STARTED gecisi: TCP oturumunun ilk STARTDT'sinde M_EI baslatilir ve bir kez denenir, sonra LINK_ACTIVATED
+ * bildirilir. Eski motor olayi M_EI gonderilemese de bildirir; M_EI sonraki turlarda yeniden denenir. */
 static void update_link_state(void)
 {
     bool is_link_active = (adapter.session.state == IEC104_SESSION_STARTED);
 
     if (is_link_active && !adapter.was_link_active)
     {
+        if (!adapter.has_link_started)
+        {
+            adapter.has_link_started       = true;
+            adapter.is_end_of_init_pending = true;
+        }
+
+        if (adapter.is_end_of_init_pending) {
+            send_end_of_initialization();
+        }
+
         CSLOG("IEC104 Adaptor: Veri aktarimi basladi\r\n");
         notify_event(IEC104_EVT_LINK_ACTIVATED);
     }
@@ -225,7 +287,8 @@ static void update_link_state(void)
     adapter.was_link_active = is_link_active;
 }
 
-/* Her alim ve zamanlayici turundan sonra: reset istegi, baglanti durumu ve kapanis bildirimi bu sirayla. */
+/* Her APDU ve zamanlayici turundan sonra: reset istegi, baglanti durumu ve kapanis bildirimi bu sirayla. Ayni TCP
+ * parcasindaki sonraki APDU bundan sonra islendigi icin STARTDT'nin M_EI'si komut yanitlarindan once gider. */
 static void finish_turn(void)
 {
     update_reset_request();
@@ -259,7 +322,11 @@ static void process_rx_buffer(void)
             adapter.is_reset_pending = true;
         }
 
-        iec104_control_poll(&adapter.control, &adapter.session);
+        /* M_EI gonderilmeden sorgu verisi gitmez (eski motordaki kapi); komut yanitlari beklemez. */
+        if (!adapter.is_end_of_init_pending) {
+            iec104_control_poll(&adapter.control, &adapter.session);
+        }
+
         finish_turn();
     }
 
@@ -382,6 +449,7 @@ void libiec104_poll(void)
             return;
         }
 
+        adapter.session_opened_ms = iec104_get_uptime_ms();
         CSLOG("IEC104 Adaptor: Oturum acildi\r\n");
     }
 
@@ -392,11 +460,20 @@ void libiec104_poll(void)
     /* Adim 2: GSM'den gelen baytlar eski motordaki gibi burada, IEC 104 surecinde islenir. */
     process_rx_buffer();
 
-    /* Adim 3: Zamanlayicilar, bekleyen onaylar ve suren sorgu. */
+    /* Adim 3: Zamanlayicilar, bekleyen onaylar, baslatma sonu ve suren sorgu. */
     if (adapter.session.state != IEC104_SESSION_CLOSED)
     {
         iec104_session_poll(&adapter.session);
-        iec104_control_poll(&adapter.control, &adapter.session);
+
+        /* Oturum bu turda kapandiysa (ornegin ACK_TIMEOUT) ilk neden o olur; eski motorda da onay zaman asimi
+         * baslatma zaman asimindan once denetlenir. */
+        if (adapter.session.state != IEC104_SESSION_CLOSED) {
+            update_end_of_initialization();
+        }
+
+        if (!adapter.is_end_of_init_pending && !adapter.is_close_requested) {
+            iec104_control_poll(&adapter.control, &adapter.session);
+        }
     }
 
     finish_turn();
@@ -410,14 +487,17 @@ void iec104_tick(void)
 
 void iec104_reset(void)
 {
-    adapter.session            = (iec104_session_t){ .state = IEC104_SESSION_CLOSED };
-    adapter.rx                 = (iec104_rx_t){0};
-    adapter.rx_buffer_len      = 0U;
-    adapter.has_session        = false;
-    adapter.was_link_active    = false;
-    adapter.is_close_requested = false;
-    adapter.is_reset_pending   = false;
-    adapter.close_reason       = IEC104_CLOSE_NONE;
+    adapter.session                = (iec104_session_t){ .state = IEC104_SESSION_CLOSED };
+    adapter.rx                     = (iec104_rx_t){0};
+    adapter.rx_buffer_len          = 0U;
+    adapter.has_session            = false;
+    adapter.was_link_active        = false;
+    adapter.has_link_started       = false;
+    adapter.is_end_of_init_pending = false;
+    adapter.session_opened_ms      = 0U;
+    adapter.is_close_requested     = false;
+    adapter.is_reset_pending       = false;
+    adapter.close_reason           = IEC104_CLOSE_NONE;
     (void)init_control();
 }
 
