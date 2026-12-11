@@ -27,7 +27,7 @@
 #define SCO_SELECT_BIT           0x80U
 
 /* Cozuculer public oldugu icin baslik, tip ve tek nesne kosulu yeniden denetlenir. */
-static bool is_single_object_of_type(const iec104_asdu_header_result_t *header, iec104_command_type_t type_id)
+static bool is_single_object_of_type(const iec104_asdu_header_result_t *header, iec104_asdu_type_t type_id)
 {
     return (header != NULL) && (header->status == IEC104_ASDU_HEADER_OK) && (header->payload != NULL) &&
            (header->type_id == (uint8_t)type_id) && (header->object_count == 1U);

@@ -67,7 +67,7 @@ static void open_transfer(iec104_rx_t *rx, iec104_session_t *session)
     iec104_rx_result_t received = iec104_rx_process(rx, session, startdt_act, sizeof(startdt_act));
     TEST_ASSERT_EQUAL_UINT(sizeof(startdt_act), received.consumed);
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, received.session_result);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_NONE, received.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_NONE, received.asdu_type);
     TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session->state);
     TEST_ASSERT_EQUAL_UINT(1U, tx_count);
 }
@@ -302,7 +302,7 @@ void test_process_fragment_and_two_commands_from_same_tcp_chunk(void)
     TEST_ASSERT_EQUAL(IEC104_RX_COMPLETE, result.rx_status);
     TEST_ASSERT_EQUAL_UINT(9U, result.consumed);
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_SINGLE_COMMAND, result.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_SC_NA_1, result.asdu_type);
     TEST_ASSERT_EQUAL_UINT8(6U, result.asdu_header.cause);
     TEST_ASSERT_TRUE(result.asdu_header.is_test);
     TEST_ASSERT_TRUE(result.asdu_header.is_negative);
@@ -321,7 +321,7 @@ void test_process_fragment_and_two_commands_from_same_tcp_chunk(void)
     result = iec104_rx_process(&rx, &session, &rest[consumed], sizeof(rest) - consumed);
     TEST_ASSERT_EQUAL_UINT(16U, result.consumed);
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_SINGLE_COMMAND, result.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_SC_NA_1, result.asdu_type);
     TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, result.asdu.single_command.status);
     TEST_ASSERT_TRUE(result.asdu_header.is_sequence);
     TEST_ASSERT_EQUAL_UINT32(120U, result.asdu.single_command.ioa);
@@ -353,7 +353,7 @@ void test_process_invalid_command_header_closes_before_following_frame(void)
     iec104_rx_result_t result = iec104_rx_process(&rx, &session, frames, sizeof(frames));
     TEST_ASSERT_EQUAL_UINT(16U, result.consumed);
     TEST_ASSERT_EQUAL(IEC104_SESSION_REJECTED, result.session_result);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_NONE, result.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_NONE, result.asdu_type);
     TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
     TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INVALID_FRAME, session.close_reason);
 
@@ -362,7 +362,7 @@ void test_process_invalid_command_header_closes_before_following_frame(void)
     TEST_ASSERT_EQUAL(IEC104_RX_DISCARDED, result.rx_status);
     TEST_ASSERT_EQUAL_UINT(sizeof(frames) - consumed, result.consumed);
     TEST_ASSERT_EQUAL(IEC104_SESSION_REJECTED, result.session_result);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_NONE, result.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_NONE, result.asdu_type);
     TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
     TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INVALID_FRAME, session.close_reason);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(frames, rx.buffer, consumed);
@@ -389,12 +389,12 @@ void test_process_reports_asdu_rejections_without_closing(void)
     open_transfer(&rx, &session);
     iec104_rx_result_t result = iec104_rx_process(&rx, &session, unsupported, sizeof(unsupported));
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_UNSUPPORTED_TYPE, result.asdu_kind);
+    TEST_ASSERT_EQUAL_UINT(200U, result.asdu_type);
     TEST_ASSERT_EQUAL_UINT8(200U, result.asdu_header.type_id);
 
     result = iec104_rx_process(&rx, &session, short_command, sizeof(short_command));
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_SINGLE_COMMAND, result.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_SC_NA_1, result.asdu_type);
     TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_LENGTH, result.asdu.single_command.status);
     TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
     TEST_ASSERT_EQUAL_UINT16(2U, session.receive_sequence);
@@ -418,7 +418,7 @@ void test_process_dispatches_interrogation_after_session_acceptance(void)
     open_transfer(&rx, &session);
     iec104_rx_result_t result = iec104_rx_process(&rx, &session, interrogation, sizeof(interrogation));
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_INTERROGATION, result.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_IC_NA_1, result.asdu_type);
     TEST_ASSERT_TRUE(result.asdu_header.is_sequence);
     TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, result.asdu.interrogation.status);
     TEST_ASSERT_EQUAL_UINT32(0U, result.asdu.interrogation.ioa);

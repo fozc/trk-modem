@@ -259,7 +259,7 @@ void test_accepted_command_with_pending_reply_closes_session(void)
     iec104_rx_result_t result = receive_command(0U, 0U);
 
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_NONE, result.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_NONE, result.asdu_type);
     TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
     TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_REPLY_OVERLOAD, session.close_reason);
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
@@ -280,7 +280,7 @@ void test_command_ack_that_drains_slot_delivers_command(void)
     iec104_rx_result_t result = receive_command(0U, 1U);
 
     TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_SINGLE_COMMAND, result.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_SC_NA_1, result.asdu_type);
     assert_i_frame(1U, 1U, act_con, sizeof(act_con));
     TEST_ASSERT_EQUAL_UINT(0U, session.reply_len);
 }
@@ -300,7 +300,7 @@ void test_act_term_left_in_slot_blocks_next_command(void)
     iec104_rx_result_t result = receive_command(0U, 1U);
 
     assert_i_frame(1U, 1U, act_con, sizeof(act_con));
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_NONE, result.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_NONE, result.asdu_type);
     TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
     TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_REPLY_OVERLOAD, session.close_reason);
 }

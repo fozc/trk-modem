@@ -14,8 +14,6 @@
 
 #include "console_logger_config.h"
 
-#define M_SP_NA_1_TYPE_ID   1U
-#define M_SP_TB_1_TYPE_ID   30U
 #define IOA_MAX            0xFFFFFFU
 #define SIQ_LEN            1U
 #define SIQ_VALUE_BIT      0x01U
@@ -27,7 +25,7 @@
 #define MAX_BODY_LEN        (IEC104_ASDU_MAX_LEN - IEC104_ASDU_HEADER_LEN)
 
 static iec104_asdu_single_point_status_t validate_single_points(const iec104_asdu_header_result_t *header,
-                                                               size_t point_capacity, uint8_t type_id,
+                                                               size_t point_capacity, iec104_asdu_type_t type_id,
                                                                size_t element_len, uint32_t *first_ioa)
 {
     if ((header == NULL) || (header->status != IEC104_ASDU_HEADER_OK) || (header->payload == NULL) ||
@@ -199,13 +197,13 @@ iec104_asdu_single_point_status_t iec104_asdu_parse_single_points(const iec104_a
     }
 
     uint32_t first_ioa = 0U;
-    iec104_asdu_single_point_status_t status = validate_single_points(header, point_capacity, M_SP_NA_1_TYPE_ID,
-                                                                    SIQ_LEN, &first_ioa);
+    iec104_asdu_single_point_status_t status =
+        validate_single_points(header, point_capacity, IEC104_ASDU_TYPE_M_SP_NA_1, SIQ_LEN, &first_ioa);
     if (status != IEC104_ASDU_SINGLE_POINT_OK) {
         return status;
     }
 
-    const uint8_t *cursor = header->payload + (header->is_sequence ? IEC104_IOA_LEN : 0U);
+    const uint8_t *payload_ptr = header->payload + (header->is_sequence ? IEC104_IOA_LEN : 0U);
     for (size_t point_index = 0U; point_index < header->object_count; point_index++)
     {
         uint32_t ioa;
@@ -216,11 +214,11 @@ iec104_asdu_single_point_status_t iec104_asdu_parse_single_points(const iec104_a
         }
         else
         {
-            ioa = iec104_frame_read_ioa(cursor);
-            cursor += IEC104_IOA_LEN;
+            ioa = iec104_frame_read_ioa(payload_ptr);
+            payload_ptr += IEC104_IOA_LEN;
         }
 
-        uint8_t siq = *cursor++;
+        uint8_t siq = *payload_ptr++;
         points[point_index].ioa     = ioa;
         points[point_index].value   = (siq & SIQ_VALUE_BIT) != 0U;
         points[point_index].quality = siq & SIQ_QUALITY_MASK;
@@ -241,13 +239,14 @@ iec104_asdu_single_point_status_t iec104_asdu_parse_timed_single_points(const ie
     }
 
     uint32_t first_ioa = 0U;
-    iec104_asdu_single_point_status_t status = validate_single_points(header, point_capacity, M_SP_TB_1_TYPE_ID,
+    iec104_asdu_single_point_status_t status = validate_single_points(header, point_capacity,
+                                                                    IEC104_ASDU_TYPE_M_SP_TB_1,
                                                                     SIQ_LEN + CP56TIME2A_LEN, &first_ioa);
     if (status != IEC104_ASDU_SINGLE_POINT_OK) {
         return status;
     }
 
-    const uint8_t *cursor = header->payload + (header->is_sequence ? IEC104_IOA_LEN : 0U);
+    const uint8_t *payload_ptr = header->payload + (header->is_sequence ? IEC104_IOA_LEN : 0U);
     for (size_t point_index = 0U; point_index < header->object_count; point_index++)
     {
         uint32_t ioa;
@@ -257,14 +256,14 @@ iec104_asdu_single_point_status_t iec104_asdu_parse_timed_single_points(const ie
         }
         else
         {
-            ioa = iec104_frame_read_ioa(cursor);
-            cursor += IEC104_IOA_LEN;
+            ioa = iec104_frame_read_ioa(payload_ptr);
+            payload_ptr += IEC104_IOA_LEN;
         }
 
         /* SQ yalniz IOA'yi etkiler. Her SIQ'dan sonra o noktaya ait zaman etiketi gelir. */
-        uint8_t siq = *cursor++;
-        iec104_cp56time2a_t timestamp = parse_cp56time2a(cursor);
-        cursor += CP56TIME2A_LEN;
+        uint8_t siq = *payload_ptr++;
+        iec104_cp56time2a_t timestamp = parse_cp56time2a(payload_ptr);
+        payload_ptr += CP56TIME2A_LEN;
 
         points[point_index].ioa       = ioa;
         points[point_index].value     = (siq & SIQ_VALUE_BIT) != 0U;
@@ -307,7 +306,7 @@ size_t iec104_asdu_build_single_points(const iec104_asdu_header_result_t *header
     size_t ioa_bytes = header->is_sequence ? IEC104_IOA_LEN : (point_count * IEC104_IOA_LEN);
     iec104_asdu_header_result_t fields = *header;
 
-    fields.type_id      = M_SP_NA_1_TYPE_ID;
+    fields.type_id      = IEC104_ASDU_TYPE_M_SP_NA_1;
     fields.object_count = (uint8_t)point_count;   /* 1..127 araligi yukarida denetlendi. */
     fields.payload      = NULL;
     fields.payload_len  = 0U;
@@ -368,7 +367,7 @@ size_t iec104_asdu_build_timed_single_points(const iec104_asdu_header_result_t *
     size_t ioa_bytes = header->is_sequence ? IEC104_IOA_LEN : (point_count * IEC104_IOA_LEN);
     iec104_asdu_header_result_t fields = *header;
 
-    fields.type_id      = M_SP_TB_1_TYPE_ID;
+    fields.type_id      = IEC104_ASDU_TYPE_M_SP_TB_1;
     fields.object_count = (uint8_t)point_count;   /* 1..127 araligi yukarida denetlendi. */
     fields.payload      = NULL;
     fields.payload_len  = 0U;

@@ -84,6 +84,95 @@ typedef struct
 iec104_apci_result_t iec104_frame_parse_apci(const uint8_t *apdu, size_t apdu_len);
 
 /**
+ * @brief ASDU tip tanimlayicilari (Type ID); IEC 60870-5-101/104. Liste ve aciklamalar eski urunun
+ *        iec104_data_types.h dosyasindan alinmistir.
+ * @note NONE (256) teldeki 0..255 araliginin disindadir ve uygulamaya ASDU verilmedigini belirtir. Telden
+ *       gelen Type ID 0 standartta tanimsizdir; diger listede olmayan tipler gibi COT=44 ile reddedilir.
+ */
+typedef enum
+{
+    IEC104_ASDU_TYPE_M_SP_NA_1 = 1,    /* single-point information */
+    IEC104_ASDU_TYPE_M_SP_TA_1 = 2,    /* single-point information with time tag */
+    IEC104_ASDU_TYPE_M_DP_NA_1 = 3,    /* double-point information */
+    IEC104_ASDU_TYPE_M_DP_TA_1 = 4,    /* double-point information with time tag */
+    IEC104_ASDU_TYPE_M_ST_NA_1 = 5,    /* step position information */
+    IEC104_ASDU_TYPE_M_ST_TA_1 = 6,    /* step position information with time tag */
+    IEC104_ASDU_TYPE_M_BO_NA_1 = 7,    /* bitstring of 32 bits */
+    IEC104_ASDU_TYPE_M_BO_TA_1 = 8,    /* bitstring of 32 bits with time tag */
+    IEC104_ASDU_TYPE_M_ME_NA_1 = 9,    /* measured value, normalized value */
+    IEC104_ASDU_TYPE_M_ME_TA_1 = 10,   /* measured value, normalized value with time tag */
+    IEC104_ASDU_TYPE_M_ME_NB_1 = 11,   /* measured value, scaled value */
+    IEC104_ASDU_TYPE_M_ME_TB_1 = 12,   /* measured value, scaled value with time tag */
+    IEC104_ASDU_TYPE_M_ME_NC_1 = 13,   /* measured value, short floating point number */
+    IEC104_ASDU_TYPE_M_ME_TC_1 = 14,   /* measured value, short floating point number with time tag */
+    IEC104_ASDU_TYPE_M_IT_NA_1 = 15,   /* integrated totals */
+    IEC104_ASDU_TYPE_M_IT_TA_1 = 16,   /* integrated totals with time tag */
+    IEC104_ASDU_TYPE_M_PS_NA_1 = 20,   /* packed single-point information with status change detection */
+    IEC104_ASDU_TYPE_M_ME_ND_1 = 21,   /* measured value, normalized value without quality descriptor */
+    IEC104_ASDU_TYPE_M_SP_TB_1 = 30,   /* single-point information with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_DP_TB_1 = 31,   /* double-point information with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_ST_TB_1 = 32,   /* step position information with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_BO_TB_1 = 33,   /* bitstring of 32 bit with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_ME_TD_1 = 34,   /* measured value, normalized value with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_ME_TE_1 = 35,   /* measured value, scaled value with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_ME_TF_1 = 36,   /* measured value, short floating point number with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_IT_TB_1 = 37,   /* integrated totals with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_EP_TD_1 = 38,   /* event of protection equipment with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_EP_TE_1 = 39,   /* packed start events of protection equipment with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_EP_TF_1 = 40,   /* packed output circuit information of protection equipment with time tag
+                                          CP56Time2a */
+    IEC104_ASDU_TYPE_S_IT_TC_1 = 41,   /* integrated totals containing time tagged security statistics */
+    IEC104_ASDU_TYPE_C_SC_NA_1 = 45,   /* single command */
+    IEC104_ASDU_TYPE_C_DC_NA_1 = 46,   /* double command */
+    IEC104_ASDU_TYPE_C_RC_NA_1 = 47,   /* regulating step command */
+    IEC104_ASDU_TYPE_C_SE_NA_1 = 48,   /* set point command, normalized value */
+    IEC104_ASDU_TYPE_C_SE_NB_1 = 49,   /* set point command, scaled value */
+    IEC104_ASDU_TYPE_C_SE_NC_1 = 50,   /* set point command, short floating point number */
+    IEC104_ASDU_TYPE_C_BO_NA_1 = 51,   /* bitstring of 32 bits */
+    IEC104_ASDU_TYPE_C_SC_TA_1 = 58,   /* single command with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_C_DC_TA_1 = 59,   /* double command with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_C_RC_TA_1 = 60,   /* regulating step command with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_C_SE_TA_1 = 61,   /* set point command, normalized value with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_C_SE_TB_1 = 62,   /* set point command, scaled value with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_C_SE_TC_1 = 63,   /* set point command, short floating-point number with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_C_BO_TA_1 = 64,   /* bitstring of 32 bits with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_M_EI_NA_1 = 70,   /* end of initialization */
+    IEC104_ASDU_TYPE_S_CH_NA_1 = 81,   /* authentication challenge */
+    IEC104_ASDU_TYPE_S_RP_NA_1 = 82,   /* authentication reply */
+    IEC104_ASDU_TYPE_S_AR_NA_1 = 83,   /* aggressive mode authentication request session key status request */
+    IEC104_ASDU_TYPE_S_KR_NA_1 = 84,   /* session key status request */
+    IEC104_ASDU_TYPE_S_KS_NA_1 = 85,   /* session key status */
+    IEC104_ASDU_TYPE_S_KC_NA_1 = 86,   /* session key change */
+    IEC104_ASDU_TYPE_S_ER_NA_1 = 87,   /* authentication error */
+    IEC104_ASDU_TYPE_S_US_NA_1 = 90,   /* user status change */
+    IEC104_ASDU_TYPE_S_UQ_NA_1 = 91,   /* update key change request */
+    IEC104_ASDU_TYPE_S_UR_NA_1 = 92,   /* update key change reply */
+    IEC104_ASDU_TYPE_S_UK_NA_1 = 93,   /* update key change symmetric */
+    IEC104_ASDU_TYPE_S_UA_NA_1 = 94,   /* update key change asymmetric */
+    IEC104_ASDU_TYPE_S_UC_NA_1 = 95,   /* update key change confirmation */
+    IEC104_ASDU_TYPE_C_IC_NA_1 = 100,  /* interrogation command */
+    IEC104_ASDU_TYPE_C_CI_NA_1 = 101,  /* counter interrogation command */
+    IEC104_ASDU_TYPE_C_RD_NA_1 = 102,  /* read command */
+    IEC104_ASDU_TYPE_C_CS_NA_1 = 103,  /* clock synchronization command */
+    IEC104_ASDU_TYPE_C_TS_NA_1 = 104,  /* test command */
+    IEC104_ASDU_TYPE_C_RP_NA_1 = 105,  /* reset process command */
+    IEC104_ASDU_TYPE_C_TS_TA_1 = 107,  /* test command with time tag CP56Time2a */
+    IEC104_ASDU_TYPE_P_ME_NA_1 = 110,  /* parameter of measured value, normalized value */
+    IEC104_ASDU_TYPE_P_ME_NB_1 = 111,  /* parameter of measured value, scaled value */
+    IEC104_ASDU_TYPE_P_ME_NC_1 = 112,  /* parameter of measured value, short floating-point number */
+    IEC104_ASDU_TYPE_P_AC_NA_1 = 113,  /* parameter activation */
+    IEC104_ASDU_TYPE_F_FR_NA_1 = 120,  /* file ready */
+    IEC104_ASDU_TYPE_F_SR_NA_1 = 121,  /* section ready */
+    IEC104_ASDU_TYPE_F_SC_NA_1 = 122,  /* call directory, select file, call file, call section */
+    IEC104_ASDU_TYPE_F_LS_NA_1 = 123,  /* last section, last segment */
+    IEC104_ASDU_TYPE_F_AF_NA_1 = 124,  /* ack file, ack section */
+    IEC104_ASDU_TYPE_F_SG_NA_1 = 125,  /* segment */
+    IEC104_ASDU_TYPE_F_DR_TA_1 = 126,  /* directory */
+    IEC104_ASDU_TYPE_F_SC_NB_1 = 127,  /* Query Log - Request archive file */
+    IEC104_ASDU_TYPE_NONE      = 256   /* Tel araligi disinda; alim sonucunda ASDU yok */
+} iec104_asdu_type_t;
+
+/**
  * @brief Iletim nedeni (COT) degerleri; IEC 60870-5-101 bolum 7.2.3.
  * @note Kodlayici 0..63 araligindaki tanimsiz degerleri de oldugu gibi yazar.
  */

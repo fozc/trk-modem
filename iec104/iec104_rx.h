@@ -48,15 +48,6 @@ typedef struct
     size_t            expected_len;
 } iec104_rx_t;
 
-/** @brief Kabul edilen I cercevesinde hangi ASDU sonucunun dondugunu belirtir. */
-typedef enum
-{
-    IEC104_RX_ASDU_NONE = 0,
-    IEC104_RX_ASDU_SINGLE_COMMAND,
-    IEC104_RX_ASDU_INTERROGATION,
-    IEC104_RX_ASDU_UNSUPPORTED_TYPE
-} iec104_rx_asdu_kind_t;
-
 /** @brief Bir APDU icin alinan bayt sayisi, oturum ve ASDU sonucu. */
 typedef struct
 {
@@ -65,7 +56,7 @@ typedef struct
     iec104_session_result_t       session_result;
     iec104_apci_result_t          apci;
     iec104_asdu_header_result_t   asdu_header;
-    iec104_rx_asdu_kind_t         asdu_kind;
+    iec104_asdu_type_t            asdu_type;
     union
     {
         iec104_asdu_single_command_result_t single_command;
@@ -89,13 +80,14 @@ typedef struct
  * @note APDU isledikten sonra iec104_session_poll() cagrilir. Bu cagri bekleyen S onayini,
  *       STARTDT/STOPDT/TESTFR onaylarini ve yuvadaki komut yanitini iec104_send_frame() ile gonderebilir.
  * @note Kabul edilen I cercevesinden sonra yanit yuvasi hala doluysa ASDU uygulamaya verilmez,
- *       oturum REPLY_OVERLOAD ile kapanir ve asdu_kind NONE olur.
+ *       oturum REPLY_OVERLOAD ile kapanir ve asdu_type NONE olur.
  * @note rx veya session NULL ise ya da alici durumu bozuksa consumed sifir olabilir. Cagiran
  *       dongu bu durumda durur; aksi halde ayni girdi tekrar tekrar verilir.
  * @note apci, tamamlanan APDU'nun cozulen kontrol alanidir. Kabul edilen U komutunu (ornegin STOPDT_ACT)
  *       uygulama bu alandan okur. APDU tamamlanmadiysa apci.status INVALID_ARGUMENT olur.
- * @note asdu_kind, union icindeki gecerli uyeyi belirtir. Uyenin status alani komutun sonucunu verir.
- *       asdu_kind NONE ise komut sonucu yoktur. Desteklenmeyen tip icin asdu_header kullanilir.
+ * @note asdu_type, uygulamaya verilen ASDU'nun Type ID'sidir; ASDU verilmediyse NONE olur. union yalniz
+ *       C_SC_NA_1 (single_command) ve C_IC_NA_1 (interrogation) icin doldurulur; uyenin status alani
+ *       komutun sonucunu verir. Diger tiplerde yalniz asdu_header kullanilir.
  */
 iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
                                               const uint8_t *data, size_t length);

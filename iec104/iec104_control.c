@@ -173,6 +173,25 @@ static iec104_control_result_t handle_single_command(iec104_control_t *control, 
     return result;
 }
 
+/* IOA adimi: port sorgusu yalniz onceki ret adimlari gecildikten sonra yapilir. */
+static bool is_ioa_supported(const iec104_rx_result_t *received)
+{
+    bool is_supported = true;
+
+    switch (received->asdu_type)
+    {
+        case IEC104_ASDU_TYPE_C_SC_NA_1:
+            is_supported = iec104_is_single_command_supported(received->asdu.single_command.ioa);
+        break;
+
+        default:
+            /* Diger tiplerin IOA kurali cozucunun INVALID_IOA durumuyla denetlenir. */
+        break;
+    }
+
+    return is_supported;
+}
+
 bool iec104_control_init(iec104_control_t *control, const iec104_control_config_t *config)
 {
     if (control == NULL) {
@@ -232,33 +251,42 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
     }
 
     /* Adim 2: Yalniz rx_process'in uygulamaya verdigi ASDU islenir. Dolu yuva yolu NONE dondurur. */
-    if (received->asdu_kind == IEC104_RX_ASDU_NONE) {
+    if (received->asdu_type == IEC104_ASDU_TYPE_NONE) {
         return result;
     }
 
-    /* Adim 3: Eski urunle ayni ret sirasi: tip, CA, govde boyu, COT, T/PN, IOA. */
+    /* Adim 3: Her tip, ortak ret sirasinin kullandigi alanlari doldurur. Yeni komut tipi buraya bir case ekler. */
     const iec104_asdu_header_result_t *request          = &received->asdu_header;
     iec104_asdu_header_result_t       reply             = *request;
-    bool                              is_interrogation  = (received->asdu_kind == IEC104_RX_ASDU_INTERROGATION);
-    bool                              is_single_command = (received->asdu_kind == IEC104_RX_ASDU_SINGLE_COMMAND);
     iec104_asdu_command_status_t      body_status       = IEC104_ASDU_COMMAND_OK;
-    uint32_t                          ioa               = 0U;
+    bool                              is_type_supported = true;
+    bool                              accepts_broadcast = false;
     uint8_t                           reject_cause      = NO_REJECT;
 
-    if (is_interrogation) {
-        body_status = received->asdu.interrogation.status;
-    } else if (is_single_command) {
-        body_status = received->asdu.single_command.status;
-        ioa         = received->asdu.single_command.ioa;
-    } else {
-        body_status = IEC104_ASDU_COMMAND_INVALID_ARGUMENT;
+    switch (received->asdu_type)
+    {
+        case IEC104_ASDU_TYPE_C_IC_NA_1:
+            /* C_IC_NA_1: genel adres (65535) kabul edilir, IOA 0 olmalidir. */
+            body_status       = received->asdu.interrogation.status;
+            accepts_broadcast = true;
+        break;
+
+        case IEC104_ASDU_TYPE_C_SC_NA_1:
+            /* C_SC_NA_1: yalniz istasyon adresi; IOA'yi port tanimalidir. */
+            body_status = received->asdu.single_command.status;
+        break;
+
+        default:
+            is_type_supported = false;
+        break;
     }
 
-    /* Genel adres (65535) yalniz sorguda kabul edilir; yanitta istasyon adresi kullanilir. */
+    /* Adim 4: Eski urunle ayni ret sirasi: tip, CA, govde boyu, COT, T/PN, IOA. Yanitta istasyon adresi
+     * kullanilir. */
     bool is_common_address_valid = (request->common_address == control->config.station_address) ||
-                                   (is_interrogation && (request->common_address == BROADCAST_ADDRESS));
+                                   (accepts_broadcast && (request->common_address == BROADCAST_ADDRESS));
 
-    if (!is_interrogation && !is_single_command) {
+    if (!is_type_supported) {
         reject_cause = IEC104_FRAME_COT_UNKNOWN_TYPE;
     } else if (!is_common_address_valid) {
         reject_cause = IEC104_FRAME_COT_UNKNOWN_CA;
@@ -268,8 +296,7 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
         reject_cause = IEC104_FRAME_COT_UNKNOWN_CAUSE;
     } else if (request->is_test || request->is_negative) {
         reject_cause = IEC104_FRAME_COT_ACT_CON;
-    } else if ((body_status == IEC104_ASDU_COMMAND_INVALID_IOA) ||
-               (is_single_command && !iec104_is_single_command_supported(ioa))) {
+    } else if ((body_status == IEC104_ASDU_COMMAND_INVALID_IOA) || !is_ioa_supported(received)) {
         reject_cause = IEC104_FRAME_COT_UNKNOWN_IOA;
     } else {
         reply.common_address = control->config.station_address;
@@ -285,19 +312,28 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
         return result;
     }
 
-    /* Adim 4: Sorgu grubu ve sorgu yanitlari uygulamaya aittir. Adresler deger olarak doner. */
-    if (is_interrogation)
+    /* Adim 5: Ortak denetimlerden gecen komut tipine gore islenir. */
+    switch (received->asdu_type)
     {
-        result.status             = IEC104_CONTROL_INTERROGATION_REQUEST;
-        result.qoi                = received->asdu.interrogation.qoi;
-        result.originator_address = request->originator_address;
-        result.common_address     = control->config.station_address;
+        case IEC104_ASDU_TYPE_C_IC_NA_1:
+            /* Sorgu grubu ve sorgu yanitlari uygulamaya aittir. Adresler deger olarak doner. */
+            result.status             = IEC104_CONTROL_INTERROGATION_REQUEST;
+            result.qoi                = received->asdu.interrogation.qoi;
+            result.originator_address = request->originator_address;
+            result.common_address     = control->config.station_address;
+        break;
 
-        return result;
+        case IEC104_ASDU_TYPE_C_SC_NA_1:
+            /* QU, SBO ve uygulama cagrisi bu sirayla islenir. */
+            result = handle_single_command(control, session, &reply, &received->asdu.single_command, now_ms);
+        break;
+
+        default:
+            /* Desteklenmeyen tip Adim 4'te reddedildi. */
+        break;
     }
 
-    /* Adim 5: Tek komut QU, SBO ve uygulama cagrisi sirasiyla islenir. */
-    return handle_single_command(control, session, &reply, &received->asdu.single_command, now_ms);
+    return result;
 }
 
 /*** end of file ***/

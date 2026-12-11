@@ -58,6 +58,7 @@ typedef struct
 {
     bool        is_accepted;
     uint32_t    call_count;
+    uint32_t    supported_call_count;
     uint32_t    ioa;
     bool        value;
 } command_port_t;
@@ -112,6 +113,7 @@ static bool execute_single_command(uint32_t ioa, bool value, int call_count)
 static bool is_single_command_supported(uint32_t ioa, int call_count)
 {
     (void)call_count;
+    command_port.supported_call_count++;
 
     return is_command_allowed && ((ioa == FIRST_IOA) || (ioa == SECOND_IOA) || (ioa == THIRD_IOA));
 }
@@ -663,10 +665,34 @@ void test_unsupported_type_is_rejected_with_unknown_type(void)
 }
 
 /**
+ * @brief Telden gelen Type ID 0, ASDU yok anlamina gelmez; COT=44 ile reddedilir.
+ * On kosul: Aktarim basladi.
+ * Yontem:   Type ID 0 olan ASDU'yu COT=6 ile gonder.
+ * Beklenen: Ayni ASDU COT=44 ve P/N=1 ile doner; oturum acik kalir ve alim sirasi ilerler.
+ * Kaynak:   Eski iec104.c: destek listesinde olmayan tip COT=44 alir. NONE tel araliginin disindadir.
+ */
+void test_type_id_zero_is_rejected_with_unknown_type(void)
+{
+    const uint8_t request[] = {0x00U, 1U, 0x06U, 0U, STATION_ADDRESS, 0U, 0x10U, 0U, 0U, 0x01U};
+
+    start(12U, false);
+    uint16_t receive_sequence = session.receive_sequence;
+
+    iec104_control_result_t result = receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, received.asdu_type);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_TYPE);
+    TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)(receive_sequence + 1U), session.receive_sequence);
+}
+
+/**
  * @brief CA hatasi govde boyu hatasindan once raporlanir ve yanitta istekteki CA kalir.
  * On kosul: Istasyon CA=1.
  * Yontem:   CA=2 ve 3 baytlik govdeli C_SC_NA_1 gonder.
- * Beklenen: COT=46 ve P/N=1; CA alani 2 olarak doner.
+ * Beklenen: COT=46 ve P/N=1; CA alani 2 olarak doner. IOA portu hic sorulmaz.
  * Kaynak:   Eski iec104.c ret sirasi: CA denetimi govde boyundan once.
  */
 void test_common_address_is_checked_before_body_length(void)
@@ -679,6 +705,7 @@ void test_common_address_is_checked_before_body_length(void)
 
     assert_reply(0U, request, sizeof(request), COT_UNKNOWN_CA);
     TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.supported_call_count);
 }
 
 /**
@@ -741,13 +768,14 @@ void test_deactivation_is_rejected_with_unknown_cause(void)
 
     assert_reply(0U, request, sizeof(request), COT_UNKNOWN_CAUSE);
     TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.supported_call_count);
 }
 
 /**
  * @brief T veya P/N biti olan komut olumsuz ACT_CON alir; T biti yanitta korunur.
  * On kosul: CA, govde ve COT dogru.
  * Yontem:   COT baytini 0x86 (T+ACT), sonra 0x46 (P/N+ACT) yaparak execute gonder.
- * Beklenen: Yanit COT baytlari 0xC7 ve 0x47; uygulama cagrilmaz.
+ * Beklenen: Yanit COT baytlari 0xC7 ve 0x47; IOA portu sorulmaz, uygulama cagrilmaz.
  * Kaynak:   Eski iec104.c T/PN denetimi; iec104_send_negative_ack() istegi kopyalar.
  */
 void test_test_and_negative_bits_are_rejected_with_negative_con(void)
@@ -766,6 +794,7 @@ void test_test_and_negative_bits_are_rejected_with_negative_con(void)
     (void)receive_asdu(request, sizeof(request));
     assert_reply(0U, request, sizeof(request), COT_NEGATIVE_CON);
     TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.supported_call_count);
 }
 
 /**
@@ -875,7 +904,7 @@ void test_reply_failure_after_execute_is_reported_separately(void)
     TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, event_asdu, sizeof(event_asdu)));
     make_single_command(asdu, FIRST_IOA, SCO_EXECUTE_ON);
     receive_asdu_only(asdu, sizeof(asdu));
-    TEST_ASSERT_EQUAL(IEC104_RX_ASDU_SINGLE_COMMAND, received.asdu_kind);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_SC_NA_1, received.asdu_type);
 
     now_ms = T1_MS;
     iec104_control_result_t result = iec104_control_process(&control, &session, &received);

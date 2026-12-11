@@ -36,7 +36,7 @@ typedef struct
 static frame_result_t receive_frame(iec104_rx_t *rx, const uint8_t *data, size_t length)
 {
     frame_result_t result     = { .status = IEC104_RX_INCOMPLETE };
-    const uint8_t  *cursor    = data;
+    const uint8_t  *data_ptr  = data;
     size_t         bytes_left = length;
 
     if ((rx == NULL) || ((data == NULL) && (length != 0U)))
@@ -53,7 +53,7 @@ static frame_result_t receive_frame(iec104_rx_t *rx, const uint8_t *data, size_t
         {
             case FRAMESTART:
             {
-                uint8_t start_byte = *cursor++;
+                uint8_t start_byte = *data_ptr++;
                 bytes_read = 1U;
                 if (start_byte == IEC104_START_BYTE)
                 {
@@ -73,7 +73,7 @@ static frame_result_t receive_frame(iec104_rx_t *rx, const uint8_t *data, size_t
             case FRAMELENGTH:
             {
                 /* Uzunluk bayti dort kontrol baytini ve varsa ASDU'yu sayar. */
-                uint8_t length_field = *cursor++;
+                uint8_t length_field = *data_ptr++;
                 bytes_read = 1U;
                 if ((length_field < LENGTH_FIELD_MIN) || (length_field > LENGTH_FIELD_MAX))
                 {
@@ -98,9 +98,9 @@ static frame_result_t receive_frame(iec104_rx_t *rx, const uint8_t *data, size_t
                     bytes_read = bytes_left;
                 }
 
-                (void)memcpy(&rx->buffer[rx->received_len], cursor, bytes_read);
+                (void)memcpy(&rx->buffer[rx->received_len], data_ptr, bytes_read);
                 rx->received_len += bytes_read;
-                cursor           += bytes_read;
+                data_ptr         += bytes_read;
 
                 if (rx->received_len == rx->expected_len)
                 {
@@ -153,7 +153,8 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
     iec104_rx_result_t result = {
         .rx_status   = IEC104_RX_INVALID_ARGUMENT,
         .apci        = { .status = IEC104_APCI_INVALID_ARGUMENT },
-        .asdu_header = { .status = IEC104_ASDU_HEADER_INVALID_ARGUMENT }
+        .asdu_header = { .status = IEC104_ASDU_HEADER_INVALID_ARGUMENT },
+        .asdu_type   = IEC104_ASDU_TYPE_NONE
     };
 
     if ((session == NULL) || (rx == NULL) || ((data == NULL) && (length != 0U))) {
@@ -216,26 +217,27 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
         return result;
     }
 
-    /* Adim 5: Bu satirdan sonra ASDU hatalari kabul edilmis I cercevesinin sirasini degistirmez. */
-    switch (result.asdu_header.type_id)
+    /* Adim 5: Bu satirdan sonra ASDU hatalari kabul edilmis I cercevesinin sirasini degistirmez.
+     * Type ID bayti enum'a dogrudan atanir; enum 0..256 araligini tasir, listede olmayan tip (0 dahil) default'a
+     * duser. */
+    result.asdu_type = (iec104_asdu_type_t)result.asdu_header.type_id;
+
+    switch (result.asdu_type)
     {
         case IEC104_ASDU_TYPE_C_SC_NA_1:
         {
-            result.asdu_kind           = IEC104_RX_ASDU_SINGLE_COMMAND;
             result.asdu.single_command = iec104_asdu_parse_single_command(&result.asdu_header);
         }
         break;
 
         case IEC104_ASDU_TYPE_C_IC_NA_1:
         {
-            result.asdu_kind          = IEC104_RX_ASDU_INTERROGATION;
             result.asdu.interrogation = iec104_asdu_parse_interrogation(&result.asdu_header);
         }
         break;
 
         default:
         {
-            result.asdu_kind = IEC104_RX_ASDU_UNSUPPORTED_TYPE;
             CSLOG_WARN("IEC104 RX: ASDU tipi desteklenmiyor, tip=%u\r\n", (unsigned int)result.asdu_header.type_id);
         }
         break;

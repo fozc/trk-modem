@@ -16,17 +16,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/** @brief RTU'nun komut olarak tanidigi ASDU tipleri (Type ID). */
-typedef enum
-{
-    IEC104_ASDU_TYPE_C_SC_NA_1 = 45,
-    IEC104_ASDU_TYPE_C_DC_NA_1 = 46,
-    IEC104_ASDU_TYPE_C_IC_NA_1 = 100,
-    IEC104_ASDU_TYPE_C_CS_NA_1 = 103,
-    IEC104_ASDU_TYPE_C_RP_NA_1 = 105,
-    IEC104_ASDU_TYPE_C_TS_TA_1 = 107
-} iec104_command_type_t;
-
 /** @brief Komut nesnesi cozumleme durumu. */
 typedef enum
 {
