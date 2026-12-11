@@ -13,6 +13,7 @@
 
 #include "iec104_station.h"
 
+#include "iec104_asdu_single_point.h"
 #include "iec104_control.h"
 #include "iec104_frame.h"
 #include "iec104_port.h"
@@ -34,6 +35,11 @@
 
 /* Eski k_max uint8_t oldugu icin en fazla 255 onaysiz I cercevesinin zamani tutulur. */
 #define SEND_TIME_SLOTS      UINT8_MAX
+
+/* Batarya uyarisi SIQ'su: bit 0 deger (SPI), bitler 4-7 kalite (BL, SB, NT, IV). Bitler 1-3 ayrilmistir. */
+#define SIQ_VALUE_BIT        0x01U
+#define SIQ_QUALITY_MASK     0xF0U
+#define SIQ_INVALID          0x80U
 
 #define MS_PER_SECOND        1000U
 
@@ -74,6 +80,8 @@ typedef struct
     bool                        is_close_requested;     /* REQUEST_SOCKET_CLOSE bu baglantida bildirildi. */
     bool                        is_reset_pending;       /* C_RP_NA_1 olumlu ACT_CON'un gonderilmesini bekliyor. */
     iec104_close_reason_t       close_reason;           /* Ilk kapanis nedeni; soket reseti temizler. */
+    bool                        has_battery_sent;       /* Bu baglantida batarya uyarisi TX'e kabul edildi. */
+    uint8_t                     last_battery_siq;       /* Son kabul edilen batarya SIQ'su (hattaki bayt). */
 } station_t;
 
 static station_t station;
@@ -425,6 +433,69 @@ void iec104_data_received(const uint8_t *data, uint16_t length)
     station.rx_buffer_len += length;
 }
 
+/*
+ * Kendiliginden gonderimlerin ortak kapisi (eski motor: link_active, yanit yuvasi bos, baslatma bitti, sorgu bosta).
+ * Yanit ve sorgu her zaman once gider; STOPDT sirasinda gonderim yapilmaz.
+ */
+static bool can_send_spontaneous(void)
+{
+    return (station.session.state == IEC104_SESSION_STARTED) && !station.is_close_requested &&
+           !station.is_end_of_init_pending && (station.session.reply_len == 0U) &&
+           !iec104_control_is_interrogation_active(&station.control);
+}
+
+/* Eski SIQ bit alanini hattaki bayta cevirir; ayrilmis bitler 1-3 temizlenir. */
+static uint8_t siq_to_byte(const siq_t *siq)
+{
+    uint8_t siq_byte = 0U;
+
+    (void)memcpy(&siq_byte, siq, sizeof(siq_byte));
+
+    return (uint8_t)(siq_byte & (SIQ_VALUE_BIT | SIQ_QUALITY_MASK));
+}
+
+/*
+ * Batarya uyarisi (M_SP_NA_1, COT 3). Baglantida bir kez, sonra yalniz hattaki SIQ degisince gonderilir; son deger
+ * TX kabul edince guncellenir, reddedilirse sonraki turda yeniden denenir. Eski motor: send_battery_warning().
+ */
+static void send_battery_warning(void)
+{
+    const uint32_t ioa = iec104_ioa_3byte_to_uint32(station.config.ioa_aku_uyarisi);
+
+    if ((station.io.get_battery_warning == NULL) || (ioa == 0U)) {
+        return;
+    }
+
+    /* Callback alani doldurmazsa SCADA'ya gecersiz (IV=1) gider. */
+    siq_t siq = { .invalid = 1U };
+    (void)station.io.get_battery_warning(&siq);
+
+    const uint8_t siq_byte = siq_to_byte(&siq);
+    if (station.has_battery_sent && (siq_byte == station.last_battery_siq)) {
+        return;
+    }
+
+    const iec104_single_point_t point = {
+        .ioa     = ioa,
+        .value   = (siq_byte & SIQ_VALUE_BIT) != 0U,
+        .quality = (uint8_t)(siq_byte & SIQ_QUALITY_MASK)
+    };
+    const iec104_asdu_header_result_t header = {
+        .cause              = IEC104_FRAME_COT_SPONTANEOUS,
+        .originator_address = station.config.originator_address,
+        .common_address     = station.config.common_address
+    };
+    uint8_t asdu[IEC104_ASDU_HEADER_LEN + IEC104_IOA_LEN + 1U];
+
+    size_t asdu_len = iec104_asdu_build_single_points(&header, &point, 1U, asdu, sizeof(asdu));
+    if ((asdu_len != 0U) && iec104_session_send_asdu(&station.session, asdu, asdu_len))
+    {
+        station.has_battery_sent = true;
+        station.last_battery_siq = siq_byte;
+        CSLOG("IEC104 Istasyon: Batarya uyarisi gonderildi, SIQ=0x%02X\r\n", (unsigned int)siq_byte);
+    }
+}
+
 void libiec104_poll(void)
 {
     /* Adim 1: Bu soketin ilk verisiyle oturum acilir. Protokol kapanisindan sonra soket reseti gelmeden yeniden
@@ -478,6 +549,12 @@ void libiec104_poll(void)
     }
 
     handle_session_changes();
+
+    /* Adim 4: Kendiliginden gonderimler. Baglanti durumu islendikten sonra denenir; STARTDT_CON bu turda kabul
+     * edildiyse M_EI bekleme bayragi kurulmus ve kapi kapali olur, batarya M_EI'nin onune gecemez. */
+    if (can_send_spontaneous()) {
+        send_battery_warning();
+    }
 }
 
 void iec104_tick(void)
@@ -499,6 +576,8 @@ void iec104_reset(void)
     station.is_close_requested     = false;
     station.is_reset_pending       = false;
     station.close_reason           = IEC104_CLOSE_NONE;
+    station.has_battery_sent       = false;
+    station.last_battery_siq       = 0U;
     (void)init_control();
 }
 

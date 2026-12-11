@@ -24,6 +24,7 @@ TEST_SOURCE_FILE("iec104_session.c")
 TEST_SOURCE_FILE("iec104_control.c")
 TEST_SOURCE_FILE("iec104_frame.c")
 TEST_SOURCE_FILE("iec104_asdu_command.c")
+TEST_SOURCE_FILE("iec104_asdu_single_point.c")
 TEST_SOURCE_FILE("iec104_platform_fake.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("cp56time2a.c")
@@ -35,6 +36,7 @@ TEST_SOURCE_FILE("cp56time2a.c")
 #define T1_SECONDS          15U
 #define RELAY_1_IOA         10002U
 #define RELAY_2_IOA         10003U
+#define BATTERY_IOA         20001U
 
 /* Urunun io.send'i: slot tamponuna yazilan cerceveleri kaydeder. 0 basari, -1 ret. */
 typedef struct
@@ -44,6 +46,7 @@ typedef struct
     size_t      frame_count;
     bool        is_writable;
     bool        should_reject_end_of_init;  /* Yalniz M_EI_NA_1 I cercevelerini reddet. */
+    uint8_t     rejected_type_id;           /* Bu tipteki I cercevelerini reddet; 0 ise kapali. */
 } transport_t;
 
 typedef struct
@@ -54,6 +57,8 @@ typedef struct
     uint32_t        call_count;
     uint8_t         channel;
     bool            value;
+    uint8_t         battery_siq;            /* get_battery_warning'in yazdigi SIQ bayti. */
+    uint32_t        battery_read_count;     /* get_battery_warning cagri sayisi. */
 } product_t;
 
 static transport_t  transport;
@@ -73,7 +78,10 @@ static int send_frame(const uint8_t *data, uint16_t length)
 {
     bool is_end_of_init = (length > 6U) && ((data[2] & 0x01U) == 0U) && (data[6] == 70U);
 
-    if (!transport.is_writable || (transport.should_reject_end_of_init && is_end_of_init)) {
+    bool is_rejected_type = (length > 6U) && ((data[2] & 0x01U) == 0U) && (transport.rejected_type_id != 0U) &&
+                            (data[6] == transport.rejected_type_id);
+
+    if (!transport.is_writable || (transport.should_reject_end_of_init && is_end_of_init) || is_rejected_type) {
         return -1;
     }
 
@@ -102,6 +110,14 @@ static bool set_relay(uint8_t channel, bool on)
     product.value   = on;
 
     return true;
+}
+
+static int get_battery_warning(siq_t *value)
+{
+    product.battery_read_count++;
+    (void)memcpy(value, &product.battery_siq, sizeof(product.battery_siq));
+
+    return 0;
 }
 
 static size_t count_events(iec104_event_t event)
@@ -143,6 +159,22 @@ static void init_station(const iec104_config_t *config)
     };
 
     iec104_init(&io, config);
+}
+
+/* Batarya callback'i ve batarya IOA'si tanimli istasyon. */
+static void init_station_with_battery(uint8_t battery_siq)
+{
+    iec104_config_t config = make_config();
+    const iec104_io_t io = {
+        .send                = send_frame,
+        .on_event            = on_event,
+        .set_relay           = set_relay,
+        .get_battery_warning = get_battery_warning
+    };
+
+    config.ioa_aku_uyarisi = iec104_make_ioa_3byte(BATTERY_IOA);
+    product.battery_siq    = battery_siq;
+    iec104_init(&io, &config);
 }
 
 static void receive(const uint8_t *data, size_t length)
@@ -745,6 +777,241 @@ void test_ack_timeout_takes_precedence_over_init_timeout(void)
 
     TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REQUEST_SOCKET_CLOSE));
     TEST_ASSERT_EQUAL(IEC104_CLOSE_ACK_TIMEOUT, iec104_get_close_reason());
+}
+
+/* Batarya uyarisi M_SP_NA_1: verilen N(S), N(R)=0, COT 3, OA 1, CA 1, IOA 20001 ve SIQ. */
+static void assert_battery_frame(size_t index, uint16_t send_sequence, uint8_t siq)
+{
+    const uint8_t expected[] = {
+        0x68U, 0x0EU, (uint8_t)(send_sequence << 1U), 0x00U, 0x00U, 0x00U, 0x01U, 0x01U, 0x03U, 0x01U,
+        STATION_ADDRESS, 0x00U, (uint8_t)BATTERY_IOA, (uint8_t)(BATTERY_IOA >> 8U), (uint8_t)(BATTERY_IOA >> 16U), siq
+    };
+
+    TEST_ASSERT_LESS_THAN_UINT(transport.frame_count, index);
+    TEST_ASSERT_EQUAL_UINT(sizeof(expected), transport.frame_lens[index]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, transport.frames[index], sizeof(expected));
+}
+
+/**
+ * @brief Batarya uyarisi STARTDT_CON ve M_EI'den sonra bir kez gider; deger ayni kaldikca tekrarlanmaz.
+ * On kosul: Batarya IOA'si 20001, SIQ=0x01 (uyari var, kalite iyi).
+ * Yontem:   STARTDT_ACT al, poll; sonra iki poll daha.
+ * Beklenen: Sira STARTDT_CON, M_EI (N(S)=0), batarya (N(S)=1, COT 3, SIQ 0x01); sonraki turlarda yeni cerceve yok.
+ * Kaynak:   Eski send_battery_warning() ve libiec104_poll() sirasi (M_EI, yanit, sorgu, batarya).
+ */
+void test_battery_warning_sent_once_after_end_of_init(void)
+{
+    init_station_with_battery(0x01U);
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[0], sizeof(startdt_con));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
+    assert_battery_frame(2U, 1U, 0x01U);
+
+    libiec104_poll();
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+}
+
+/**
+ * @brief STARTDT_CON ilk denemede reddedilirse batarya M_EI'nin onune gecmez.
+ * On kosul: TX kapali; batarya tanimli.
+ * Yontem:   STARTDT_ACT al ve poll (STARTDT_CON reddedilir); TX'i ac ve poll.
+ * Beklenen: Ilk turda cerceve yok; ikinci turda sira STARTDT_CON, M_EI, batarya.
+ * Kaynak:   Oturum STARTDT_CON'u session_poll icinde kabul edince STARTED olur; M_EI bayragi
+ *           handle_session_changes() icinde kurulur. Batarya bundan sonra denenir.
+ */
+void test_battery_waits_for_end_of_init_when_startdt_con_is_delayed(void)
+{
+    init_station_with_battery(0x01U);
+    transport.is_writable = false;
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+
+    transport.is_writable = true;
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[0], sizeof(startdt_con));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
+    assert_battery_frame(2U, 1U, 0x01U);
+}
+
+/**
+ * @brief Yalniz kalite biti degisince batarya yeniden gider; yalniz ayrilmis bit degisince gitmez.
+ * On kosul: Batarya SIQ=0x01 ile gonderildi.
+ * Yontem:   SIQ'yu 0x03 yap (yalniz ayrilmis bit 1) ve poll; sonra 0x81 yap (IV) ve poll.
+ * Beklenen: 0x03 icin yeni cerceve yok; 0x81 icin N(S)=2 ile SIQ 0x81 gider.
+ * Kaynak:   Eski motor SIQ baytinin tamamini karsilastirir; hattaki bayt ayrilmis bitleri tasimaz.
+ */
+void test_battery_resent_only_when_line_siq_changes(void)
+{
+    init_station_with_battery(0x01U);
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+
+    product.battery_siq = 0x03U;
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+
+    product.battery_siq = 0x81U;
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
+    assert_battery_frame(3U, 2U, 0x81U);
+}
+
+/**
+ * @brief TX batarya cercevesini reddederse sonraki turda yeniden denenir ve bir kez gider.
+ * On kosul: Batarya tanimli; TX yalniz M_SP_NA_1 I cercevelerini reddediyor.
+ * Yontem:   STARTDT_ACT al ve poll; reddi kaldir ve iki kez poll.
+ * Beklenen: Ilk turda STARTDT_CON ve M_EI; sonra batarya N(S)=1 ile bir kez.
+ * Kaynak:   Eski motor battery_previous degerini yalniz iec104_send() basarili olunca gunceller.
+ */
+void test_battery_retried_after_tx_reject(void)
+{
+    init_station_with_battery(0x01U);
+    transport.rejected_type_id = 0x01U;
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+
+    transport.rejected_type_id = 0U;
+    libiec104_poll();
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    assert_battery_frame(2U, 1U, 0x01U);
+}
+
+/**
+ * @brief M_EI gonderilemedikce batarya gitmez.
+ * On kosul: Batarya tanimli; TX M_EI'yi reddediyor.
+ * Yontem:   STARTDT_ACT al ve iki kez poll; M_EI reddini kaldir ve poll.
+ * Beklenen: Reddedilirken yalniz STARTDT_CON; sonra M_EI (N(S)=0) ve batarya (N(S)=1).
+ * Kaynak:   Eski libiec104_poll(): kendiliginden gonderim !initialization_pending kosuluna baglidir.
+ */
+void test_battery_waits_while_end_of_init_pending(void)
+{
+    init_station_with_battery(0x01U);
+    transport.should_reject_end_of_init = true;
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+
+    transport.should_reject_end_of_init = false;
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
+    assert_battery_frame(2U, 1U, 0x01U);
+}
+
+/**
+ * @brief STOPDT sirasinda degisen batarya gonderilmez; yeniden STARTDT gelince gider.
+ * On kosul: Batarya SIQ=0x01 ile gonderildi (M_EI ve batarya onaylanmadi).
+ * Yontem:   SIQ'yu 0x00 yap; STOPDT_ACT al ve poll; iki I cercevesini onayla; STARTDT_ACT al ve poll.
+ * Beklenen: STOPDT surerken batarya okunmaz ve gonderilmez (kapi callback'i cagirmadan doner); STOPDT_CON
+ *           sonrasi STARTDT_CON ve SIQ 0x00 ile batarya (N(S)=2).
+ * Kaynak:   Eski motor kendiliginden gonderimi link_active kosuluna baglar.
+ */
+void test_battery_not_sent_during_stopdt(void)
+{
+    static const uint8_t stopdt_con[] = {0x68U, 0x04U, 0x23U, 0x00U, 0x00U, 0x00U};
+
+    init_station_with_battery(0x01U);
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    transport.frame_count = 0U;
+
+    const uint32_t reads_before_stop = product.battery_read_count;
+
+    product.battery_siq = 0x00U;
+    receive(stopdt_act, sizeof(stopdt_act));
+    libiec104_poll();
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(reads_before_stop, product.battery_read_count);
+
+    acknowledge(2U);
+
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(reads_before_stop, product.battery_read_count);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(stopdt_con, transport.frames[0], sizeof(stopdt_con));
+
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[1], sizeof(startdt_con));
+    assert_battery_frame(2U, 2U, 0x00U);
+}
+
+/**
+ * @brief Batarya IOA'si 0 ise veya callback yoksa batarya gonderilmez.
+ * On kosul: (1) callback var, IOA 0; (2) IOA var, callback yok.
+ * Yontem:   Her durumda STARTDT_ACT al ve iki kez poll.
+ * Beklenen: Yalniz STARTDT_CON ve M_EI.
+ * Kaynak:   Eski send_battery_warning(): callback NULL veya IOA 0 ise gonderim yok.
+ */
+void test_battery_skipped_without_ioa_or_callback(void)
+{
+    init_station_with_battery(0x01U);
+    iec104_config_t config = make_config();
+    const iec104_io_t io = { .send = send_frame, .on_event = on_event, .get_battery_warning = get_battery_warning };
+
+    iec104_init(&io, &config);
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+
+    setUp();
+    config.ioa_aku_uyarisi = iec104_make_ioa_3byte(BATTERY_IOA);
+    init_station(&config);
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+}
+
+/**
+ * @brief Soket resetinden sonraki yeni baglantida ayni batarya degeri bir kez daha gider.
+ * On kosul: Batarya SIQ=0x00 ile gonderildi (uyari yok). Deger sifir oldugu icin yalniz gonderildi bayragi
+ *           sinanir.
+ * Yontem:   iec104_reset(); yeni baglantida STARTDT_ACT al ve poll.
+ * Beklenen: STARTDT_CON, M_EI (N(S)=0) ve batarya (N(S)=1, SIQ 0x00).
+ * Kaynak:   Eski motor soket resetinde battery_sent bayragini temizler.
+ */
+void test_battery_resent_on_new_connection(void)
+{
+    init_station_with_battery(0x00U);
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+
+    iec104_reset();
+    transport.frame_count = 0U;
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
+    assert_battery_frame(2U, 1U, 0x00U);
 }
 
 /*** end of file ***/
