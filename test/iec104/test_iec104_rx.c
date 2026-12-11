@@ -427,6 +427,44 @@ void test_process_dispatches_interrogation_after_session_acceptance(void)
 }
 
 /**
+ * @brief C_TS_TA_1 boy veya SQ hatasi oturumdan once baglantiyi kapatir.
+ * On kosul: Aktarim acik.
+ * Yontem:   11 baytlik govdeli (APDU uzunluk alani 21) ve SQ=1 olan test komutlarini ayri oturumlarda gonder.
+ * Beklenen: CLOSED / INVALID_FRAME; alim sirasi ilerlemez, ASDU verilmez ve yanit gonderilmez.
+ * Kaynak:   Eski iec104.c: C_TS_TA_1 icin APDU uzunluk alani 22 olmalidir (onekle 24 bayt).
+ */
+void test_process_bad_test_command_length_or_sq_closes_session(void)
+{
+    const uint8_t short_body[] = {
+        0x68U, 21U, 0U, 0U, 0U, 0U, IEC104_ASDU_TYPE_C_TS_TA_1, 1U, 6U, 0U, 1U, 0U,
+        0U, 0U, 0U, 0x34U, 0x12U, 0U, 0U, 0U, 1U, 1U, 26U
+    };
+    const uint8_t sequence[] = {
+        0x68U, 22U, 0U, 0U, 0U, 0U, IEC104_ASDU_TYPE_C_TS_TA_1, 0x81U, 6U, 0U, 1U, 0U,
+        0U, 0U, 0U, 0x34U, 0x12U, 0U, 0U, 0U, 0U, 1U, 1U, 26U
+    };
+    const uint8_t *frames[] = {short_body, sequence};
+    const size_t frame_lens[] = {sizeof(short_body), sizeof(sequence)};
+
+    for (size_t i = 0U; i < 2U; i++)
+    {
+        iec104_rx_t rx = {0};
+        iec104_session_t session = {0};
+
+        tx_count = 0U;
+        open_transfer(&rx, &session);
+        iec104_rx_result_t result = iec104_rx_process(&rx, &session, frames[i], frame_lens[i]);
+
+        TEST_ASSERT_EQUAL_UINT(frame_lens[i], result.consumed);
+        TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_NONE, result.asdu_type);
+        TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSED, session.state);
+        TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INVALID_FRAME, session.close_reason);
+        TEST_ASSERT_EQUAL_UINT16(0U, session.receive_sequence);
+        TEST_ASSERT_EQUAL_UINT(1U, tx_count);
+    }
+}
+
+/**
  * @brief Hem RX hem APCI bicim hatasi INVALID_FRAME ile kapanir.
  * On kosul: Basariyla acilmis iki baglanti ayri alicilarla denenir.
  * Yontem:   Hatali baslangic bayti ve ayrilmis APCI bayti olan U cercevesi gonder.

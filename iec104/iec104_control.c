@@ -276,6 +276,11 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
             body_status = received->asdu.single_command.status;
         break;
 
+        case IEC104_ASDU_TYPE_C_TS_TA_1:
+            /* C_TS_TA_1: yalniz istasyon adresi, IOA 0 olmalidir. */
+            body_status = received->asdu.test_command.status;
+        break;
+
         default:
             is_type_supported = false;
         break;
@@ -326,6 +331,13 @@ iec104_control_result_t iec104_control_process(iec104_control_t *control, iec104
         case IEC104_ASDU_TYPE_C_SC_NA_1:
             /* QU, SBO ve uygulama cagrisi bu sirayla islenir. */
             result = handle_single_command(control, session, &reply, &received->asdu.single_command, now_ms);
+        break;
+
+        case IEC104_ASDU_TYPE_C_TS_TA_1:
+            /* Yanit istegin kopyasidir: IOA, TSC ve CP56Time2a aynen doner. ACT_TERM yoktur, saat ayarlanmaz. */
+            result.status = send_reply(session, &reply, IEC104_FRAME_COT_ACT_CON, false, false)
+                                ? IEC104_CONTROL_REPLIED
+                                : IEC104_CONTROL_REPLY_FAILED;
         break;
 
         default:

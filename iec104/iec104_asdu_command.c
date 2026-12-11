@@ -143,4 +143,37 @@ iec104_asdu_single_command_result_t iec104_asdu_parse_single_command(const iec10
     return result;
 }
 
+iec104_asdu_test_command_result_t iec104_asdu_parse_test_command(const iec104_asdu_header_result_t *header)
+{
+    iec104_asdu_test_command_result_t result = { .status = IEC104_ASDU_COMMAND_INVALID_ARGUMENT };
+
+    if (!is_single_object_of_type(header, IEC104_ASDU_TYPE_C_TS_TA_1)) {
+        return result;
+    }
+
+    if (header->is_sequence || (header->payload_len != C_TS_TA_1_BODY_LEN))
+    {
+        result.status = IEC104_ASDU_COMMAND_INVALID_LENGTH;
+        CSLOG_WARN("IEC104 C_TS_TA_1: SQ=0 ve 12 bayt govde bekleniyor\r\n");
+
+        return result;
+    }
+
+    /* Govde: IOA[3], TSC[2], CP56Time2a[7]. Yalniz IOA denetlenir; yanit govdeyi aynen geri gonderir. */
+    result.ioa = iec104_frame_read_ioa(header->payload);
+
+    if (result.ioa != 0U)
+    {
+        result.status = IEC104_ASDU_COMMAND_INVALID_IOA;
+        CSLOG_WARN("IEC104 C_TS_TA_1: IOA sifir olmali, gelen=0x%06lX\r\n", (unsigned long)result.ioa);
+
+        return result;
+    }
+
+    result.status = IEC104_ASDU_COMMAND_OK;
+    CSLOG("IEC104 C_TS_TA_1: Test komutu cozuldu, IOA=0\r\n");
+
+    return result;
+}
+
 /*** end of file ***/

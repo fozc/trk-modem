@@ -664,6 +664,98 @@ void test_unsupported_type_is_rejected_with_unknown_type(void)
     assert_reply(0U, request, sizeof(request), COT_UNKNOWN_TYPE);
 }
 
+/* C_TS_TA_1: IOA=0, TSC=0x1234 ve takvim alanlari gecersiz CP56Time2a (ay=13, gun=0). Yanit bunlari aynen tasir. */
+static const uint8_t test_command[] = {
+    0x6BU, 1U, 0x06U, 0U, STATION_ADDRESS, 0U, 0U, 0U, 0U, 0x34U, 0x12U, 0xFFU, 0xFFU, 0x7FU, 0x9FU, 0x00U, 13U, 0xFFU
+};
+
+/**
+ * @brief C_TS_TA_1 olumlu ACT_CON ile govdesi aynen geri gonderilir.
+ * On kosul: Aktarim basladi.
+ * Yontem:   TSC ve gecersiz takvim alanli CP56Time2a tasiyan test komutu gonder.
+ * Beklenen: Tek yanit; yalniz COT 7 olur, IOA, TSC ve yedi zaman bayti aynen doner. ACT_TERM yok, port cagrilmaz.
+ * Kaynak:   Eski iec104.c C_TS_TA_1 yaniti; lib60870 cs104_slave.c C_TS_TA_1.
+ */
+void test_test_command_echoes_body_with_act_con(void)
+{
+    start(12U, false);
+
+    iec104_control_result_t result = receive_asdu(test_command, sizeof(test_command));
+
+    TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_TS_TA_1, received.asdu_type);
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, test_command, sizeof(test_command), COT_ACT_CON);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.supported_call_count);
+}
+
+/**
+ * @brief C_TS_TA_1 ret kurallari eski urunun ortak sirasini izler.
+ * On kosul: Aktarim basladi.
+ * Yontem:   Sirasiyla genel adres ile COT=8, yalniz COT=8, IOA=1, T biti ver.
+ * Beklenen: 46, 45, 47 ve T biti korunarak olumsuz ACT_CON (0xC7). Genel adres, hatali COT'tan once raporlanir.
+ * Kaynak:   Eski iec104.c ret sirasi (CA -> COT -> IOA); lib60870 genel adresi erken COT denetiminde 45 ile
+ *           reddeder, bu fark belgededir.
+ */
+void test_test_command_reject_order(void)
+{
+    uint8_t request[sizeof(test_command)];
+
+    start(12U, false);
+
+    memcpy(request, test_command, sizeof(request));
+    request[IEC104_ASDU_COT_OFFSET] = 0x08U;
+    request[4] = 0xFFU;
+    request[5] = 0xFFU;
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_CA);
+
+    request[4] = STATION_ADDRESS;
+    request[5] = 0U;
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_CAUSE);
+
+    memcpy(request, test_command, sizeof(request));
+    request[6] = 1U;
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    assert_reply(0U, request, sizeof(request), COT_UNKNOWN_IOA);
+
+    memcpy(request, test_command, sizeof(request));
+    request[IEC104_ASDU_COT_OFFSET] = 0x86U;
+    transport.frame_count = 0U;
+    (void)receive_asdu(request, sizeof(request));
+    assert_reply(0U, request, sizeof(request), 0xC7U);
+}
+
+/**
+ * @brief Gonderilemeyen C_TS_TA_1 yaniti yuvada bekler ve TX acilinca gider.
+ * On kosul: TX yazilamaz durumda.
+ * Yontem:   Test komutu gonder, sonra TX'i ac ve oturumu poll et.
+ * Beklenen: Ilk cagri REPLIED ve cerceve yok; poll sonrasi tek ACT_CON; ACT_TERM gitmez.
+ * Kaynak:   Oturum yanit yuvasi sozlesmesi (bolum 5.1); eski urun tek yanit yuvasi.
+ */
+void test_test_command_reply_waits_in_slot(void)
+{
+    start(12U, false);
+    transport.is_writable = false;
+
+    iec104_control_result_t result = receive_asdu(test_command, sizeof(test_command));
+
+    TEST_ASSERT_EQUAL(IEC104_CONTROL_REPLIED, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+
+    transport.is_writable = true;
+    iec104_session_poll(&session);
+
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_reply(0U, test_command, sizeof(test_command), COT_ACT_CON);
+    TEST_ASSERT_EQUAL_UINT(0U, session.reply_len);
+}
+
 /**
  * @brief Telden gelen Type ID 0, ASDU yok anlamina gelmez; COT=44 ile reddedilir.
  * On kosul: Aktarim basladi.

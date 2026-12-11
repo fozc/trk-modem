@@ -44,6 +44,13 @@ typedef struct
     bool                         is_reserved_set;
 } iec104_asdu_single_command_result_t;
 
+/** @brief C_TS_TA_1 nesnesindeki IOA alani. TSC ve CP56Time2a yanitta govdeden aynen kopyalanir. */
+typedef struct
+{
+    iec104_asdu_command_status_t status;
+    uint32_t                     ioa;
+} iec104_asdu_test_command_result_t;
+
 /**
  * @brief I cercevesinin yapisal ASDU kosullarini oturumdan once denetler.
  * @param[in] header ASDU basligi cozumleme sonucu.
@@ -72,6 +79,15 @@ iec104_asdu_interrogation_result_t iec104_asdu_parse_interrogation(const iec104_
  * @note Ayrilmis SCO biti, QU, COT ve IOA icin uygulama kararini cagiran verir.
  */
 iec104_asdu_single_command_result_t iec104_asdu_parse_single_command(const iec104_asdu_header_result_t *header);
+
+/**
+ * @brief C_TS_TA_1 govdesinin IOA alanini cozer.
+ * @param[in] header Komut basligi denetiminden gecmis ASDU basligi. Govde tamponu cagri boyunca okunabilir olmalidir.
+ * @return Cozumleme durumu. IOA 0 degilse INVALID_IOA doner.
+ * @note SQ=1 ve 12 bayttan farkli govde iec104_asdu_validate_command_header() icinde oturumdan once
+ *       reddedilir; burada yalniz savunma amacli denetlenir. TSC ve zaman alanlari dogrulanmaz.
+ */
+iec104_asdu_test_command_result_t iec104_asdu_parse_test_command(const iec104_asdu_header_result_t *header);
 
 #endif /* IEC104_ASDU_COMMAND_H */
 

@@ -203,6 +203,35 @@ void test_test_command_header_requires_exact_body_and_no_sequence(void)
 }
 
 /**
+ * @brief C_TS_TA_1 cozucusu IOA'yi denetler ve savunma amacli boy, SQ ve tip kosullarini yeniden uygular.
+ * On kosul: 12 baytlik gecerli govde.
+ * Yontem:   IOA=0, IOA=1, SQ=1, eksik govde ve baska tip ile coz.
+ * Beklenen: OK, INVALID_IOA, INVALID_LENGTH, INVALID_LENGTH ve INVALID_ARGUMENT.
+ * Kaynak:   Eski iec104.c: C_TS_TA_1 icin IOA 0 olmalidir.
+ */
+void test_parse_test_command_checks_ioa_and_layout(void)
+{
+    uint8_t asdu[18] = {IEC104_ASDU_TYPE_C_TS_TA_1, 1U, 6U, 0U, 1U, 0U};
+    iec104_asdu_header_result_t header = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, iec104_asdu_parse_test_command(&header).status);
+    asdu[6] = 1U;
+    header  = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_IOA, iec104_asdu_parse_test_command(&header).status);
+    asdu[6] = 0U;
+    asdu[1] = 0x81U;
+    header  = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_LENGTH, iec104_asdu_parse_test_command(&header).status);
+    asdu[1] = 1U;
+    header  = iec104_frame_parse_asdu_header(asdu, sizeof(asdu) - 1U);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_LENGTH, iec104_asdu_parse_test_command(&header).status);
+    asdu[0] = IEC104_ASDU_TYPE_C_SC_NA_1;
+    header  = iec104_frame_parse_asdu_header(asdu, sizeof(asdu));
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_ARGUMENT, iec104_asdu_parse_test_command(&header).status);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_ARGUMENT, iec104_asdu_parse_test_command(NULL).status);
+}
+
+/**
  * @brief Baslik oturumdan once, sorgu nesnesi oturumdan sonra cozulur.
  * On kosul: Aktarim STARTDT ile acilmis.
  * Yontem:   Ilk I cercevesini adim adim coz, ardindan QOI'si eksik bir I cercevesi ver.

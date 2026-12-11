@@ -61,6 +61,7 @@ typedef struct
     {
         iec104_asdu_single_command_result_t single_command;
         iec104_asdu_interrogation_result_t  interrogation;
+        iec104_asdu_test_command_result_t   test_command;
     } asdu;
 } iec104_rx_result_t;
 
@@ -86,8 +87,8 @@ typedef struct
  * @note apci, tamamlanan APDU'nun cozulen kontrol alanidir. Kabul edilen U komutunu (ornegin STOPDT_ACT)
  *       uygulama bu alandan okur. APDU tamamlanmadiysa apci.status INVALID_ARGUMENT olur.
  * @note asdu_type, uygulamaya verilen ASDU'nun Type ID'sidir; ASDU verilmediyse NONE olur. union yalniz
- *       C_SC_NA_1 (single_command) ve C_IC_NA_1 (interrogation) icin doldurulur; uyenin status alani
- *       komutun sonucunu verir. Diger tiplerde yalniz asdu_header kullanilir.
+ *       C_SC_NA_1 (single_command), C_IC_NA_1 (interrogation) ve C_TS_TA_1 (test_command) icin
+ *       doldurulur; uyenin status alani komutun sonucunu verir. Diger tiplerde yalniz asdu_header kullanilir.
  */
 iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
                                               const uint8_t *data, size_t length);
