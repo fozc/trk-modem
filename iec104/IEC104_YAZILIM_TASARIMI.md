@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.40  
+**Sürüm:** 0.41  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -611,7 +611,7 @@ sequenceDiagram
 | Batarya uyarısı | `iec104_can_send_data()` doğruysa ve kapatma isteği yoksa `libiec104_poll()` sonunda denenir; `iec104_send_m_sp_na_1()` ile `M_SP_NA_1`, tek nesne, COT 3, IOA `ioa_aku_uyarisi`. Callback yoksa veya IOA 0 ise gönderilmez. SIQ önce IV=1 ile başlatılır, sonra callback'ten okunur; ayrılmış bitler (1-3) temizlenir. Bağlantıda bir kez, sonra yalnız hattaki SIQ baytı değişince gider (yalnız kalite biti değişse de). Son değer gönderim 1 döndürünce güncellenir; 0 dönerse sonraki turda yeniden denenir. Soket reseti gönderildi bilgisini temizler. İstasyon sorgusundaki (COT 20) batarya nesnesi GI veri kümeleri adımındadır. |
 | Röle IOA'sı 0 | IOA'sı 0 bırakılmış röle kullanılmıyor sayılır; IOA=0 taşıyan `C_SC_NA_1` röleyi sürmez ve `COT=47` alır. |
 | Sorgu verisi | QOI 20, 21 ve 22 için veri kümeleri ürün callback'lerinden okunur (3.10). |
-| Periyodik yayın | `periodical_send_interval` saniyede bir, kullanılan hatların akım (`M_ME_TF_1`), enerji, yük akımı ve RF haberleşme (`M_SP_TB_1`) değerleri COT 3 ile gönderilir. Aralık 0 ise yayın kapalıdır. Süreyi `iec104_tick()` (1 s) sayar; sayaç aralığa ulaşınca durur ve yayın tamamlanınca sıfırlanır. TX veya pencere dolarsa yayın kaldığı nesneden sonraki turda sürer. Bağlantı reseti ve ayar değişikliği sayacı ve imleci sıfırlar. |
+| Periyodik yayın | `periodical_send_interval` saniyede bir, kullanılan hatların akım (`M_ME_TF_1`), enerji, yük akımı ve RF haberleşme (`M_SP_TB_1`) değerleri COT 3 ile gönderilir. Aralık 0 ise yayın kapalıdır. Süreyi `iec104_tick()` (1 s) sayar; sayaç aralığa ulaşınca durur ve yayın tamamlanınca sıfırlanır. Sayaç bağlantının ilk STARTDT'sinden önce işlemez, STOPDT sırasında işlemeye devam eder (eski motorla aynı). TX veya pencere dolarsa yayın kaldığı nesneden sonraki turda sürer. Bağlantı reseti ve ayar değişikliği sayacı ve imleci sıfırlar. |
 | Ürünün çağırdığı gönderimler | `iec104_send_din_states()` dört DIN noktasını `M_SP_NA_1` ile gönderir: kapı kapalıysa veya TX reddederse `false`, gönderilecek veri yoksa `true` döner. `iec104_send_rf_communication_states()` RF haberleşme ve açma başarısız ailelerini `M_SP_TB_1` ile gönderir; hepsi gidince `true` döner, aksi hâlde sonraki çağrı kaldığı nesneden sürer. Eski motor iki aileyi faz başına sırayla yazardı; yeni yapıda önce RF, sonra açma başarısız ailesi gider. |
 | Henüz yok | Arıza kayıtları (QOI 23 ve 24 olumsuz `ACT_CON` alır), DIN ve arıza olay kayıtlarının onaya bağlı teslimi (`iec104_emit_event_record_tracked()`, `iec104_event_ack_pending()`), arıza yayıcıları (`iec104_emit_feeder_*_faults()`). `M_DP_TB_1` gönderimini ürün çağırmadığı için kodlayıcısı eklenmedi. |
 
@@ -736,3 +736,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.38 | Sorgu verisi portu `iec104_get_interrogation_data(qoi, data_index, &data)` oldu: uygulama yalnız tipi ve nesne dizisini seçer; başlığı kütüphane yazar, diziyi kodlar ve böler (3.10). Sorgu durumuna küme içi `offset` eklendi; `SIZE_MAX` indeks koruması kaldırıldı. Gönderim işlevleri ve sorgu ortak `send_data()` döngüsünü kullanır. Kodlanamayan nesne loglanır ve atlanır; gönderim işlevlerinin dönüşü işlenen nesne sayısıdır (7.2, kullanıcı kararı). |
 | 2026-12-11 | 0.39 | Sorgu verisi istasyon modülüne bağlandı (3.10): QOI 20, 21 ve 22 desteklenir; veri kümeleri eski motorun sırasıyla ürün callback'lerinden okunur. `M_ME_NC_1` kodlayıcısı eklendi (3.6). Boş veri kümesi (`object_count = 0`) hata sayılmaz, atlanır. QOI 23 ve 24 arıza kayıtlarıyla birlikte bağlanacak. |
 | 2026-12-11 | 0.40 | İstasyon modülüne periyodik yayın ile `iec104_send_din_states()` ve `iec104_send_rf_communication_states()` eklendi (7.1). Veri kümesi doldurma işlevleri sorgu, periyodik yayın ve kendiliğinden gönderimde ortaktır. `M_DP_TB_1` ürün tarafından çağrılmadığı için eklenmedi. |
+| 2026-12-11 | 0.41 | Periyodik yayın sayacı bağlantının ilk STARTDT'sine bağlandı (7.1); önceki sürümde bağlantı yokken de sayıyordu. |

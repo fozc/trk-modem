@@ -100,6 +100,7 @@ typedef struct
     bool                        has_battery_sent;   /* Bu baglantida batarya uyarisi TX'e kabul edildi. */
     uint8_t                     last_battery_siq;   /* Son kabul edilen batarya SIQ'su (hattaki bayt). */
     data_objects_t              data_objects;       /* Son okunan veri kumesi (sorgu, periyodik, kendiliginden). */
+    bool                        is_transfer_started; /* Bu baglantida ilk STARTDT alindi; soket reseti temizler. */
     uint32_t                    periodic_elapsed_s; /* Son periyodik yayindan beri gecen saniye; aralikta durur. */
     send_cursor_t               periodic;           /* Suren periyodik yayinin kaldigi yer. */
     send_cursor_t               rf_states;          /* Suren RF durumu gonderiminin kaldigi yer. */
@@ -794,8 +795,9 @@ void libiec104_poll(void)
 void iec104_tick(void)
 {
     /* Kutuphane sureleri iec104_get_uptime_ms() ile milisaniye olarak olcer. Eski 1 s tick girisi yalniz periyodik
-     * yayin araligini sayar; sayac araliga ulasinca durur ve yayin tamamlaninca sifirlanir. */
-    if (station.periodic_elapsed_s < station.config.periodical_send_interval) {
+     * yayin araligini sayar; sayac araliga ulasinca durur ve yayin tamamlaninca sifirlanir. Eski motorla ayni:
+     * sayac baglantinin ilk STARTDT'sinden once islemez, STOPDT sirasinda islemeye devam eder. */
+    if (station.is_transfer_started && (station.periodic_elapsed_s < station.config.periodical_send_interval)) {
         station.periodic_elapsed_s++;
     }
 }
@@ -808,9 +810,10 @@ void iec104_reset(void)
     station.close_reason       = IEC104_CLOSE_NONE;
     station.has_battery_sent   = false;
     station.last_battery_siq   = 0U;
-    station.periodic_elapsed_s = 0U;
-    station.periodic           = (send_cursor_t){0};
-    station.rf_states          = (send_cursor_t){0};
+    station.is_transfer_started = false;
+    station.periodic_elapsed_s  = 0U;
+    station.periodic            = (send_cursor_t){0};
+    station.rf_states           = (send_cursor_t){0};
     iec104_close();
 }
 
@@ -842,6 +845,7 @@ void iec104_handle_event(iec104_port_event_t event)
     switch (event)
     {
         case IEC104_PORT_EVENT_LINK_STARTED:
+            station.is_transfer_started = true;
             notify_event(IEC104_EVT_LINK_ACTIVATED);
         break;
 

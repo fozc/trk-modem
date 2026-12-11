@@ -1155,6 +1155,36 @@ static void assert_data_frame(size_t index, uint8_t type_id, uint8_t cot, uint8_
                                         ((uint32_t)frame[14] << 16U));
 }
 
+/* Veri cercevesindeki nesnelerin IOA'lari first_ioa'dan baslayarak birer artar; object_len nesne boyudur. */
+static void assert_object_ioas(size_t frame_index, size_t first_object, size_t object_count, size_t object_len,
+                               uint32_t first_ioa)
+{
+    const uint8_t *frame = transport.frames[frame_index];
+
+    for (size_t i = 0U; i < object_count; i++)
+    {
+        const uint8_t *object = &frame[12U + ((first_object + i) * object_len)];
+
+        TEST_ASSERT_EQUAL_UINT32(first_ioa + (uint32_t)i, (uint32_t)object[0] | ((uint32_t)object[1] << 8U) |
+                                                          ((uint32_t)object[2] << 16U));
+    }
+}
+
+/* Hat 2'yi de kullanima alir; her ailenin IOA'si taban + 10 + faz. */
+static void use_line_2_with_data(void)
+{
+    breaker_t *breaker = nvram_get_breaker_rw();
+
+    (void)memset(&breaker->line[2].iec104, 0, sizeof(breaker->line[2].iec104));
+    breaker->line[2].iec104.in_use = 1U;
+    for (uint32_t phase = 0U; phase < (uint32_t)PHASE_MAX; phase++)
+    {
+        breaker->line[2].iec104.anlik_akim[phase]           = iec104_make_ioa_3byte(CURRENT_IOA + 10U + phase);
+        breaker->line[2].iec104.rf_haberlesme_varyok[phase] = iec104_make_ioa_3byte(RF_IOA + 10U + phase);
+        breaker->line[2].iec104.trip_failed[phase]          = iec104_make_ioa_3byte(TRIP_FAILED_IOA + 10U + phase);
+    }
+}
+
 /**
  * @brief Istasyon sorgusu butun veri kumelerini zaman etiketsiz tiplerle, eski motorun sirasiyla gonderir.
  * On kosul: Hat 1 kullanimda, butun callback'ler, batarya ve DIN tanimli.
@@ -1344,6 +1374,88 @@ void test_periodic_update_sends_line_data_after_interval(void)
     libiec104_poll();
     TEST_ASSERT_EQUAL_UINT(8U, transport.frame_count);
     assert_data_frame(4U, 36U, 3U, 3U, CURRENT_IOA);
+}
+
+/**
+ * @brief Periyodik sayac baglantinin ilk STARTDT'sinden once islemez.
+ * On kosul: Hat 1 kullanimda, aralik 2 s; baglanti yok.
+ * Yontem:   Bes tick; STARTDT ve poll; bir tick ve poll; ikinci tick ve poll.
+ * Beklenen: STARTDT turunda ve ilk tick'te M_ME_TF_1 gitmez; yayin STARTDT'den iki tick sonra baslar.
+ * Kaynak:   Eski iec104.c iec104_tick(): session_started degilse sayaclar islemez.
+ */
+void test_periodic_interval_starts_at_first_startdt(void)
+{
+    init_station_with_data(true, 2U);
+    for (uint8_t i = 0U; i < 5U; i++) {
+        iec104_tick();
+    }
+
+    receive(startdt_act, sizeof(startdt_act));
+    libiec104_poll();
+    iec104_tick();
+    libiec104_poll();
+
+    /* STARTDT_CON, M_EI ve batarya uyarisi; periyodik veri yok. */
+    const size_t start_frame_count = transport.frame_count;
+
+    TEST_ASSERT_EQUAL_UINT(3U, start_frame_count);
+    TEST_ASSERT_EQUAL_UINT8(1U, transport.frames[2][6]);
+
+    iec104_tick();
+    libiec104_poll();
+    TEST_ASSERT_EQUAL_UINT(start_frame_count + 4U, transport.frame_count);
+    assert_data_frame(start_frame_count, 36U, 3U, 3U, CURRENT_IOA);
+}
+
+/**
+ * @brief Iki hat kullanimdayken bir aile tek ASDU'da, hat sirasiyla gider.
+ * On kosul: Hat 1 ve hat 2 kullanimda; hat 2'nin akim IOA'lari CURRENT_IOA + 10 + faz. Aralik 1 s.
+ * Yontem:   Tick ve poll.
+ * Beklenen: Ilk cerceve alti olcumlu M_ME_TF_1; ilk uc IOA hat 1'e, sonraki uc IOA hat 2'ye ait.
+ * Kaynak:   Istasyon modulu karari: aile basina tek veri kumesi. Eski motor hat basina ayri ASDU gonderirdi.
+ */
+void test_periodic_update_packs_lines_in_order(void)
+{
+    init_station_with_data(true, 1U);
+    use_line_2_with_data();
+
+    start_with_data();
+    iec104_tick();
+    libiec104_poll();
+    nvram_get_breaker_rw()->line[2].iec104.in_use = 0U;
+
+    assert_data_frame(0U, 36U, 3U, 6U, CURRENT_IOA);
+    TEST_ASSERT_EQUAL_UINT8(4U + 6U + (6U * 15U), transport.frames[0][1]);
+    assert_object_ioas(0U, 0U, 3U, 15U, CURRENT_IOA);
+    assert_object_ioas(0U, 3U, 3U, 15U, CURRENT_IOA + 10U);
+}
+
+/**
+ * @brief Iki hat kullanimdayken RF durumu gonderimi once butun RF, sonra butun acma basarisiz noktalarini yazar.
+ * On kosul: Hat 1 ve hat 2 kullanimda; acma basarisiz callback'i tanimli; aktarim basladi.
+ * Yontem:   iec104_send_rf_communication_states(COT_SPONTANEOUS) cagir.
+ * Beklenen: true; iki M_SP_TB_1, altisar nokta. Ilki RF (hat 1, hat 2), ikincisi acma basarisiz (hat 1, hat 2).
+ * Kaynak:   Istasyon modulu karari: aile basina tek veri kumesi. Eski motor faz basina RF ve acma basarisiz
+ *           noktalarini art arda yazardi.
+ */
+void test_send_rf_communication_states_packs_lines_in_order(void)
+{
+    init_station_with_data(true, 0U);
+    use_line_2_with_data();
+
+    start_with_data();
+    const bool is_sent = iec104_send_rf_communication_states(COT_SPONTANEOUS);
+
+    nvram_get_breaker_rw()->line[2].iec104.in_use = 0U;
+
+    TEST_ASSERT_TRUE(is_sent);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_data_frame(0U, 30U, 3U, 6U, RF_IOA);
+    assert_object_ioas(0U, 0U, 3U, 11U, RF_IOA);
+    assert_object_ioas(0U, 3U, 3U, 11U, RF_IOA + 10U);
+    assert_data_frame(1U, 30U, 3U, 6U, TRIP_FAILED_IOA);
+    assert_object_ioas(1U, 0U, 3U, 11U, TRIP_FAILED_IOA);
+    assert_object_ioas(1U, 3U, 3U, 11U, TRIP_FAILED_IOA + 10U);
 }
 
 /**
