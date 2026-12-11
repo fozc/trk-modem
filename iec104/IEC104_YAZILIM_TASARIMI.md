@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.46  
+**Sürüm:** 0.47  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -598,7 +598,9 @@ sequenceDiagram
 
 ### 7.1 İstasyon modülü
 
-[İstasyon modülü](../iec104_station/iec104_station.c), ürünün kullandığı eski `libiec104/iec104.h` adlarını yeni kütüphane üzerinde gerçekler; `iec104_process.c` ve diğer ürün dosyaları bu adlarla çağırmaya devam eder. Eski motorla aynı sembolleri tanımladığı için ürün geçişine kadar derleme dışındaki kök `iec104_station/` dizinindedir; geçişte kütüphaneyle birlikte `Application/` altına taşınır ve `libiec104/iec104.c` derlemeden çıkarılır. [İstasyon modülü testleri](../test/iec104/test_iec104_station.c)
+[İstasyon modülü](../iec104_station/iec104_station.c), ürünün kullandığı eski `libiec104/iec104.h` adlarını yeni kütüphane üzerinde gerçekler; `iec104_process.c` ve diğer ürün dosyaları bu adlarla çağırmaya devam eder. Eski motorla aynı sembolleri tanımladığı için ikisi aynı derlemede bulunamaz. [İstasyon modülü testleri](../test/iec104/test_iec104_station.c)
+
+**Firmware derlemesi (2026-12-12):** `.cproject` içinde `iec104/` ve `iec104_station/` kaynak yolu olarak eklidir; `Application/libiec104/iec104.c` (eski motor) ve şablon `iec104/iec104_port.c` derlemeden dışlanmıştır. Port işlevlerini istasyon modülü gerçekler. `iec104_application.c` içindeki grup 3 ve 4 sorgu süreçleri kaldırılmıştır. Eski motorun kaynağı ve host testleri depoda durur; kaldırılmaları ayrı karardır. Kütüphane işlevlerindeki `_1` soneki, eski başlıktaki aynı adlar durduğu sürece kalır.
 
 | Konu | Kural |
 |---|---|
@@ -747,3 +749,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.44 | `iec104_event_ack_pending()` gönderim kapısı geçici olarak kapalıyken de `true` döner; replay sorgu boyunca hata saymadan bekler (7.1). |
 | 2026-12-11 | 0.45 | Genel gönderim döngüsü (`send_data()`, tip numarası ve boyut tablosu) kaldırıldı; `iec104_1.c` içinde her tip kendi gönderim işlevine sahiptir (`send_m_sp_na_1()`, `send_m_sp_tb_1()`, `send_m_me_nc_1()`, `send_m_me_tf_1()`). Davranış ve hattaki baytlar değişmedi. |
 | 2026-12-12 | 0.46 | Paketleme düzeninin geçici karar olduğu ve GSM/SCADA testlerinden sonra eski düzene dönülebileceği not edildi (3.10). Bozuk zaman etiketinin IV=1 ile gönderilmesi onaylandı. |
+| 2026-12-12 | 0.47 | Yeni yığın firmware derlemesine alındı; eski motor ve şablon port dosyası dışlandı, ürünün grup 3 ve 4 sorgu süreçleri kaldırıldı (7.1). Gerçek replay süreciyle K=1 senaryosu host testine eklendi. |

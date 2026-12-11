@@ -72,6 +72,10 @@ tutulmalıdır.
 
 - Uygulama ve servis modülleri: `Application/` (bms, gsm, rf, power_board,
   libscp, libmodbusrtu, libiec104, libefw, cslog, app_ipc, web-server, libs).
+- IEC 104 yığını: `iec104/` (protokol kütüphanesi) ve `iec104_station/`
+  (ürün verisi ve komutları). Firmware bu ikisiyle derlenir;
+  `Application/libiec104/iec104.c` (eski motor) derlemeden dışlanmıştır,
+  aynı dizindeki ayar, günlük ve yardımcı dosyalar kullanılmaya devam eder.
 - Driver, HAL ve BSP katmanları: `Application/bsp/`, `Drivers/` (vendor;
   elle düzenlenmez).
 - Başlangıç ve varsa üretilmiş kod: `Core/` (CubeMX; yalnız `USER CODE`

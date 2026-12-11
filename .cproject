@@ -65,6 +65,8 @@
 									<listOptionValue builtIn="false" value="../Application"/>
 									<listOptionValue builtIn="false" value="../Application/httpserver"/>
 									<listOptionValue builtIn="false" value="../Application/libiec104"/>
+									<listOptionValue builtIn="false" value="../iec104"/>
+									<listOptionValue builtIn="false" value="../iec104_station"/>
 									<listOptionValue builtIn="false" value="../Application/bsp"/>
 									<listOptionValue builtIn="false" value="../Application/libs"/>
 									<listOptionValue builtIn="false" value="../Application/shell"/>
@@ -105,9 +107,11 @@
 						</toolChain>
 					</folderInfo>
 					<sourceEntries>
-						<entry excluding="iec104_stack|iec104_modem|rf/test|web-server/test|libiec104/test|gsm/test|power_board/test|power_board/i2c_slave.c|libs/test|nvram/test|fault_log/test" flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="Application"/>
+						<entry excluding="iec104_stack|iec104_modem|rf/test|web-server/test|libiec104/test|libiec104/iec104.c|gsm/test|power_board/test|power_board/i2c_slave.c|libs/test|nvram/test|fault_log/test" flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="Application"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="Core"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="Drivers"/>
+						<entry excluding="iec104_port.c" flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="iec104"/>
+						<entry flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="iec104_station"/>
 						<entry excluding="arch/cpu/x86|test" flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="contiki-kernel"/>
 					</sourceEntries>
 				</configuration>
@@ -174,6 +178,8 @@
 									<listOptionValue builtIn="false" value="../Application"/>
 									<listOptionValue builtIn="false" value="../Application/httpserver"/>
 									<listOptionValue builtIn="false" value="../Application/libiec104"/>
+									<listOptionValue builtIn="false" value="../iec104"/>
+									<listOptionValue builtIn="false" value="../iec104_station"/>
 									<listOptionValue builtIn="false" value="../Application/bsp"/>
 									<listOptionValue builtIn="false" value="../Application/libs"/>
 									<listOptionValue builtIn="false" value="../Application/shell"/>
@@ -221,9 +227,11 @@
 						</toolChain>
 					</folderInfo>
 					<sourceEntries>
-						<entry excluding="iec104_stack|iec104_modem|rf/test|web-server/test|libiec104/test|gsm/test|power_board/test|power_board/i2c_slave.c|libs/test|nvram/test|fault_log/test" flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="Application"/>
+						<entry excluding="iec104_stack|iec104_modem|rf/test|web-server/test|libiec104/test|libiec104/iec104.c|gsm/test|power_board/test|power_board/i2c_slave.c|libs/test|nvram/test|fault_log/test" flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="Application"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="Core"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="Drivers"/>
+						<entry excluding="iec104_port.c" flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="iec104"/>
+						<entry flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="iec104_station"/>
 						<entry excluding="arch/cpu/x86|test" flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="contiki-kernel"/>
 					</sourceEntries>
 				</configuration>

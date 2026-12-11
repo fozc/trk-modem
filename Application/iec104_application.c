@@ -13,15 +13,13 @@
 #include "bsp.h"
 #include "contiki.h"
 #include "contiki_process.h"
-#include "breaker.h"
-#include "fault_log.h"
 #include "gsm_listener_process.h"
 #include "reboot.h"
 #include "iec104_replay.h"
 #include "sys/pt-sem.h"
 
-/* Uygulama katmani yayicilarini (GI grup 3/4 + replay) birbirine
- * serilestiren semafor; iec104_replay.c de kullanir. */
+/* Replay surecinin tuttugu semafor; iec104_replay.c kullanir. Ariza sorgusu surecleri kaldirildigi icin baska
+ * kullanicisi yoktur; replay, suren sorguyu iec104_event_ack_pending() ile bekler. */
 struct pt_sem iec104_tx_sem;
 
 /* C_RP_NA_1 reset zinciri: once ACT_CON hatta ciksin, sonra soket kapansin. */
@@ -36,19 +34,9 @@ void iec104_application_init(void)
 
 void iec104_application_event_handler(iec104_event_t evt)
 {
-    if(evt == IEC104_EVT_SEND_TEMP_FAULTS)
-    {
-        if (!process_is_running(&iec104_send_temporary_faults)) {
-            process_start(&iec104_send_temporary_faults, NULL);
-        }
-    }
-    else if(evt == IEC104_EVT_SEND_PERM_FAULTS)
-    {
-        if (!process_is_running(&iec104_send_permanent_faults)) {
-            process_start(&iec104_send_permanent_faults, NULL);
-        }
-    }
-    else if(evt == IEC104_EVT_REBOOT_REQUESTED)
+    /* Ariza kaydi sorgularini (QOI 23, 24) kutuphane yurutur (iec104_1.c run_interrogation); veriyi istasyon modulu
+     * verir. Bu yuzden IEC104_EVT_SEND_TEMP_FAULTS ve IEC104_EVT_SEND_PERM_FAULTS olaylari artik gelmez. */
+    if(evt == IEC104_EVT_REBOOT_REQUESTED)
     {
         /* C_RP_NA_1 (reset process, QRP=1) geldi: ACT_CON onayi TX
          * kuyruguna yazildi. Onay hatta ciksin, sonra soket kapansin,
@@ -70,12 +58,6 @@ void iec104_application_event_handler(iec104_event_t evt)
     }
     else if(evt == IEC104_EVT_SOCKET_CLOSED)
     {
-        if(process_is_running(&iec104_send_temporary_faults)){
-            process_exit(&iec104_send_temporary_faults);
-        }
-        if(process_is_running(&iec104_send_permanent_faults)){
-            process_exit(&iec104_send_permanent_faults);
-        }
         if(process_is_running(&iec104_replay_process)){
             process_exit(&iec104_replay_process);
         }
@@ -107,152 +89,6 @@ PROCESS_THREAD(iec104_reboot_process, ev, data)
     PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer));
 
     reboot_system();
-
-    PROCESS_END();
-}
-
-
-PROCESS(iec104_send_temporary_faults, "iec104_send_temporary_faults");
-PROCESS_THREAD(iec104_send_temporary_faults, ev, data)
-{
-    (void)data;
-
-    static struct etimer timer;
-    static uint8_t feeder_id;
-    static phase_id_t phase_id;
-    static iec104_fault_emit_state_t emit_state;
-
-    PROCESS_EXITHANDLER({
-        CSLOG("Finished sending temporary fault data for all feeders and phases. Exiting process.\r\n");
-        CSLOG("%s EXIT \r\n", PROCESS_CURRENT()->name);
-
-    });
-
-    PROCESS_BEGIN();
-
-    CSLOG("PROCESS %s START \r\n", PROCESS_CURRENT()->name);
-    etimer_set(&timer, 100);
-    feeder_id = 0;
-
-    PT_SEM_WAIT(&iec104_send_temporary_faults.pt, &iec104_tx_sem);
-
-    CSLOG("Starting to send temporary fault data for feeders and phases...\r\n");
-    while (!iec104_send_general_interrogation_con(QOI_GROUP_3, 0U))
-    {
-        PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer));
-        etimer_reset(&timer);
-    }
-
-    for(feeder_id = 0; (feeder_id < MAX_POWER_LINE_COUNT); feeder_id++)
-    {
-        const power_line_t *line = breaker_get_power_line_by_idx(feeder_id);
-        if (line == NULL || !line->iec104.in_use) {
-            continue;
-        }
-
-        for(phase_id = PHASE_L1; (phase_id < PHASE_MAX); phase_id++)
-        {
-            emit_state = (iec104_fault_emit_state_t){0};
-
-            while(!iec104_emit_feeder_temporary_faults(feeder_id, phase_id,
-                                                      COT_INTERROGATED_GROUP3,
-                                                      &emit_state))
-            {
-                /* STOPDT pauses this producer; socket close exits it. */
-                PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer));
-                etimer_reset(&timer);
-            }
-        }
-    }
-
-    while (!iec104_send_general_interrogation_term(QOI_GROUP_3, 0U))
-    {
-        PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer));
-        etimer_reset(&timer);
-    }
-
-    PT_SEM_SIGNAL(&process_pt, &iec104_tx_sem);
-
-    /* Sorgu beklerken DIN kaydinda takilip birakan replay, yeni olay veya
-     * STARTDT beklemeden kalan kayitlar icin yeniden baslatilir. STARTDT
-     * emniyet sayaci hala bekliyorsa erken tetiklenmez. */
-    if (!process_is_running(&iec104_replay_fallback_timer))
-    {
-        iec104_replay_link_established();
-        process_poll(&iec104_replay_fallback_timer);
-    }
-
-    PROCESS_END();
-}
-
-PROCESS(iec104_send_permanent_faults, "iec104_send_permanent_faults");
-PROCESS_THREAD(iec104_send_permanent_faults, ev, data)
-{
-    (void)data;
-
-    static struct etimer timer;
-    static uint8_t feeder_id;
-    static phase_id_t phase_id;
-    static iec104_fault_emit_state_t emit_state;
-
-    PROCESS_EXITHANDLER({
-        CSLOG("Finished sending permanent fault data for all feeders and phases. Exiting process.\r\n");
-        CSLOG("%s EXIT \r\n", PROCESS_CURRENT()->name);
-    });
-
-    PROCESS_BEGIN();
-
-    CSLOG("PROCESS %s START \r\n", PROCESS_CURRENT()->name);
-    etimer_set(&timer, 100);
-    feeder_id = 0;
-
-    PT_SEM_WAIT(&iec104_send_permanent_faults.pt, &iec104_tx_sem);
-
-    CSLOG("Starting to send permanent fault data for feeders and phases...\r\n");
-    while (!iec104_send_general_interrogation_con(QOI_GROUP_4, 0U))
-    {
-        PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer));
-        etimer_reset(&timer);
-    }
-
-    for(feeder_id = 0; (feeder_id < MAX_POWER_LINE_COUNT); feeder_id++)
-    {
-        const power_line_t *line = breaker_get_power_line_by_idx(feeder_id);
-        if (line == NULL || !line->iec104.in_use) {
-            continue;
-        }
-
-        for(phase_id = PHASE_L1; (phase_id < PHASE_MAX); phase_id++)
-        {
-            emit_state = (iec104_fault_emit_state_t){0};
-
-            while(!iec104_emit_feeder_permanent_faults(feeder_id, phase_id,
-                                                      COT_INTERROGATED_GROUP4,
-                                                      &emit_state))
-            {
-                /* STOPDT pauses this producer; socket close exits it. */
-                PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer));
-                etimer_reset(&timer);
-            }
-        }
-    }
-
-    while (!iec104_send_general_interrogation_term(QOI_GROUP_4, 0U))
-    {
-        PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer));
-        etimer_reset(&timer);
-    }
-
-    PT_SEM_SIGNAL(&process_pt, &iec104_tx_sem);
-
-    /* Sorgu beklerken DIN kaydinda takilip birakan replay, yeni olay veya
-     * STARTDT beklemeden kalan kayitlar icin yeniden baslatilir. STARTDT
-     * emniyet sayaci hala bekliyorsa erken tetiklenmez. */
-    if (!process_is_running(&iec104_replay_fallback_timer))
-    {
-        iec104_replay_link_established();
-        process_poll(&iec104_replay_fallback_timer);
-    }
 
     PROCESS_END();
 }

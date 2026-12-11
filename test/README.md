@@ -1909,10 +1909,15 @@ sınırlarını (Type 1/13/30/34/36/45) ve sonraki Type 36 nesnesinin
 255 bayt sınırına sığmadığını doğrular. Type 34 için kapasite hesabı,
 üretimde bu tipin desteklendiği anlamına gelmez.
 
-`iec104/test_iec104_fault_query_scenario.c` gerçek QOI 23/24 uygulama
-süreçlerini, protokolü ve Contiki scheduler'ı birlikte çalıştırır. K=1,
-reddedilen onay/bitiş, araya giren komutta OA korunması, eşzamanlı sorgu
-reddi, STOPDT sonrası devam ve soket kapanışında iptal sınanır.
+QOI 23/24 arıza sorgularını artık yeni kütüphane yürütür; ürün süreçleri
+ve onları sınayan `test_iec104_fault_query_scenario.c` kaldırılmıştır.
+Sorgu sırası, eşzamanlı sorgu reddi ve STOPDT sonrası devam
+`iec104/test_iec104_1_command.c` içinde, arıza verisi
+`iec104/test_iec104_station.c` içinde sınanır.
+`iec104/test_iec104_replay_after_group_query.c` gerçek replay sürecini,
+kalıcı olay günlüğünü ve `iec104_process.c` dosyasını yeni yığınla birlikte
+çalıştırır; K=1 ile süren sorgu boyunca replay'in bırakmadığını ve bekleyen
+kaydı sorgudan sonra gönderdiğini doğrular.
 ACK/delivery paketi K=1 altında arıza kaydını iki frame ile gönderir;
 yalnız ikinci frame onaylandıktan sonra kalıcı unsent sayısının düştüğünü
 ve yeniden başlangıçta bu durumun korunduğunu doğrular. Taşıma ikinci
@@ -1959,7 +1964,7 @@ Protokol ve golden paketleri `test/` dizininden şu komutlarla
 
 ```text
 ceedling test:test_iec104_protocol_scenario
-ceedling test:test_iec104_fault_query_scenario
+ceedling test:test_iec104_replay_after_group_query
 ceedling test:test_iec104_golden_vectors
 ```
 

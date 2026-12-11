@@ -5,14 +5,14 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Grup 3/4 sorgusu yuzunden DIN kaydinda birakan replay'in, sorgu bitince
- * yeni olay veya STARTDT beklemeden kalan kayitlari gonderdigini dogrular.
- * Sureler host testinin sanal saatine aittir.
+ * Gercek replay sureci, kalici olay gunlugu ve urun sureci (iec104_process.c) yeni IEC 104 yiginiyla birlikte
+ * calisir. Ariza kaydi sorgusu (QOI 23, 24) surerken replay'in hata saymadan bekledigini ve sorgu bitince yeni olay
+ * veya STARTDT beklemeden kalan kayitlari gonderdigini dogrular. Sureler host testinin sanal saatine aittir.
  */
 
 #include "unity.h"
 #include "stm32u3xx_hal.h"
-#include "iec104.h"
+#include "iec104_station.h"
 #include "iec104_replay.h"
 #include "iec104_event_log.h"
 #include "iec104_application.h"
@@ -46,7 +46,11 @@ TEST_SOURCE_FILE("spi_flash_log.c")
 TEST_SOURCE_FILE("crc32.c")
 TEST_SOURCE_FILE("cp56time2a.c")
 TEST_SOURCE_FILE("xprintf.c")
-TEST_SOURCE_FILE("iec104.c")
+TEST_SOURCE_FILE("iec104_1.c")
+TEST_SOURCE_FILE("iec104_session.c")
+TEST_SOURCE_FILE("iec104_frame.c")
+TEST_SOURCE_FILE("iec104_asdu_builder.c")
+TEST_SOURCE_FILE("iec104_station.c")
 TEST_SOURCE_FILE("iec104_config.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("iec104_replay.c")
@@ -70,6 +74,8 @@ static uint16_t        gsm_length;
 static uint32_t        alarm_event_count;
 static uint32_t        din_event_count;
 static uint32_t        query_term_count;
+static uint16_t        sent_i_frame_count;     /* Istasyonun gonderdigi I cerceveleri: sonraki N(R). */
+static uint16_t        received_i_frame_count; /* Istasyona verilen I cerceveleri: sonraki N(S). */
 
 clock_time_t clock_time(void)
 {
@@ -79,6 +85,12 @@ clock_time_t clock_time(void)
 uint32_t HAL_GetTick(void);
 uint32_t HAL_GetTick(void)
 {
+    return now;
+}
+
+static uint32_t get_tick(int call_count)
+{
+    (void)call_count;
     return now;
 }
 
@@ -98,6 +110,8 @@ static void parse_frames(void)
         const size_t   frame_len = (size_t)frame[1] + 2U;
         if ((frame_len >= DATA_START_IDX) && (0U == (frame[2] & 1U)))
         {
+            sent_i_frame_count++;
+
             const uint8_t type = frame[6];
             const uint8_t cot  = frame[8] & 0x3FU;
             if ((M_SP_TB_1 == type) && (COT_SPONTANEOUS == cot))
@@ -146,6 +160,8 @@ static void advance(clock_time_t ticks)
     {
         if (0 == process_run())
         {
+            /* Urunde iec104_process 100 tick'te bir libiec104_poll() cagirir; bekleyen kayit ve sorgu orada ilerler. */
+            libiec104_poll();
             drain_tx();
             return;
         }
@@ -166,12 +182,13 @@ static void acknowledge(uint16_t nr)
 
 static void query_group(uint8_t qoi)
 {
-    const uint16_t ns = iec104_get_receive_sn();
-    const uint16_t nr = iec104_get_send_sn();
+    const uint16_t ns = received_i_frame_count;
+    const uint16_t nr = sent_i_frame_count;
     const uint8_t frame[] = {0x68U, 14U,
         (uint8_t)(ns << 1U), (uint8_t)(ns >> 7U),
         (uint8_t)(nr << 1U), (uint8_t)(nr >> 7U),
         100U, 1U, 6U, 0U, 1U, 0U, 0U, 0U, 0U, qoi};
+    received_i_frame_count++;
     iec104_data_received(frame, sizeof(frame));
     libiec104_poll();
 }
@@ -181,9 +198,26 @@ static void start_link(void)
     const uint8_t frame[6] = {0x68U, 4U, 7U, 0U, 0U, 0U};
     iec104_data_received(frame, sizeof(frame));
     libiec104_poll();
-    iec104_tx_process();
-    acknowledge(iec104_get_send_sn());
+    drain_tx();
+    libiec104_poll();
+    drain_tx();
+    acknowledge(sent_i_frame_count);
     gsm_length = 0U;
+}
+
+/* Yigini verilen k penceresiyle baslatir ve aktarimi acar; yeni baglantida sira sayaclari sifirdan baslar. */
+static void connect(uint8_t k_max)
+{
+    config.k_max           = k_max;
+    sent_i_frame_count     = 0U;
+    received_i_frame_count = 0U;
+    process_init();
+    process_start(&etimer_process, NULL);
+    iec104_application_init();
+    tx_reset();
+    iec104_init(&(iec104_io_t){.send = iec104_send,
+                               .on_event = iec104_application_event_handler}, &config);
+    start_link();
 }
 
 void setUp(void)
@@ -205,18 +239,13 @@ void setUp(void)
     nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
     breaker_get_power_line_by_idx_StubWithCallback(get_line);
     breaker_get_active_powerline_count_IgnoreAndReturn(0U);
+    bsp_get_tick_StubWithCallback(get_tick);
     gsm_get_tx_state_IgnoreAndReturn(GSM_TX_READY);
     gsm_send_to_socket_StubWithCallback(submit_gsm);
     gsm_socket_get_stats_IgnoreAndReturn(NULL);
     gsm_listener_socket_event_handler_Ignore();
     iec104_elog_disconnected_Ignore();
-    process_init();
-    process_start(&etimer_process, NULL);
-    iec104_application_init();
-    tx_reset();
-    iec104_init(&(iec104_io_t){.send = iec104_send,
-                               .on_event = iec104_application_event_handler}, &config);
-    start_link();
+    connect(12U);
 }
 
 void tearDown(void)
@@ -225,8 +254,8 @@ void tearDown(void)
     iec104_reset();
 }
 
-/* Replay DIN kaydindayken gelen sorgu replay'i biraktirir; sorgu bitince
- * bekleyen DIN kaydi baska tetik olmadan gonderilmelidir. */
+/* Replay DIN kaydindayken gelen sorgu DIN gonderimini bekletir; replay bu surede hata saymaz ve sorgu bitince
+ * bekleyen DIN kaydi baska tetik olmadan gonderilir. */
 static void check_din_record_is_sent_after_query(uint8_t qoi)
 {
     const iec104_din_record_t   din   = {.channel = 2U, .active = 1U,
@@ -241,12 +270,13 @@ static void check_din_record_is_sent_after_query(uint8_t qoi)
     advance(REPLAY_START_TICKS);
     TEST_ASSERT_TRUE(process_is_running(&iec104_replay_process));
     TEST_ASSERT_EQUAL_UINT32(1U, alarm_event_count);
-    acknowledge(iec104_get_send_sn());
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
 
     query_group(qoi);
 
-    /* Replay DIN kaydini gonderemez; biraktiginda sorgu yanitlanir. */
+    /* Sorgu surerken DIN kaydi gonderilmez. Onay gelmedigi icin k=1 ile sorgu ACT_CON'dan sonra pencerede bekler;
+     * bu sure REPLAY_MAX_CONSEC_FAIL (150) denemeden uzundur ve replay yine de birakmamalidir. */
     for (uint32_t step = 0U; (step < GIVE_UP_STEP_LIMIT) && (query_term_count == 0U); step++)
     {
         TEST_ASSERT_EQUAL_UINT32(0U, din_event_count);
@@ -257,7 +287,7 @@ static void check_din_record_is_sent_after_query(uint8_t qoi)
     for (uint32_t step = 0U; step < SETTLE_STEP_COUNT; step++)
     {
         advance(STEP_TICKS);
-        acknowledge(iec104_get_send_sn());
+        acknowledge(sent_i_frame_count);
     }
 
     TEST_ASSERT_EQUAL_UINT32(1U, query_term_count);
@@ -278,7 +308,7 @@ void test_early_group3_query_does_not_start_replay_before_startdt_delay(void)
     for (uint32_t step = 0U; step < SETTLE_STEP_COUNT; step++)
     {
         advance(STEP_TICKS);
-        acknowledge(iec104_get_send_sn());
+        acknowledge(sent_i_frame_count);
     }
 
     TEST_ASSERT_EQUAL_UINT32(1U, query_term_count);
@@ -286,7 +316,7 @@ void test_early_group3_query_does_not_start_replay_before_startdt_delay(void)
 
     /* Emniyet suresi dolunca replay kendiliginden baslar. */
     advance(REPLAY_START_TICKS);
-    acknowledge(iec104_get_send_sn());
+    acknowledge(sent_i_frame_count);
 
     TEST_ASSERT_EQUAL_UINT32(1U, alarm_event_count);
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
@@ -300,6 +330,16 @@ void test_pending_din_record_is_sent_after_group3_query(void)
 void test_pending_din_record_is_sent_after_group4_query(void)
 {
     check_din_record_is_sent_after_query((uint8_t)QOI_GROUP_4);
+}
+
+/* k=1: sorgu her cercevede onay bekler ve replay 150'den fazla kez reddedilir; replay hata saymadan beklemeli ve
+ * sorgu bitince DIN kaydini gondermelidir (iec104_event_ack_pending(): gonderim kapisi kapaliyken true). */
+void test_pending_din_record_is_sent_after_query_with_window_one(void)
+{
+    tearDown();
+    connect(1U);
+
+    check_din_record_is_sent_after_query((uint8_t)QOI_GROUP_3);
 }
 
 /*** end of file ***/
