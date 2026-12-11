@@ -23,12 +23,9 @@ flowchart LR
     APCI -->|Geçerli I| ASDU[iec104_frame_parse_asdu_header]
     APCI -->|Geçerli S veya U| SESSION[iec104_session_handle_apci]
     ASDU -->|Geçerli başlık| SESSION
-    SESSION -->|Kabul edilen C_IC_NA_1| OBJECT[iec104_asdu_parse_interrogation]
-    SESSION -->|Kabul edilen C_SC_NA_1| COMMAND[iec104_asdu_parse_single_command]
-    OBJECT --> RESULT[APDU sonucu]
-    COMMAND --> RESULT
-    SESSION -->|Kabul edilen diğer I tipleri| RESULT
+    SESSION -->|Kabul edilen I çerçevesi| RESULT[APDU sonucu: başlık ve asdu_type]
     RESULT --> CONTROL[iec104_control_process]
+    CONTROL -->|Tipe göre gövde| PARSE[iec104_asdu_parse_*]
     CONTROL -->|Sorgu isteği| APP[Üst uygulama katmanı]
     CONTROL -->|Tek komut| EXEC[iec104_execute_single_command]
     CONTROL -->|Ret veya komut yanıtı| BUILD
@@ -45,11 +42,11 @@ flowchart LR
 
 | Blok | Sorumluluk | Sahip olduğu veri |
 |---|---|---|
-| [RTU alım girişi](iec104_rx.c) | TCP parçalarını birleştirip APDU sınırını bulur (`receive_frame`). Çağrı başına en fazla bir APDU'yu APCI, oturum ve tip adımlarından geçirir ve alım sonucunu döndürür. | Çağıranın `iec104_rx_t` nesnesindeki APDU tamponu ve alım durumu, oturum nesnesi. |
+| [RTU alım girişi](iec104_rx.c) | TCP parçalarını birleştirip APDU sınırını bulur (`receive_frame`). Çağrı başına en fazla bir APDU'yu APCI, ASDU başlığı ve oturum adımlarından geçirir; alım sonucunda başlığı ve `asdu_type` değerini döndürür. Gövdeyi çözmez. | Çağıranın `iec104_rx_t` nesnesindeki APDU tamponu ve alım durumu, oturum nesnesi. |
 | [Çerçeve](iec104_frame.c) | APDU tel sabitlerini, üç baytlık IOA okumasını ve CP56Time2a çözme, doğrulama ve yazma işlevlerini tanımlar; takvim kuralı tek yerdedir. I, S ve U biçimlerini doğrular, sıra alanlarını veya komutu çözer. I çerçevesindeki ASDU başlığını çözer ve gövdeyi işaret eder. Verilen başlık alanlarını ve gövdeyi yanıt ASDU'su olarak kodlar (`iec104_frame_build_asdu`). | APCI ve başlık sonucu çağırana döner. Gövde RX tamponunda kalır. Kodlanan ASDU çağıranın tamponuna yazılır. |
 | [Oturum](iec104_session.c) | Veri aktarım durumunu, sıra numaralarını, bekleyen yanıtları ve zaman aşımını yönetir. Gönderilemeyen komut yanıtını tek yanıt yuvasında tutar. | Oturum durumu, tek yanıt yuvası (en fazla 249 bayt) ve uygulamanın ayırdığı gönderim zamanı dizisi. |
-| [Komut nesneleri](iec104_asdu_command.c) | Komut Type ID listesini ve oturumdan önceki komut başlığı denetimini tutar. `C_IC_NA_1` için IOA ve QOI, `C_SC_NA_1` için IOA ve SCO, `C_TS_TA_1` için IOA, `C_CS_NA_1` için IOA ve CP56Time2a, `C_RP_NA_1` için IOA ve QRP alanlarını çözer. | Sonuçlar değer olarak çağırana döner. |
-| [Kontrol](iec104_control.c) | Alım sonucundaki komutta ret sırasını (3.1) uygular, genel ve grup sorgusunu yürütür (3.10). İlk `switch` her tipin ret alanlarını (gövde durumu, genel adres izni) doldurur, ortak zincir tek yerde kalır, ikinci `switch` denetimden geçen komutu tipine göre işler. Yeni komut tipi iki `switch`'e birer `case` ekler; IOA'sını uygulamaya soran bir tip ayrıca `is_ioa_supported()` içine `case` ekler (varsayılan `true`, yani yalnız çözücünün `INVALID_IOA` sonucu denetlenir). Tip ayrımı alım sonucundaki `asdu_type` (Type ID) ile yapılır. Tek komutta QU, SBO ve uygulama çağrısı adımlarını yürütür, yanıtı kodlayıp oturuma verir (3.5). Kabul edilen `STOPDT_ACT` ile SBO seçimlerini temizler. `C_IC_NA_1` için yalnız ortak denetimleri yapar ve sorgu isteğini uygulamaya verir. `C_TS_TA_1` için ortak denetimlerden sonra isteğin kopyasını olumlu `ACT_CON` olarak gönderir (3.7). | İstasyon adresi, SBO ayarı ve IOA'ya göre tutulan iki yerlik SBO seçim tablosu. IOA'nın neye karşılık geldiğini bilmez. |
+| [Komut nesneleri](iec104_asdu_command.c) | Komut Type ID listesini ve oturumdan önceki komut başlığı denetimini tutar. Çözücüleri kontrol katmanı çağırır. `C_IC_NA_1` için IOA ve QOI, `C_SC_NA_1` için IOA ve SCO, `C_TS_TA_1` için IOA, `C_CS_NA_1` için IOA ve CP56Time2a, `C_RP_NA_1` için IOA ve QRP alanlarını çözer. | Sonuçlar değer olarak çağırana döner. |
+| [Kontrol](iec104_control.c) | Alım sonucundaki komutta ret sırasını (3.1) uygular, genel ve grup sorgusunu yürütür (3.10). Akış tek işlevde yukarıdan aşağı okunur: ilk `switch` gövdeyi tipine göre çözer ve ret alanlarını (gövde durumu, genel adres izni) doldurur, ortak zincir tek yerde kalır, ikinci `switch` denetimden geçen komutu `handle_*` işlevine verir. Yeni komut tipi iki `switch`'e birer `case` ekler. IOA'sını uygulamaya soran tip bu sorguyu kendi işleyicisinin ilk adımında yapar; zincirin son adımı IOA olduğu için sıra korunur. Tip ayrımı alım sonucundaki `asdu_type` (Type ID) ile yapılır. Tek komutta QU, SBO ve uygulama çağrısı adımlarını yürütür, yanıtı kodlayıp oturuma verir (3.5). Kabul edilen `STOPDT_ACT` ile SBO seçimlerini temizler. `C_IC_NA_1` için ortak denetimlerden sonra QOI desteğini porta sorar ve sorgunun sırasını (`ACT_CON`, veri, `ACT_TERM`) kendisi yürütür; veriyi uygulama portu sağlar (3.10). `C_TS_TA_1` için ortak denetimlerden sonra isteğin kopyasını olumlu `ACT_CON` olarak gönderir (3.7). | İstasyon adresi, SBO ayarı ve IOA'ya göre tutulan iki yerlik SBO seçim tablosu. IOA'nın neye karşılık geldiğini bilmez. |
 | [Tek nokta bilgisi](iec104_asdu_single_point.c) | `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kaliteyi; zamanlı tip için CP56Time2a etiketini çözer ve aynı alanlardan ASDU kodlar (3.6). CP56Time2a işlevleri çerçeve modülünden kullanılır. | Çözülen noktalar çağıranın dizisine, kodlanan ASDU çağıranın tamponuna yazılır. |
 | [Port](iec104_port.h) | TX'i, açılıştan beri geçen süreyi (`iec104_get_uptime_ms`), RTC tarih-saatini (`iec104_get_clock`), tek komutları ve saat ayarını (`iec104_set_clock`) platforma bağlar. Tek komut IOA'sının röle, dijital çıkış veya başka bir işlem olduğuna uygulama karar verir. Alınan TCP baytlarını uygulama doğrudan `iec104_rx_process()` işlevine verir. | Platform tamponları ve saat kaynağı uygulamaya aittir. |
 
@@ -64,6 +61,39 @@ for (size_t offset = 0U; (offset < length) && (session.state != IEC104_SESSION_C
     offset += result.consumed;
 }
 ```
+
+### 1.1 Eski koddan yeni karşılıklara
+
+Eski kütüphanedeki (`Application/libiec104/iec104.c`) işlevlerin yeni kütüphanedeki karşılıkları aşağıdadır. "Karşılığı yok" satırları ürün adaptörüne veya sonraki adımlara kalan işlerdir.
+
+| Eski | Yeni | Not |
+|---|---|---|
+| `iec104_data_received`, `iec104_process_package` | `iec104_rx_process()` | Çağrı başına bir APDU; `data + consumed` ile devam edilir. |
+| `is_valid_frame_header` | `iec104_frame_parse_asdu_header()`, `iec104_asdu_validate_command_header()` | Yapısal hata oturum kabulünden önce bağlantıyı kapatır. |
+| `iec104_is_i_format`, `iec104_is_s_format`, `iec104_is_u_format` | `iec104_frame_parse_apci()` sonucundaki `format` | |
+| `iec104_process_s_frame`, `on_ack_received`, `iec104_process_u_frame` | `iec104_session_handle_apci()` | Sıra, onay ve U komutları oturumda. |
+| `iec104_process_i_frame` içindeki tip listeleri ve `switch` | `iec104_control_process()` Adım 3-5 | `supported_command_types`, `get_type_id_length` ve IOA=0 listesi tek işlevde. |
+| `is_command_asdu` ve tek nesne, `C_TS_TA_1` boy ve SQ denetimleri | `iec104_asdu_validate_command_header()` | Oturum kabulünden önce RX içinde çalışır; hata bağlantıyı kapatır, sıra ilerlemez. |
+| `handle_relay_command` | `handle_single_command()` (static) | Röle kararı `iec104_execute_single_command()` portunda. |
+| `iec104_c_cs_na_1_command_handler` | `handle_clock_sync()` (static) | Saat `iec104_set_clock()` portunda. |
+| `iec104_c_rp_na_1_command_handler` | `handle_reset_process()` (static) | Sonuç `RESET_REQUEST`; reboot uygulamada (3.9). |
+| `iec104_interrogation_handler`, `poll_interrogation` | `start_interrogation()` (static), `iec104_control_poll()` | Veri `iec104_build_interrogation_asdu()` portundan (3.10). |
+| `iec104_send_negative_ack` | `send_reply()` (static, kontrol) | COT ve P/N parametredir. |
+| `send_command_reply`, `poll_command_reply` | `iec104_session_send_reply()` ve yanıt yuvası | 5.1 |
+| `make_asdu_header` | `iec104_frame_build_asdu()` | OA ve CA çağıran tarafından verilir; global okunmaz. |
+| `make_iframe_control` | `send_i_frame()` (static, oturum) | |
+| `iec104_ioa_3byte_to_uint32` | `iec104_frame_read_ioa()`, `iec104_frame_write_ioa()` | |
+| `cp56time2a_*` | `iec104_frame_parse_cp56time2a()`, `iec104_frame_is_cp56time2a_valid()`, `iec104_frame_write_cp56time2a()` | |
+| `make_siq` | `iec104_asdu_build_single_points()` içinde | |
+| `close_protocol_session`, `iec104_get_close_reason` | `iec104_session_close()`, `session.close_reason` | |
+| `iec104_tick` (1 s), `libiec104_poll` zamanlayıcıları | `iec104_session_poll()` | Süreler milisaniye; t1 turda bir kez (6). |
+| `iec104_send_test_frame` | `send_testfr_act_if_idle()` (static, oturum) | |
+| `iec104_set_sbo_state`, `iec104_get_sbo_state` | `iec104_control_set_sbo()`, `control.config.is_sbo_active` | |
+| `iec104_set_common_address` | `iec104_control_config_t.station_address` | Bağlantılar arasında `iec104_control_init()` ile verilir. |
+| `iec104_is_link_active` | `session.state == IEC104_SESSION_STARTED` | Adaptör eski adı korumalıdır; dışarıda çağıranlar vardır. |
+| `notify_event` | Karşılığı yok | Kütüphane sonucu döndürür. `LINK_ACTIVATED` ve soket kapatma gibi olayları adaptör oturum durumundan türetir. |
+| `make_diq`, `M_ME_TF_1` ve arıza kaydı gönderimleri, `iec104_send_end_of_initialization`, periyodik yayın | Karşılığı yok | Kodlayıcılar ve adaptör sonraki adımlarda. |
+| `iec104_emit_event_record_tracked` (onaya bağlı teslim) | Karşılığı yok | Oturumda yalnız `oldest_unacked_sequence` var; teslim bildirimi ayrıca tasarlanacak. |
 
 ## 2. TCP alım bloğu
 
@@ -198,7 +228,7 @@ Yanıt, istek başlığının kopyasından kodlanır. Çağıran `cause`, `is_ne
 
 ```mermaid
 sequenceDiagram
-    participant C as Çağıran kod
+    participant C as Alım ve kontrol
     participant O as Oturum
     participant D as İstasyon sorgusu çözücüsü
     C->>O: iec104_session_handle_apci
@@ -285,10 +315,11 @@ flowchart TD
     STOP -->|Hayır| KIND{asdu_type NONE mı?}
     KIND -->|Evet| IGNORE[IGNORED, tek komut portu çağrılmaz]
     KIND -->|Hayır| ORDER[Ret sırası: 44, 46, 44, 45, T/PN, 47]
-    ORDER -->|IOA adımı| SUP[iec104_is_single_command_supported]
     ORDER -->|Ret| NEG[Olumsuz yanıt]
     ORDER -->|C_IC_NA_1| REQ[Sorgu: 3.10]
-    ORDER -->|C_SC_NA_1| QU{QU 0 veya 3 ve ayrılmış bit 0 mı?}
+    ORDER -->|C_SC_NA_1| SUP{iec104_is_single_command_supported}
+    SUP -->|Hayır| NIOA[COT=47, P/N=1]
+    SUP -->|Evet| QU{QU 0 veya 3 ve ayrılmış bit 0 mı?}
     QU -->|Hayır| NCON[Olumsuz ACT_CON]
     QU -->|Evet| SE{Select mi?}
     SE -->|Evet, SBO kapalı| NCON
@@ -696,3 +727,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.23 | `C_RP_NA_1` eklendi (3.9): `iec104_asdu_parse_reset_process()`, alım sonucunda `reset_process` üyesi, kontrolde `reset_ioa` ayarı ve `RESET_REQUEST` sonucu. Reset, uygulama çağrı sırasıyla olumlu `ACT_CON` TX'e kabul edildikten sonra başlatılır. `IEC104_IOA_MAX` ortak sabite taşındı. Reset beklerken `iec104_session_send_reply()` işlevinin başka yoldan çağrılmaması entegrasyon kuralıdır. |
 | 2026-12-11 | 0.24 | Çalışma anında SBO ayarı için `iec104_control_set_sbo()` eklendi (3.5). Çağrı komutları işleyen bağlamdan yapılır; entegrasyonda bekleyen yapılandırma akışına bağlanır (7). |
 | 2026-12-11 | 0.25 | Genel ve grup sorgusu (3.10): sıra kütüphanede (`CONFIRM`, `DATA`, `TERMINATE`), veri `iec104_build_interrogation_asdu()` portundan. QOI değerleri `iec104_frame_qoi_t` ile tanımlandı; sorgu `index`'i `size_t` ve taşmada olumsuz `ACT_TERM`; grup desteğine `iec104_is_interrogation_supported()` karar verir. `INTERROGATION_REQUEST` yerine `INTERROGATION_STARTED`; `iec104_control_poll()` ve `iec104_control_is_interrogation_active()` eklendi. `STOPDT_ACT` ve SBO değişikliği yalnız seçimleri temizler. |
+| 2026-12-11 | 0.26 | Alım sonucu gövdeyi taşımaz; kontrol gövdeyi tipine göre çözer, `is_ioa_supported()` kalktı, tek komutun IOA sorgusu `handle_single_command()` ilk adımı oldu, `C_CS_NA_1` ve `C_RP_NA_1` gövdeleri `handle_*` işlevlerine taşındı. `iec104_frame_write_ioa()` çekirdeğe alındı. Eski koddan yeni karşılıklara tablosu (1.1) eklendi. |

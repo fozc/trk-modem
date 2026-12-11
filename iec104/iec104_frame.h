@@ -327,6 +327,18 @@ static inline uint32_t iec104_frame_read_ioa(const uint8_t *bytes)
     return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U) | ((uint32_t)bytes[2] << 16U);
 }
 
+/**
+ * @brief Bilgi nesnesi adresini (IOA) uc bayta, dusuk anlamli bayt once yazar.
+ * @param[out] bytes En az IEC104_IOA_LEN bayt yazilabilir hedef.
+ * @param[in]  ioa   Yazilacak IOA; 24 bitin ustundeki bitler atilir.
+ */
+static inline void iec104_frame_write_ioa(uint8_t *bytes, uint32_t ioa)
+{
+    bytes[0] = (uint8_t)(ioa & 0xFFU);
+    bytes[1] = (uint8_t)((ioa >> 8U) & 0xFFU);
+    bytes[2] = (uint8_t)((ioa >> 16U) & 0xFFU);
+}
+
 #endif /* IEC104_FRAME_H */
 
 /*** end of file ***/

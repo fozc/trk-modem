@@ -145,6 +145,8 @@ bool iec104_control_is_interrogation_active(const iec104_control_t *control);
  * @param[in,out] control Basariyla init edilmis kontrol nesnesi.
  * @param[in,out] session Sonucu ureten oturum. Yanitlar iec104_session_send_reply() ile gonderilir.
  * @param[in] received Ayni oturumun iec104_rx_process() sonucu. Govde RX tamponunu gosterir.
+ * @pre Ayni rx ile bir sonraki iec104_rx_process() cagrisindan once cagrilir; komut govdesi bu cagrida RX
+ *      tamponundan cozulur.
  * @return IGNORED: islenecek komut yok. REPLIED: yanit TX'e verildi veya yuvaya alindi.
  *         REPLY_FAILED: yanit gonderilemedi. INTERROGATION_STARTED: sorgu kabul edildi, kutuphane yurutuyor;
  *         ACT_CON'un TX'e ulastigini gostermez.

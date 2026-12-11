@@ -5,13 +5,14 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * TCP baytlarindan APDU toplar ve APDU'yu APCI, oturum ve komut cozumleme adimlarindan sirayla gecirir.
+ * TCP baytlarindan APDU toplar ve APDU'yu APCI, ASDU basligi ve oturum adimlarindan sirayla gecirir.
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
 
 #include "iec104_rx.h"
 
+#include "iec104_asdu_command.h"
 #include "console_logger_config.h"
 
 #include <string.h>
@@ -218,49 +219,10 @@ iec104_rx_result_t iec104_rx_process(iec104_rx_t *rx, iec104_session_t *session,
         return result;
     }
 
-    /* Adim 5: Bu satirdan sonra ASDU hatalari kabul edilmis I cercevesinin sirasini degistirmez.
-     * Type ID bayti enum'a dogrudan atanir; enum 0..256 araligini tasir, listede olmayan tip (0 dahil) default'a
-     * duser. */
+    /* Adim 5: Bu satirdan sonra ASDU hatalari kabul edilmis I cercevesinin sirasini degistirmez. Govde
+     * iec104_control_process() icinde cozulur. Type ID bayti enum'a dogrudan atanir; enum 0..256 araligini
+     * tasir, listede olmayan tip (0 dahil) kontrolde COT=44 alir. */
     result.asdu_type = (iec104_asdu_type_t)result.asdu_header.type_id;
-
-    switch (result.asdu_type)
-    {
-        case IEC104_ASDU_TYPE_C_SC_NA_1:
-        {
-            result.asdu.single_command = iec104_asdu_parse_single_command(&result.asdu_header);
-        }
-        break;
-
-        case IEC104_ASDU_TYPE_C_IC_NA_1:
-        {
-            result.asdu.interrogation = iec104_asdu_parse_interrogation(&result.asdu_header);
-        }
-        break;
-
-        case IEC104_ASDU_TYPE_C_TS_TA_1:
-        {
-            result.asdu.test_command = iec104_asdu_parse_test_command(&result.asdu_header);
-        }
-        break;
-
-        case IEC104_ASDU_TYPE_C_CS_NA_1:
-        {
-            result.asdu.clock_sync = iec104_asdu_parse_clock_sync(&result.asdu_header);
-        }
-        break;
-
-        case IEC104_ASDU_TYPE_C_RP_NA_1:
-        {
-            result.asdu.reset_process = iec104_asdu_parse_reset_process(&result.asdu_header);
-        }
-        break;
-
-        default:
-        {
-            CSLOG_WARN("IEC104 RX: ASDU tipi desteklenmiyor, tip=%u\r\n", (unsigned int)result.asdu_header.type_id);
-        }
-        break;
-    }
 
     return result;
 }

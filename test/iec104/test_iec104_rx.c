@@ -330,11 +330,12 @@ void test_process_fragment_and_two_commands_from_same_tcp_chunk(void)
     TEST_ASSERT_EQUAL_HEX16(0x1234U, result.asdu_header.common_address);
     TEST_ASSERT_EQUAL_PTR(&rx.buffer[12], result.asdu_header.payload);
     TEST_ASSERT_EQUAL_UINT(4U, result.asdu_header.payload_len);
-    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, result.asdu.single_command.status);
-    TEST_ASSERT_EQUAL_HEX32(0x123456U, result.asdu.single_command.ioa);
-    TEST_ASSERT_TRUE(result.asdu.single_command.value);
-    TEST_ASSERT_TRUE(result.asdu.single_command.is_select);
-    TEST_ASSERT_TRUE(result.asdu.single_command.is_reserved_set);
+    iec104_asdu_single_command_result_t command = iec104_asdu_parse_single_command(&result.asdu_header);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, command.status);
+    TEST_ASSERT_EQUAL_HEX32(0x123456U, command.ioa);
+    TEST_ASSERT_TRUE(command.value);
+    TEST_ASSERT_TRUE(command.is_select);
+    TEST_ASSERT_TRUE(command.is_reserved_set);
     TEST_ASSERT_EQUAL_UINT(1U, tx_count);
 
     size_t consumed = result.consumed;
@@ -342,13 +343,14 @@ void test_process_fragment_and_two_commands_from_same_tcp_chunk(void)
     TEST_ASSERT_EQUAL_UINT(16U, result.consumed);
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
     TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_SC_NA_1, result.asdu_type);
-    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, result.asdu.single_command.status);
     TEST_ASSERT_TRUE(result.asdu_header.is_sequence);
-    TEST_ASSERT_EQUAL_UINT32(120U, result.asdu.single_command.ioa);
-    TEST_ASSERT_FALSE(result.asdu.single_command.value);
-    TEST_ASSERT_FALSE(result.asdu.single_command.is_select);
-    TEST_ASSERT_FALSE(result.asdu.single_command.is_reserved_set);
-    TEST_ASSERT_EQUAL_UINT8(31U, result.asdu.single_command.qualifier);
+    command = iec104_asdu_parse_single_command(&result.asdu_header);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, command.status);
+    TEST_ASSERT_EQUAL_UINT32(120U, command.ioa);
+    TEST_ASSERT_FALSE(command.value);
+    TEST_ASSERT_FALSE(command.is_select);
+    TEST_ASSERT_FALSE(command.is_reserved_set);
+    TEST_ASSERT_EQUAL_UINT8(31U, command.qualifier);
     TEST_ASSERT_EQUAL_UINT16(2U, session.receive_sequence);
     TEST_ASSERT_EQUAL_UINT(2U, tx_count);
 }
@@ -391,10 +393,10 @@ void test_process_invalid_command_header_closes_before_following_frame(void)
 }
 
 /**
- * @brief Bilinmeyen tip ve govde boyu hatasi tip katmanina bildirilir.
+ * @brief Bilinmeyen tip ve kisa govdeli komut oturumu kapatmadan kontrol katmanina verilir.
  * On kosul: Her iki APDU da gecerli kontrol alanina ve ASDU basligina sahip.
  * Yontem:   Bilinmeyen tip ve SCO'su eksik C_SC_NA_1 gonder.
- * Beklenen: Siralar ilerler, ret ayrintisi doner ve oturum acik kalir.
+ * Beklenen: Siralar ilerler, tip ve kisa govde cagirana doner (ret kontrolde verilir), oturum acik kalir.
  * Kaynak:   Eski COT=44 uyumluluk karari.
  */
 void test_process_reports_asdu_rejections_without_closing(void)
@@ -415,16 +417,16 @@ void test_process_reports_asdu_rejections_without_closing(void)
     result = iec104_rx_process(&rx, &session, short_command, sizeof(short_command));
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
     TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_SC_NA_1, result.asdu_type);
-    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_INVALID_LENGTH, result.asdu.single_command.status);
+    TEST_ASSERT_EQUAL_UINT(3U, result.asdu_header.payload_len);
     TEST_ASSERT_EQUAL(IEC104_SESSION_STARTED, session.state);
     TEST_ASSERT_EQUAL_UINT16(2U, session.receive_sequence);
 }
 
 /**
- * @brief C_IC_NA_1 APCI kabulunden sonra mevcut sorgu cozumleyicisine gider.
+ * @brief C_IC_NA_1 APCI kabulunden sonra basligi ve govdesiyle cagirana doner.
  * On kosul: Aktarim acik.
  * Yontem:   SQ=1, IOA=0 ve QOI=20 olan tek nesneli sorgu ver.
- * Beklenen: INTERROGATION sonucu ve sorgu alanlari cagirana doner.
+ * Beklenen: asdu_type C_IC_NA_1; basliktaki govde sorgu cozucusuyle IOA=0 ve QOI=20 verir.
  * Kaynak:   Istasyon sorgusu cozumleyicisinin sozlesmesi.
  */
 void test_process_dispatches_interrogation_after_session_acceptance(void)
@@ -440,9 +442,10 @@ void test_process_dispatches_interrogation_after_session_acceptance(void)
     TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, result.session_result);
     TEST_ASSERT_EQUAL(IEC104_ASDU_TYPE_C_IC_NA_1, result.asdu_type);
     TEST_ASSERT_TRUE(result.asdu_header.is_sequence);
-    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, result.asdu.interrogation.status);
-    TEST_ASSERT_EQUAL_UINT32(0U, result.asdu.interrogation.ioa);
-    TEST_ASSERT_EQUAL_UINT8(20U, result.asdu.interrogation.qoi);
+    iec104_asdu_interrogation_result_t interrogation_command = iec104_asdu_parse_interrogation(&result.asdu_header);
+    TEST_ASSERT_EQUAL(IEC104_ASDU_COMMAND_OK, interrogation_command.status);
+    TEST_ASSERT_EQUAL_UINT32(0U, interrogation_command.ioa);
+    TEST_ASSERT_EQUAL_UINT8(20U, interrogation_command.qoi);
     TEST_ASSERT_EQUAL_UINT16(1U, session.receive_sequence);
 }
 

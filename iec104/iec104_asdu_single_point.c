@@ -76,13 +76,6 @@ static iec104_asdu_single_point_status_t validate_single_points(const iec104_asd
     return IEC104_ASDU_SINGLE_POINT_OK;
 }
 
-static void write_ioa(uint8_t *bytes, uint32_t ioa)
-{
-    bytes[0] = (uint8_t)(ioa & 0xFFU);
-    bytes[1] = (uint8_t)((ioa >> 8U) & 0xFFU);
-    bytes[2] = (uint8_t)((ioa >> 16U) & 0xFFU);
-}
-
 /* Kodlanacak noktanin IOA'si 24 bite sigmali, kalitesi yalniz SIQ ust bitlerini tasimali. SQ=1'de IOA'lar
  * ilk noktadan baslayarak ardisik olmalidir. */
 static bool is_point_encodable(uint32_t ioa, uint8_t quality, uint32_t first_ioa, size_t point_index,
@@ -246,7 +239,7 @@ size_t iec104_asdu_build_single_points(const iec104_asdu_header_result_t *header
     {
         if (!header->is_sequence || (point_index == 0U))
         {
-            write_ioa(&asdu[byte_index], points[point_index].ioa);
+            iec104_frame_write_ioa(&asdu[byte_index], points[point_index].ioa);
             byte_index += IEC104_IOA_LEN;
         }
 
@@ -308,7 +301,7 @@ size_t iec104_asdu_build_timed_single_points(const iec104_asdu_header_result_t *
     {
         if (!header->is_sequence || (point_index == 0U))
         {
-            write_ioa(&asdu[byte_index], points[point_index].ioa);
+            iec104_frame_write_ioa(&asdu[byte_index], points[point_index].ioa);
             byte_index += IEC104_IOA_LEN;
         }
 
