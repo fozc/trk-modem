@@ -86,7 +86,7 @@ static void notify_event(iec104_event_t event)
 }
 
 /* Anlamlar karsilikli, sayisal degerler farkli; dogrudan cast yanlis elog nedeni uretir. */
-static iec104_close_reason_t to_close_reason(iec104_session_close_reason_t reason)
+static iec104_close_reason_t map_close_reason(iec104_session_close_reason_t reason)
 {
     iec104_close_reason_t close_reason = IEC104_CLOSE_NONE;
 
@@ -148,8 +148,8 @@ static void close_connection(iec104_close_reason_t reason)
     }
 }
 
-/* t3 iec104_init/iec104_apply_config icinde sinirlanir; oturum ve iec104_get_t3_timeout() ayni degeri gorur. */
-static iec104_session_config_t make_session_config(const iec104_config_t *config)
+/* t3 iec104_init/iec104_set_config icinde sinirlanir; oturum ve iec104_get_t3_timeout() ayni degeri gorur. */
+static iec104_session_config_t build_session_config(const iec104_config_t *config)
 {
     return (iec104_session_config_t){
         .k                  = config->k_max,
@@ -195,7 +195,7 @@ static bool init_control(void)
 }
 
 /* Reset istegi olumlu ACT_CON gonderilip yuva bosalinca bir kez tuketilir; baglanti once kapanirsa silinir. */
-static void update_reset_request(void)
+static void handle_reset_request(void)
 {
     if (!station.is_reset_pending) {
         return;
@@ -290,13 +290,13 @@ static void update_link_state(void)
 
 /* Her APDU ve zamanlayici turundan sonra: reset istegi, baglanti durumu ve kapanis bildirimi bu sirayla. Ayni TCP
  * parcasindaki sonraki APDU bundan sonra islendigi icin STARTDT'nin M_EI'si komut yanitlarindan once gider. */
-static void finish_turn(void)
+static void handle_session_changes(void)
 {
-    update_reset_request();
+    handle_reset_request();
     update_link_state();
 
     if (station.session.state == IEC104_SESSION_CLOSED) {
-        close_connection(to_close_reason(station.session.close_reason));
+        close_connection(map_close_reason(station.session.close_reason));
     }
 }
 
@@ -316,7 +316,7 @@ static void process_rx_buffer(void)
         offset += received.consumed;
 
         /* Reset karari, yeni komut yanit yuvasini doldurmadan once verilir. */
-        update_reset_request();
+        handle_reset_request();
 
         iec104_control_result_t result = iec104_control_process(&station.control, &station.session, &received);
         if (result.status == IEC104_CONTROL_RESET_REQUEST) {
@@ -328,7 +328,7 @@ static void process_rx_buffer(void)
             iec104_control_poll(&station.control, &station.session);
         }
 
-        finish_turn();
+        handle_session_changes();
     }
 
     /* Kalan yarim APDU rx icinde tutulur; kapali oturumda kalan baytlar eski motordaki gibi atilir. */
@@ -363,7 +363,7 @@ void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config
     }
 
     /* Gecersiz kurulum varsayilanlarla degistirilmez, reddedilir: baglanti kabul edilmez, role surulmez. Web'den
-     * duzeltilen ayar soket kapanisinda iec104_apply_config() ile gelir. */
+     * duzeltilen ayar soket kapanisinda iec104_set_config() ile gelir. */
     station.is_config_ready = is_config_valid(&station.config);
     if (!station.is_config_ready)
     {
@@ -374,7 +374,7 @@ void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config
     iec104_reset();
 }
 
-bool iec104_apply_config(const iec104_config_t *new_config)
+bool iec104_set_config(const iec104_config_t *new_config)
 {
     if (station.has_session || (new_config == NULL) || !is_config_valid(new_config) ||
         (new_config->t3_max < IEC104_T3_MIN_SECONDS) || (new_config->t3_max > IEC104_T3_MAX_SECONDS))
@@ -389,7 +389,7 @@ bool iec104_apply_config(const iec104_config_t *new_config)
     return true;
 }
 
-bool iec104_apply_local_io(const iec104_local_io_config_t *settings)
+bool iec104_set_io_map(const iec104_local_io_config_t *settings)
 {
     if (station.has_session || (settings == NULL)) {
         return false;
@@ -440,7 +440,7 @@ void libiec104_poll(void)
 
     if (!station.has_session && !station.is_close_requested && (station.rx_buffer_len != 0U))
     {
-        const iec104_session_config_t session_config = make_session_config(&station.config);
+        const iec104_session_config_t session_config = build_session_config(&station.config);
 
         station.has_session = true;
         if (!iec104_session_open(&station.session, &session_config))
@@ -477,7 +477,7 @@ void libiec104_poll(void)
         }
     }
 
-    finish_turn();
+    handle_session_changes();
 }
 
 void iec104_tick(void)

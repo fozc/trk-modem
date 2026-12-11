@@ -95,7 +95,7 @@ void iec104_set_common_address(uint16_t address);
 
 void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config);
 void iec104_data_received(const uint8_t *data, uint16_t length);
-bool iec104_apply_local_io(const iec104_local_io_config_t *settings);
+bool iec104_set_io_map(const iec104_local_io_config_t *settings);
 void libiec104_poll(void);
 bool iec104_send_s_frame(uint16_t receive_seq);
 
@@ -105,7 +105,7 @@ uint16_t iec104_get_send_sn(void);
 uint16_t iec104_get_t3_timeout(void);
 uint16_t iec104_get_listen_port(void);
 /* Apply after the old link has been stopped; preserve transport callbacks. */
-bool iec104_apply_config(const iec104_config_t *new_config);
+bool iec104_set_config(const iec104_config_t *new_config);
 void iec_set_receive_sn(uint16_t sn);
 void iec_set_send_sn(uint16_t sn);
 

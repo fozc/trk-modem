@@ -353,7 +353,7 @@ static void setup_periodic(uint8_t window, uint32_t interval)
         .originator_address = 7U, .k_max = window, .w_max = 1U,
         .t1_max = 45U, .t2_max = 10U, .t3_max = 60U,
         .periodical_send_interval = interval};
-    TEST_ASSERT_TRUE(iec104_apply_config(&settings));
+    TEST_ASSERT_TRUE(iec104_set_config(&settings));
 }
 
 static void configure_periodic_line(uint32_t index)
@@ -3398,9 +3398,9 @@ void test_configurable_local_io_addresses_apply_only_outside_active_session(void
     iec104_local_io_config_t settings = IEC104_LOCAL_IO_DEFAULTS;
     settings.relay[1] = 500021U;
     settings.din[2] = 510123U;
-    TEST_ASSERT_FALSE(iec104_apply_local_io(&settings));
+    TEST_ASSERT_FALSE(iec104_set_io_map(&settings));
     iec104_reset();
-    TEST_ASSERT_TRUE(iec104_apply_local_io(&settings));
+    TEST_ASSERT_TRUE(iec104_set_io_map(&settings));
     start_link();
     send_relay_request(IEC104_RELAY_IOA_FIRST + 1U, 0U, 0x81U, UkIOA, true);
     send_relay_request(settings.relay[1], 0U, 0x81U, COT_ACTIVATION_CON, false);
@@ -3848,7 +3848,7 @@ void test_local_i_frame_does_not_delay_legacy_receive_idle_probe(void)
     setup(64U, 32U);
     const iec104_config_t cfg = { .t0_max = 30U, .t1_max = 60U, .t2_max = 10U, .t3_max = 20U,
         .k_max = 64U, .w_max = 32U, .common_address = TEST_COMMON_ADDRESS };
-    TEST_ASSERT_TRUE(iec104_apply_config(&cfg));
+    TEST_ASSERT_TRUE(iec104_set_config(&cfg));
     start_link();
     advance_ticks(10U);
     iec104_send_M_SP_TB_1_spontan(iec104_make_ioa_3byte(100U), 1U, 0U);

@@ -135,9 +135,9 @@ void iec104_process_socket_closed_cb(void)
 
 void iec104_process_apply_pending_config(void)
 {
-    if (config_apply_pending && iec104_apply_config(&iec104_config))
+    if (config_apply_pending && iec104_set_config(&iec104_config))
     {
-        (void)iec104_apply_local_io(&local_io_config);
+        (void)iec104_set_io_map(&local_io_config);
         config_apply_pending = false;
     }
 }
@@ -472,7 +472,7 @@ PROCESS_THREAD(iec104_process, ev, data)
         .get_din_states = digital_input_get_all
 	  },
 	  &iec104_config);
-    (void)iec104_apply_local_io(&local_io_config);
+    (void)iec104_set_io_map(&local_io_config);
 
 	etimer_set(&timer, 100);
 	timer_set(&iec104_tick_timer, 1000);

@@ -516,7 +516,7 @@ void test_relay_inside_fault_block_rejects_relay(void)
 /**
  * @brief Gecersiz istasyon adresli ayar reddedilir ve onceki ayar calismaya devam eder.
  * On kosul: CA=1 ile baslatildi, oturum yok.
- * Yontem:   CA=0 ve CA=65535 ile iec104_apply_config; sonra CA=1'e execute.
+ * Yontem:   CA=0 ve CA=65535 ile iec104_set_config; sonra CA=1'e execute.
  * Beklenen: Iki cagri da false; execute islenir, role bir kez surulur, ACT_CON gider.
  * Kaynak:   iec104_control_init(): CA 0 ve 65535 gecersiz; istasyon modulu basari sozlesmesini korur.
  */
@@ -526,9 +526,9 @@ void test_rejected_config_keeps_previous_station_address(void)
     iec104_config_t config = make_config();
 
     config.common_address = 0U;
-    TEST_ASSERT_FALSE(iec104_apply_config(&config));
+    TEST_ASSERT_FALSE(iec104_set_config(&config));
     config.common_address = UINT16_MAX;
-    TEST_ASSERT_FALSE(iec104_apply_config(&config));
+    TEST_ASSERT_FALSE(iec104_set_config(&config));
 
     start_transfer();
     make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);
@@ -601,7 +601,7 @@ void test_invalid_initial_config_is_kept_and_connection_refused(void)
 
     iec104_reset();
     config.common_address = STATION_ADDRESS;
-    TEST_ASSERT_TRUE(iec104_apply_config(&config));
+    TEST_ASSERT_TRUE(iec104_set_config(&config));
     start_transfer();
 }
 

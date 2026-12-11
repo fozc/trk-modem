@@ -173,7 +173,7 @@ static void start_stack(uint8_t k_max, uint8_t w_max)
     close_request_count = 0U;
     has_ns_gap          = false;
     iec104_init(&fuzz_io, &config);
-    TEST_ASSERT_TRUE(iec104_apply_local_io(&local_io));
+    TEST_ASSERT_TRUE(iec104_set_io_map(&local_io));
     reset_session();
 }
 

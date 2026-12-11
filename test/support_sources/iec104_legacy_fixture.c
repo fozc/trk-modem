@@ -169,7 +169,7 @@ bool iec104_legacy_start(uint8_t k_max, uint8_t w_max, uint16_t t1_s,
 
     iec104_init(&io, &config);
 
-    return configure_lines() && iec104_apply_local_io(&local_io);
+    return configure_lines() && iec104_set_io_map(&local_io);
 }
 
 size_t iec104_legacy_feed(const uint8_t *data, size_t length, uint32_t now_ms)

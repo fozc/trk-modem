@@ -1612,7 +1612,7 @@ uint16_t iec104_get_listen_port(void)
     return config.scada_port;
 }
 
-bool iec104_apply_config(const iec104_config_t *new_config)
+bool iec104_set_config(const iec104_config_t *new_config)
 {
     if (link_active || (NULL == new_config) ||
         (IEC104_T3_MIN_SECONDS > new_config->t3_max) ||
@@ -1626,7 +1626,7 @@ bool iec104_apply_config(const iec104_config_t *new_config)
     return true;
 }
 
-bool iec104_apply_local_io(const iec104_local_io_config_t *settings)
+bool iec104_set_io_map(const iec104_local_io_config_t *settings)
 {
     if (link_active || (settings == NULL))
     {
