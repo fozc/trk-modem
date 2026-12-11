@@ -424,6 +424,95 @@ void test_relay_overlap_rejects_both_relays(void)
     assert_i_frame(0U, 1U, 1U, 45U, 0x6FU);
 }
 
+/* Sahte platformun hat deposu; nvram.h eklenirse Ceedling gercek nvram.c'yi baglar. */
+breaker_t *nvram_get_breaker_rw(void);
+
+/* Hat 1'i kullanima alir ve istenen alanlara IOA yazar; diger alanlar 0 (kullanilmiyor) kalir. */
+static power_line_t *use_line_1(void)
+{
+    breaker_t *breaker = nvram_get_breaker_rw();
+
+    (void)memset(&breaker->line[1].iec104, 0, sizeof(breaker->line[1].iec104));
+    breaker->line[1].iec104.in_use = 1U;
+
+    return &breaker->line[1];
+}
+
+/* Birinci role icin execute gonderir. */
+static void send_relay_1_execute(void)
+{
+    uint8_t command[16];
+
+    start_transfer();
+    make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);
+    receive(command, sizeof(command));
+    libiec104_poll();
+}
+
+/**
+ * @brief Role IOA'si kullanilan bir hattin nokta IOA'si olursa iki role de reddedilir.
+ * On kosul: Hat 1 kullanimda; enerji var/yok S fazi IOA'si ikinci rolenin IOA'si (10003).
+ * Yontem:   Birinci role (10002) icin execute gonder.
+ * Beklenen: Role surulmez; tek yanit COT 47 ve P/N=1 (0x6F).
+ * Kaynak:   Eski configured_ioa_overlaps(): kullanilan hatlarin nokta IOA'lari.
+ */
+void test_relay_used_as_line_point_rejects_both_relays(void)
+{
+    power_line_t *line = use_line_1();
+
+    line->iec104.enerji_varyok[1] = iec104_make_ioa_3byte(RELAY_2_IOA);
+    send_relay_1_execute();
+
+    TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_i_frame(0U, 1U, 1U, 45U, 0x6FU);
+}
+
+/**
+ * @brief Role IOA'si kullanilmayan bir hattin noktasiyla ayni olsa da komut kabul edilir.
+ * On kosul: Hat 1 kullanimda degil; enerji var/yok S fazi IOA'si ikinci rolenin IOA'si.
+ * Yontem:   Birinci role icin execute gonder.
+ * Beklenen: Role bir kez surulur.
+ * Kaynak:   Eski configured_ioa_overlaps(..., true): yalniz kullanilan hatlar.
+ */
+void test_unused_line_point_does_not_block_relay(void)
+{
+    power_line_t *line = use_line_1();
+
+    line->iec104.in_use = 0U;
+    line->iec104.enerji_varyok[1] = iec104_make_ioa_3byte(RELAY_2_IOA);
+    send_relay_1_execute();
+
+    TEST_ASSERT_EQUAL_UINT32(1U, product.call_count);
+}
+
+/**
+ * @brief Role IOA'si bir ariza blogunun son IOA'si ise reddedilir, blogun hemen disindaysa kabul edilir.
+ * On kosul: Hat 1 kullanimda; kalici ariza tabani T. Hat 1'in blogu T + 180 .. T + 359'dur.
+ * Yontem:   T, birinci rolenin IOA'si blogun son IOA'si olacak sekilde; sonra blogun bir sonrasi olacak sekilde
+ *           secilir. Ikinci role (10003) iki durumda da blogun disindadir.
+ * Beklenen: Ilkinde COT 47 ret; ikincisinde role surulur.
+ * Kaynak:   Web dogrulamasi ve eski getter: blok taban + hat * (15 kayit * 4 alan * 3 faz) adresinden baslar.
+ */
+void test_relay_inside_fault_block_rejects_relay(void)
+{
+    const uint32_t block_len = PERMANENT_FAULT_COUNT * PERMANENT_FAULT_FIELDS_PER_RECORD * (uint32_t)PHASE_MAX;
+    power_line_t  *line      = use_line_1();
+
+    line->iec104.permanent_fault = iec104_make_ioa_3byte(RELAY_1_IOA - block_len - (block_len - 1U));
+    send_relay_1_execute();
+
+    TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
+    assert_i_frame(0U, 1U, 1U, 45U, 0x6FU);
+
+    setUp();
+    line = use_line_1();
+    line->iec104.permanent_fault = iec104_make_ioa_3byte(RELAY_1_IOA - block_len - block_len);
+    send_relay_1_execute();
+
+    TEST_ASSERT_EQUAL_UINT32(1U, product.call_count);
+}
+
 /**
  * @brief Gecersiz istasyon adresli ayar reddedilir ve onceki ayar calismaya devam eder.
  * On kosul: CA=1 ile baslatildi, oturum yok.

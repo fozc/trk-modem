@@ -546,41 +546,21 @@ static bool ioa_in_range(uint32_t ioa, uint32_t first, uint32_t length)
     return (ioa >= first) && ((ioa - first) < length);
 }
 
-/* Eski motordaki kural: aralik bir role veya DIN IOA'sini kapsiyor mu. Ilk adres 0 ise aralik kullanilmaz. */
-static bool covers_local_io(uint32_t first, uint32_t length)
+/*
+ * IOA batarya, modem reset, kullanilan hatlarin nokta IOA'lari veya ariza bloklarinda kullaniliyor mu. 0 degerli
+ * alanlar kullanilmiyor sayilir. Ariza kayitlari tabandan baslayan ardisik bir blok kapladigi icin yalniz onlarda
+ * aralik denetlenir; diger alanlar tek IOA'dir.
+ */
+static bool is_ioa_used(uint32_t ioa)
 {
-    if (first == 0U) {
-        return false;
-    }
-
-    for (size_t relay = 0U; relay < IEC104_RELAY_COUNT; relay++)
-    {
-        if (ioa_in_range(station.local_io.relay[relay], first, length)) {
-            return true;
-        }
-    }
-
-    for (size_t din = 0U; din < IEC104_DIN_COUNT; din++)
-    {
-        if (ioa_in_range(station.local_io.din[din], first, length)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-/* Eski configured_ioa_overlaps(): batarya, modem reset, kullanilan hatlarin nokta IOA'lari ve ariza araliklari
- * role/DIN IOA'lariyla cakisirsa iki role de reddedilir. */
-static bool has_local_io_overlap(void)
-{
-    if (covers_local_io(iec104_ioa_3byte_to_uint32(station.config.ioa_aku_uyarisi), 1U) ||
-        covers_local_io(iec104_ioa_3byte_to_uint32(station.config.ioa_modem_reset), 1U))
+    if ((ioa == iec104_ioa_3byte_to_uint32(station.config.ioa_aku_uyarisi)) ||
+        (ioa == iec104_ioa_3byte_to_uint32(station.config.ioa_modem_reset)))
     {
         return true;
     }
 
-    const uint32_t span = TEMPORARY_FAULT_COUNT * TEMPORARY_FAULT_FIELDS_PER_RECORD * (uint32_t)PHASE_MAX;
+    const uint32_t temporary_len = TEMPORARY_FAULT_COUNT * TEMPORARY_FAULT_FIELDS_PER_RECORD * (uint32_t)PHASE_MAX;
+    const uint32_t permanent_len = PERMANENT_FAULT_COUNT * PERMANENT_FAULT_FIELDS_PER_RECORD * (uint32_t)PHASE_MAX;
 
     for (uint32_t line_index = 0U; line_index < MAX_POWER_LINE_COUNT; line_index++)
     {
@@ -598,18 +578,46 @@ static bool has_local_io_overlap(void)
         {
             for (size_t phase = 0U; phase < (size_t)PHASE_MAX; phase++)
             {
-                if (covers_local_io(iec104_ioa_3byte_to_uint32(points[field][phase]), 1U)) {
+                if (ioa == iec104_ioa_3byte_to_uint32(points[field][phase])) {
                     return true;
                 }
             }
         }
 
+        /* Eski getter gibi her hattin blogu taban + hat * blok boyundan baslar; web dogrulamasi da ayni kuraldir. */
         const uint32_t temporary = iec104_ioa_3byte_to_uint32(line->iec104.temporary_fault);
         const uint32_t permanent = iec104_ioa_3byte_to_uint32(line->iec104.permanent_fault);
 
-        if (covers_local_io(temporary + (line_index * span), span) ||
-            covers_local_io(permanent + (line_index * span), span))
+        if (((temporary != 0U) && ioa_in_range(ioa, temporary + (line_index * temporary_len), temporary_len)) ||
+            ((permanent != 0U) && ioa_in_range(ioa, permanent + (line_index * permanent_len), permanent_len)))
         {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*
+ * Role veya DIN IOA'larindan biri baska bir alanda da kullaniliyorsa iki role de reddedilir ve DIN gonderilmez
+ * (eski configured_ioa_overlaps()). Web kaydi butun IOA'lari birlikte dogrular, ancak hat IOA'lari kayitta hemen,
+ * role/DIN/batarya IOA'lari soket kapaninca devreye girer; acik baglantida gecici cakisma olabilecegi icin
+ * denetim calisma aninda yapilir.
+ */
+static bool is_relay_or_din_ioa_used(void)
+{
+    for (size_t relay = 0U; relay < IEC104_RELAY_COUNT; relay++)
+    {
+        const uint32_t ioa = station.local_io.relay[relay];
+        if ((ioa != 0U) && is_ioa_used(ioa)) {
+            return true;
+        }
+    }
+
+    for (size_t din = 0U; din < IEC104_DIN_COUNT; din++)
+    {
+        const uint32_t ioa = station.local_io.din[din];
+        if ((ioa != 0U) && is_ioa_used(ioa)) {
             return true;
         }
     }
@@ -625,7 +633,7 @@ bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
         return false;
     }
 
-    if (has_local_io_overlap())
+    if (is_relay_or_din_ioa_used())
     {
         CSLOG_ERR("IEC104 Istasyon: Role/DIN IOA araligi yapilandirilmis noktalarla cakisiyor, IOA=%lu\r\n",
                   (unsigned long)ioa);
