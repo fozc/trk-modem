@@ -93,37 +93,38 @@ typedef enum
 {
     IEC104_INTERROGATION_DATA_OK = 0,   /* ASDU kodlandi; asdu_len gecerli. */
     IEC104_INTERROGATION_DATA_END,      /* Bu QOI icin gonderilecek veri kalmadi. */
-    IEC104_INTERROGATION_DATA_ERROR     /* ASDU kurulamadi; sorgu olumsuz ACT_TERM ile biter. */
+    IEC104_INTERROGATION_DATA_ERROR     /* Veri okunamadi; sorgu olumsuz ACT_TERM ile biter. */
 } iec104_interrogation_data_status_t;
 
-/** @brief Sorgu verisi portuna verilen istek: hangi sorgunun kacinci veri ASDU'su ve hangi baslikla. */
+/**
+ * @brief Sorgu verisi portunun sectigi veri kumesi: ayni tipte nesnelerden olusan bir dizi.
+ * @note Dizi uygulamanin bellegindedir ve portun bir sonraki cagrisina kadar gecerli kalir.
+ */
 typedef struct
 {
-    uint8_t                     qoi;                /* IEC104_FRAME_QOI_STATION..IEC104_FRAME_QOI_GROUP_16 */
-    size_t                      asdu_index;         /* Bu sorgudaki veri ASDU sirasi, 0'dan baslar. */
-    iec104_asdu_header_result_t response_header;    /* COT, OA ve CA hazir. */
-} iec104_interrogation_request_t;
+    uint8_t      type_id;       /* IEC104_ASDU_TYPE_M_SP_NA_1, _M_SP_TB_1 veya _M_ME_TF_1 */
+    const void  *objects;       /* Tipe gore iec104_m_sp_na_1_t, iec104_m_sp_tb_1_t veya iec104_m_me_tf_1_t dizisi. */
+    size_t       object_count;  /* Dizideki nesne sayisi; tek ASDU'ya sigmasi gerekmez. */
+} iec104_interrogation_data_t;
 
 /**
- * @brief C_IC_NA_1 (genel/grup sorgusu): sorgunun asdu_index sirasindaki veri ASDU'sunu kodlar. Bu islevi
+ * @brief C_IC_NA_1 (genel/grup sorgusu): sorgunun data_index sirasindaki veri kumesini secer. Bu islevi
  *        uygulamanin portu saglar.
- * @param[in] request qoi veri kumesini, asdu_index kumedeki paketi secer. response_header'da COT (sorgu
- *                    yaniti, QOI ile ayni sayi), OA (sorgudan) ve CA (istasyon adresi) hazirdir. Port basligin
- *                    yerel kopyasinda SQ'yu secer; Type ID'yi kodlayici yazar, nesne sayisi kodlayiciya verilen
- *                    nokta sayisindan yazilir.
- * @param[out] asdu Hedef tampon.
- * @param[in] asdu_size Hedef tamponun boyu.
- * @param[out] asdu_len OK ile yazilan ASDU boyu.
+ * @param[in] qoi Veri kumelerini secen sorgu niteleyicisi (IEC104_FRAME_QOI_STATION..IEC104_FRAME_QOI_GROUP_16).
+ * @param[in] data_index Bu sorgudaki veri kumesi sirasi, 0'dan baslar.
+ * @param[out] data OK ile doldurulan tip, dizi ve nesne sayisi.
  * @return OK, END veya ERROR.
- * @note ASDU sira numarasina gore uretilir; cagri kaydi tuketmez. Gonderim kabul edilmezse ayni qoi ve
- *       asdu_index tekrar istenir. SIZE_MAX sirasindaki ASDU gonderildikten sonra sorgu olumsuz ACT_TERM ile
- *       biter; sira sifira donmez.
+ * @note Uygulama yalniz veriyi secer. Basligi (sorgu yaniti COT'u, sorgunun OA'si, istasyon CA'si) kutuphane
+ *       yazar; diziyi kodlar ve gerekirse birden fazla I cercevesine boler. Kodlanamayan nesne loglanir ve
+ *       atlanir.
+ * @note Cagri kaydi tuketmez. Pencere dolarsa ayni qoi ve data_index tekrar istenir ve kutuphane kaldigi
+ *       nesneden surdurur; bu yuzden ayni data_index icin nesnelerin sirasi ve sayisi degismemelidir.
+ * @note OK ile bos dizi, NULL dizi veya gonderilmeyen tip ERROR sayilir.
  * @note Aktarim durmusken (STOPDT) veya yanit yuvasi doluyken cagrilmaz.
  * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
  */
-iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_interrogation_request_t *request,
-                                                                   uint8_t *asdu, size_t asdu_size,
-                                                                   size_t *asdu_len);
+iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                 iec104_interrogation_data_t *data);
 
 /** @brief Kutuphanenin uygulamaya bildirdigi olaylar. */
 typedef enum

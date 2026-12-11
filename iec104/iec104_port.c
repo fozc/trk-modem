@@ -66,14 +66,12 @@ bool iec104_is_interrogation_supported(uint8_t qoi)
 }
 
 /* Bu govde port edilirken urunun destekledigi gruplarin veri kumelerine baglanir. Sablon veri gondermez. */
-iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_interrogation_request_t *request,
-                                                                   uint8_t *asdu, size_t asdu_size,
-                                                                   size_t *asdu_len)
+iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                 iec104_interrogation_data_t *data)
 {
-    (void)request;
-    (void)asdu;
-    (void)asdu_size;
-    (void)asdu_len;
+    (void)qoi;
+    (void)data_index;
+    (void)data;
 
     return IEC104_INTERROGATION_DATA_END;
 }

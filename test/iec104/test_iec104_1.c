@@ -106,21 +106,24 @@ static bool is_interrogation_supported(uint8_t qoi, int call_count)
     return qoi == 20U;
 }
 
-/* Her index icin tek noktali bir M_SP_NA_1 uretir; data_asdu_count'tan sonra END doner. */
-static iec104_interrogation_data_status_t build_interrogation_asdu(const iec104_interrogation_request_t *request,
-                                                                   uint8_t *asdu, size_t asdu_size,
-                                                                   size_t *asdu_len, int call_count)
+/* Her index icin tek noktali bir M_SP_NA_1 kumesi secer; data_asdu_count'tan sonra END doner. */
+static iec104_interrogation_data_status_t get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                 iec104_interrogation_data_t *data, int call_count)
 {
+    static iec104_m_sp_na_1_t point;
+
+    (void)qoi;
     (void)call_count;
-    if (request->asdu_index >= data_asdu_count) {
+    if (data_index >= data_asdu_count) {
         return IEC104_INTERROGATION_DATA_END;
     }
 
-    const iec104_m_sp_na_1_t point = { .ioa = 1000U + (uint32_t)request->asdu_index, .value = true };
+    point = (iec104_m_sp_na_1_t){ .ioa = 1000U + (uint32_t)data_index, .value = true };
+    *data = (iec104_interrogation_data_t){
+        .type_id = IEC104_ASDU_TYPE_M_SP_NA_1, .objects = &point, .object_count = 1U
+    };
 
-    *asdu_len = iec104_asdu_build_m_sp_na_1(&request->response_header, &point, 1U, asdu, asdu_size);
-
-    return (*asdu_len != 0U) ? IEC104_INTERROGATION_DATA_OK : IEC104_INTERROGATION_DATA_ERROR;
+    return IEC104_INTERROGATION_DATA_OK;
 }
 
 static iec104_config_1_t make_config(uint16_t k)
@@ -175,7 +178,7 @@ void setUp(void)
     iec104_get_uptime_ms_Stub(get_uptime_ms);
     iec104_handle_event_Stub(handle_event);
     iec104_is_interrogation_supported_Stub(is_interrogation_supported);
-    iec104_build_interrogation_asdu_Stub(build_interrogation_asdu);
+    iec104_get_interrogation_data_Stub(get_interrogation_data);
 }
 
 void tearDown(void)
@@ -454,13 +457,13 @@ void test_send_is_gated_before_start_and_during_interrogation(void)
 }
 
 /**
- * @brief Kodlanamayan nokta bulundugu parcayi durdurur; onceki parcalar gider ve donus o parcanin basini gosterir.
+ * @brief Kodlanamayan nokta atlanir ve islenmis sayilir; onundeki ve arkasindaki noktalar gider.
  * On kosul: Aktarim basladi, pencere genis. 61. noktanin IOA'si 24 biti asiyor.
- * Yontem:   62 noktayi M_SP_NA_1 ile gonder; sonra kalan parcayi yeniden dene.
- * Beklenen: Ilk donus 60 ve tek cerceve; yeniden denemede donus 0 ve yeni cerceve yok (hata loglanir).
- * Kaynak:   iec104_send_m_sp_na_1(): kodlama hatasi pencere dolmasindan ayri dalda ele alinir.
+ * Yontem:   62 noktayi M_SP_NA_1 ile gonder.
+ * Beklenen: Donus 62. Iki cerceve: ilk 60 nokta ve IOA=161 tasiyan son nokta; bozuk nokta hatta yok.
+ * Kaynak:   Kullanici karari 2026-12-11: kodlanamayan nesne loglanir, atlanir, gonderim surer.
  */
-void test_send_stops_at_chunk_with_unencodable_point(void)
+void test_send_skips_unencodable_point_and_continues(void)
 {
     iec104_m_sp_na_1_t points[62];
 
@@ -473,10 +476,12 @@ void test_send_stops_at_chunk_with_unencodable_point(void)
 
     size_t sent_count = iec104_send_m_sp_na_1(COT_SPONTANEOUS, points, 62U);
 
-    TEST_ASSERT_EQUAL_UINT(60U, sent_count);
-    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
-    TEST_ASSERT_EQUAL_UINT(0U, iec104_send_m_sp_na_1(COT_SPONTANEOUS, &points[sent_count], 62U - sent_count));
-    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(62U, sent_count);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(100U, read_first_ioa(0U));
+    TEST_ASSERT_EQUAL_UINT8(60U, transport.frames[0][IEC104_APCI_LEN + 1U]);
+    TEST_ASSERT_EQUAL_UINT32(161U, read_first_ioa(1U));
+    TEST_ASSERT_EQUAL_UINT8(1U, transport.frames[1][IEC104_APCI_LEN + 1U]);
 }
 
 /*** end of file ***/

@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.37  
+**Sürüm:** 0.38  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -28,7 +28,7 @@ flowchart LR
     HANDLER -->|Tek komut| EXEC[iec104_execute_c_sc_na_1]
     HANDLER -->|Ret veya komut yanıtı| REPLY[iec104_session_send_reply]
     ENTRY -->|M_EI gönderildiyse| GI[run_interrogation]
-    GI -->|Sorgu verisi| APP[iec104_build_interrogation_asdu]
+    GI -->|Sorgu verisi| APP[iec104_get_interrogation_data]
     GI --> SEND[iec104_session_send_asdu]
     DATA[iec104_send_m_sp_na_1 ve benzerleri] --> SEND
     POLL[iec104_poll_1] --> SPOLL[iec104_session_poll]
@@ -63,7 +63,7 @@ Eski kütüphanedeki (`Application/libiec104/iec104.c`) işlevlerin yeni kütüp
 | `handle_relay_command` | `handle_c_sc_na_1()` (static) | Röle kararı `iec104_execute_c_sc_na_1()` portunda. |
 | `iec104_c_cs_na_1_command_handler` | `handle_c_cs_na_1()` (static) | Saat `iec104_set_clock()` portunda. |
 | `iec104_c_rp_na_1_command_handler` | `handle_c_rp_na_1()` (static) | Onay TX'e kabul edilince `RESET_CONFIRMED` bildirilir; reboot uygulamada (3.9). |
-| `iec104_interrogation_handler`, `poll_interrogation` | `handle_c_ic_na_1()`, `run_interrogation()` (static) | Veri `iec104_build_interrogation_asdu()` portundan (3.10). |
+| `iec104_interrogation_handler`, `poll_interrogation` | `handle_c_ic_na_1()`, `run_interrogation()` (static) | Veri kümesi `iec104_get_interrogation_data()` portundan (3.10). |
 | `iec104_send_negative_ack` | `send_reply()` (static) | COT ve P/N parametredir. |
 | `send_command_reply`, `poll_command_reply` | `iec104_session_send_reply()` ve yanıt yuvası | 5.1 |
 | `make_asdu_header` | `iec104_frame_build_asdu()` | OA ve CA çağıran tarafından verilir; global okunmaz. |
@@ -356,14 +356,14 @@ stateDiagram-v2
 | QOI | `IEC104_FRAME_QOI_STATION` (20) ile `IEC104_FRAME_QOI_GROUP_16` (36) arasında olmalıdır; bu aralık dışı uygulamaya sorulmadan olumsuz `ACT_CON` alır. Aralık içindeki QOI'yi `iec104_is_interrogation_supported()` kabul etmezse olumsuz `ACT_CON` gider. Kütüphane ön tanımlı grup listesi tutmaz. |
 | İkinci sorgu | Sorgu IDLE değilken gelen sorgu olumsuz `ACT_CON` alır (yanıt yuvasından). Süren sorgunun QOI ve OA değerleri değişmez. |
 | Kabul | `handle_c_ic_na_1()` yalnız sorgu durumunu kurar, çerçeve göndermez. Olumlu `ACT_CON` yanıt yuvasına girmez; `CONFIRM` aşamasından `run_interrogation()` ile gönderilir. M_EI gönderilmişse ilk deneme aynı alım çağrısında yapılır. Böylece onay beklerken gelen ikinci sorgu `REPLY_OVERLOAD` ile bağlantıyı kapatmaz. |
-| Veri | `iec104_build_interrogation_asdu(request, ...)` her veri ASDU'sunu istekten üretir. `request->qoi` veri kümesini, `request->asdu_index` kümedeki paketi seçer. `request->response_header` içinde COT (sorgu yanıtı; sayısal olarak QOI ile aynı), OA (sorgudan) ve CA (istasyon adresi) hazırdır. Port, başlığın yerel kopyasında SQ'yu seçer ve uygun kodlayıcıyı çağırır; Type ID'yi kodlayıcı yazar, nesne sayısı kodlayıcıya verilen nokta sayısından yazılır. `asdu_index` (`size_t`) yalnız `send_asdu` kabul edince ilerler ve sıfıra dönmez; `SIZE_MAX` sırasındaki veri gönderilince sorgu olumsuz `ACT_TERM` ile biter; TX veya `k` penceresi doluysa aynı `qoi` ve `asdu_index` sonraki `poll`'da tekrar istenir. Her `poll` en fazla `k` ASDU gönderir. |
+| Veri | Uygulama yalnız veriyi seçer: `iec104_get_interrogation_data(qoi, data_index, &data)` sıradaki veri kümesinin tipini (`M_SP_NA_1`, `M_SP_TB_1` veya `M_ME_TF_1`), nesne dizisini ve nesne sayısını verir. Başlığı kütüphane yazar: COT sorgu yanıtıdır (sayısal olarak QOI ile aynı), OA sorgudan, CA istasyon adresinden alınır. Kütüphane diziyi kodlar ve tek ASDU'ya sığmayan kümeyi birden fazla I çerçevesine böler. Sorgu durumu iki sayaç tutar: `index` sıradaki kümeyi, `offset` o kümede işlenen nesne sayısını gösterir; ikisi de yalnız nesneler gönderime kabul edilince veya atlanınca ilerler. TX veya `k` penceresi dolarsa aynı `qoi` ve `data_index` sonraki `poll`'da tekrar istenir ve gönderim `offset`'ten sürer; bu yüzden aynı `data_index` için nesnelerin sırası ve sayısı değişmemelidir. Kodlanamayan nesne loglanır ve atlanır. Port `OK` ile `NULL` dizi, boş dizi veya gönderilmeyen tip verirse sorgu olumsuz `ACT_TERM` ile biter. Her `poll` en fazla `k` ASDU gönderir. |
 | Sonlandırma | `END` olumlu, `ERROR` olumsuz (`P/N=1`) `ACT_TERM` üretir. `ACT_TERM` yalnız son veriden sonra gider ve TX kabul edene kadar aynı P/N ile tekrar denenir; sorgu ancak o zaman IDLE olur. |
-| STOPDT ve kapanış | Aktarım `STARTED` değilken veya yanıt yuvası doluyken aşama ve `asdu_index` korunur, veri portu çağrılmaz; sorgu `STARTDT` sonrasında sürer. `STOPDT_ACT` ve `iec104_set_sbo()` yalnız SBO seçimlerini temizler. Oturum `CLOSED` ise `run_interrogation()` sorguyu temizler; yeni bağlantıda `iec104_open()` sorguyu ve seçimleri temizler. |
+| STOPDT ve kapanış | Aktarım `STARTED` değilken veya yanıt yuvası doluyken aşama, `index` ve `offset` korunur, veri portu çağrılmaz; sorgu `STARTDT` sonrasında sürer. `STOPDT_ACT` ve `iec104_set_sbo()` yalnız SBO seçimlerini temizler. Oturum `CLOSED` ise `run_interrogation()` sorguyu temizler; yeni bağlantıda `iec104_open()` sorguyu ve seçimleri temizler. |
 | Kendiliğinden olaylar | Eski ürünle aynı kural: sorgu sürerken `iec104_can_send_data()` `false` döner ve gönderim işlevleri veri kabul etmez (7.2). |
 | Çağrı sırası | `iec104_poll_1()` ve `iec104_data_received_1()`, oturum işleminden sonra `run_interrogation()` çağırır; bekleyen komut yanıtı sorgu çerçevelerinden önce gider. |
 | T biti | Sorgunun T biti `ACT_CON` ve `ACT_TERM`'de korunur. |
 
-**Entegrasyonda yapılacak:** `iec104_is_interrogation_supported()` QOI 20..24 için `true` döner. `iec104_build_interrogation_asdu()` eski üründeki veri kümelerini (hat değerleri, batarya uyarısı, DIN durumları; grup 3 ve 4 için arıza kayıtları) `request->qoi` ile seçer ve `asdu_index` sırasıyla üretir. Bu eşleme sonraki adımdır.
+**Entegrasyonda yapılacak:** `iec104_is_interrogation_supported()` QOI 20..24 için `true` döner. `iec104_get_interrogation_data()` eski üründeki veri kümelerini (hat değerleri, batarya uyarısı, DIN durumları; grup 3 ve 4 için arıza kayıtları) `qoi` ile seçer ve `data_index` sırasıyla verir. Bu eşleme sonraki adımdır.
 
 ## 4. Oturum ve U çerçeveleri
 
@@ -625,8 +625,8 @@ Eski motordaki adlarla çakışan işlevler `_1` sonekini taşır; ürün geçi�
 
 **Kurallar:**
 
-- Dönüş, pencere dolduğunda da bir nesne kodlanamadığında da (IOA 24 biti aşıyor, kalitede ayrılmış bit, geçersiz zaman) aynıdır. Kodlanamayan nesne yeniden denemeyle düzelmez; periyodik yayın bağlanırken uygulamanın bu veriyi nasıl atlayacağı kararlaştırılmalıdır.
-- Gönderim işlevleri kabul edilen nesne sayısını döndürür. Dönüş `count` değerinden küçükse `k` penceresi veya TX dolmuştur; uygulama sonraki turda `&points[dönüş]` adresinden devam etmelidir. Kütüphane izleme verisini kuyruğa almaz.
+- Kodlanamayan nesne (IOA 24 biti aşıyor, kalitede ayrılmış bit, geçersiz zaman) `CSLOG_ERR` ile loglanır, atlanır ve işlenmiş sayılır; arkasındaki nesneler gönderilir. Parça kodlanamazsa bozuk nesne, parçadaki nesneler tek tek denenerek bulunur; bu durumda sağlam nesneler tek nesnelik ASDU'larla gider.
+- Gönderim işlevleri işlenen (gönderilen veya atlanan) nesne sayısını döndürür. Dönüş `count` değerinden küçükse `k` penceresi veya TX dolmuştur; uygulama sonraki turda `&points[dönüş]` adresinden devam etmelidir. Çağıran hiçbir durumda aynı indekste takılmaz. Kütüphane izleme verisini kuyruğa almaz.
 - Kapı kapalıyken gönderim işlevleri 0 döndürür. Uygulama, veriyi okumadan önce `iec104_can_send_data()` ile sormalıdır.
 - OA ve CA `iec104_init_1()` ayarlarından yazılır; uygulama ASDU başlığı doldurmaz.
 - `M_EI_NA_1` (tip 70, `COT=4`, IOA 0, COI 0) her TCP oturumunun ilk `STARTED` geçişinde bir kez gönderilir. Gönderilemezse her `poll` turunda aynı N(S) ile yeniden denenir; oturumun açıldığı andan itibaren t1 içinde gönderilemezse oturum `INIT_TIMEOUT` ile kapanır. Aynı bağlantıda STOPDT sonrası STARTDT yeni M_EI göndermez. `LINK_STARTED`, M_EI TX'e kabul edilmese de bildirilir.
@@ -715,3 +715,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.35 | Kütüphane girişi (`iec104_1.c`, 7.2): çağrı sırası, M_EI, gönderim kapısı ve reset onayı istasyon modülünden kütüphaneye taşındı; dizi alan `iec104_send_m_sp_na_1()`, `iec104_send_m_sp_tb_1()` ve `iec104_send_m_me_tf_1()` eklendi. Porta `iec104_handle_event()` eklendi. Sorgu kabulü artık çerçeve göndermez; kabul edilen sorgunun çerçeveleri (olumlu `ACT_CON` dahil) M_EI kapısından geçer. IOA'sı 0 bırakılmış röle IOA=0 komutuyla sürülmez. Oturum kapanış nedenlerine `INIT_TIMEOUT` eklendi. |
 | 2026-12-11 | 0.36 | Alım, kontrol ve komut çözücü modülleri kütüphane girişinde (`iec104_1.c`) birleşti; `iec104_rx`, `iec104_control` ve `iec104_asdu_command` dosyaları kalktı. Bir komutun yolu tek dosyada okunur: `assemble_apdu()`, `process_apdu()`, `handle_command()` ve Type ID adını taşıyan işleyiciler (`handle_c_sc_na_1` gibi). `iec104_reset_1()` adı `iec104_close()` oldu, `iec104_set_sbo()` girişe eklendi. Alım sonucu ve kontrol sonucu yapıları kalktı; uygulama durumu olaylardan ve `iec104_get_close_reason_1()` ile okur. Hattaki baytlar değişmedi. Testler `test_iec104_1_receive.c` ve `test_iec104_1_command.c` dosyalarına taşındı. |
 | 2026-12-11 | 0.37 | Kodlayıcılar tek modülde (`iec104_asdu_builder`) birleşti; işlev ve nesne tipi adları Type ID'yi taşır (`iec104_asdu_build_m_sp_na_1()`, `iec104_m_sp_na_1_t` gibi). Kullanılmayan `M_SP_NA_1` ve `M_SP_TB_1` çözücüleri kaldırıldı (3.3, 3.4). `iec104_send_frame()` portundan ve oturum ayarından taşıma bağlamı parametresi kaldırıldı; kütüphane tek bağlantıyı destekler. Hattaki baytlar değişmedi. |
+| 2026-12-11 | 0.38 | Sorgu verisi portu `iec104_get_interrogation_data(qoi, data_index, &data)` oldu: uygulama yalnız tipi ve nesne dizisini seçer; başlığı kütüphane yazar, diziyi kodlar ve böler (3.10). Sorgu durumuna küme içi `offset` eklendi; `SIZE_MAX` indeks koruması kaldırıldı. Gönderim işlevleri ve sorgu ortak `send_data()` döngüsünü kullanır. Kodlanamayan nesne loglanır ve atlanır; gönderim işlevlerinin dönüşü işlenen nesne sayısıdır (7.2, kullanıcı kararı). |

@@ -31,6 +31,10 @@ TEST_SOURCE_FILE("iec104_asdu_builder.c")
 #define DATA_ASDU_LEN        10U
 #define INTERROGATION_LEN    10U
 #define NO_DATA_ERROR        SIZE_MAX
+#define NO_BAD_OBJECT        SIZE_MAX
+#define DATA_MAX_POINTS      130U
+#define DATA_OBJECT_IOA_STEP 0x10000U
+#define DATA_UNENCODABLE_IOA 0x1000000U
 #define COMMAND_ASDU_LEN     10U
 
 /* SCO degerleri: bit0 deger, bit1 ayrilmis, bit2-6 QU, bit7 select. */
@@ -99,10 +103,13 @@ typedef struct
     uint32_t                        call_count;
     uint32_t                        supported_call_count;
     uint8_t                         last_asked_qoi;
-    iec104_interrogation_request_t  request;            /* Son veri istegi. */
-    size_t                          asked_indexes[16];  /* Istenen asdu_index sirasi. */
+    size_t                          asked_indexes[16];  /* Istenen data_index sirasi. */
     uint8_t                         asked_qois[16];     /* Ayni siradaki istegin QOI'si. */
     size_t                          asked_count;
+    size_t                          points_per_set;     /* Her kumedeki nesne sayisi. */
+    size_t                          bad_object_index;   /* Bu siradaki nesne kodlanamaz; NO_BAD_OBJECT ise yok. */
+    uint8_t                         type_id;            /* Kumenin bildirdigi tip. */
+    bool                            has_null_objects;   /* Kume OK ile NULL dizi dondurur. */
 } data_port_t;
 
 static data_port_t data_port;
@@ -156,24 +163,21 @@ static bool is_c_sc_na_1_supported(uint32_t ioa, int call_count)
     return is_command_allowed && ((ioa == FIRST_IOA) || (ioa == SECOND_IOA) || (ioa == THIRD_IOA));
 }
 
-static iec104_interrogation_data_status_t build_interrogation_asdu(const iec104_interrogation_request_t *request,
-                                                                   uint8_t *asdu, size_t asdu_size,
-                                                                   size_t *asdu_len, int call_count)
+static iec104_interrogation_data_status_t get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                 iec104_interrogation_data_t *data, int call_count)
 {
-    const iec104_asdu_header_result_t *header = &request->response_header;
-    const size_t                       index  = request->asdu_index;
+    static iec104_m_sp_na_1_t points[DATA_MAX_POINTS];
 
     (void)call_count;
     data_port.call_count++;
-    data_port.request = *request;
     if (data_port.asked_count < (sizeof(data_port.asked_indexes) / sizeof(data_port.asked_indexes[0])))
     {
-        data_port.asked_indexes[data_port.asked_count] = index;
-        data_port.asked_qois[data_port.asked_count]    = request->qoi;
+        data_port.asked_indexes[data_port.asked_count] = data_index;
+        data_port.asked_qois[data_port.asked_count]    = qoi;
         data_port.asked_count++;
     }
 
-    if (index == data_port.error_index)
+    if (data_index == data_port.error_index)
     {
         /* Hata sonrasi ilk olumsuz ACT_TERM denemesi TX'te reddedilsin. */
         transport.is_writable = !data_port.should_block_tx_on_error;
@@ -181,21 +185,27 @@ static iec104_interrogation_data_status_t build_interrogation_asdu(const iec104_
         return IEC104_INTERROGATION_DATA_ERROR;
     }
 
-    if (!data_port.is_endless && (index >= data_port.count)) {
+    if (!data_port.is_endless && (data_index >= data_port.count)) {
         return IEC104_INTERROGATION_DATA_END;
     }
 
-    /* Testte IOA'nin dusuk iki bayti yeterlidir; index buyurse sarmasi beklenir. */
-    const uint16_t ioa = (uint16_t)((DATA_FIRST_IOA + index) & 0xFFFFU);
-    const uint8_t  data[DATA_ASDU_LEN] = {
-        IEC104_ASDU_TYPE_M_SP_NA_1, 1U, header->cause, header->originator_address,
-        (uint8_t)header->common_address, (uint8_t)(header->common_address >> 8U),
-        (uint8_t)ioa, (uint8_t)(ioa >> 8U), 0U, 1U
-    };
+    /* Her kume points_per_set nokta tasir; ilk noktanin IOA'si kume sirasini, sonrakiler nesne sirasini gosterir. */
+    for (size_t i = 0U; i < data_port.points_per_set; i++)
+    {
+        points[i] = (iec104_m_sp_na_1_t){
+            .ioa = ((DATA_FIRST_IOA + (uint32_t)data_index) & 0xFFFFU) + (uint32_t)(i * DATA_OBJECT_IOA_STEP),
+            .value = true
+        };
+    }
 
-    TEST_ASSERT_GREATER_OR_EQUAL_UINT(sizeof(data), asdu_size);
-    memcpy(asdu, data, sizeof(data));
-    *asdu_len = sizeof(data);
+    if (data_port.bad_object_index < data_port.points_per_set) {
+        points[data_port.bad_object_index].ioa = DATA_UNENCODABLE_IOA;
+    }
+
+    *data = (iec104_interrogation_data_t){
+        .type_id = data_port.type_id, .objects = data_port.has_null_objects ? NULL : points,
+        .object_count = data_port.points_per_set
+    };
 
     return IEC104_INTERROGATION_DATA_OK;
 }
@@ -247,12 +257,15 @@ void setUp(void)
     command_port.is_accepted = true;
     clock_port.is_accepted   = true;
     data_port.error_index    = NO_DATA_ERROR;
+    data_port.points_per_set   = 1U;
+    data_port.bad_object_index = NO_BAD_OBJECT;
+    data_port.type_id          = IEC104_ASDU_TYPE_M_SP_NA_1;
     iec104_send_frame_Stub(send_frame);
     iec104_get_uptime_ms_Stub(get_time_ms);
     iec104_execute_c_sc_na_1_Stub(execute_c_sc_na_1);
     iec104_is_c_sc_na_1_supported_Stub(is_c_sc_na_1_supported);
     iec104_set_clock_Stub(set_clock);
-    iec104_build_interrogation_asdu_Stub(build_interrogation_asdu);
+    iec104_get_interrogation_data_Stub(get_interrogation_data);
     iec104_is_interrogation_supported_Stub(is_interrogation_supported);
     iec104_handle_event_Stub(handle_event);
 }
@@ -1491,9 +1504,7 @@ void test_interrogation_runs_confirm_data_terminate_in_order(void)
     assert_data_frame(2U, 1U, 20U, 7U);
     assert_data_frame(3U, 2U, 20U, 7U);
     assert_interrogation_frame(4U, COT_ACT_TERM, 20U, 7U);
-    TEST_ASSERT_EQUAL_UINT8(20U, data_port.request.qoi);
-    TEST_ASSERT_EQUAL_UINT8(20U, data_port.request.response_header.cause);
-    TEST_ASSERT_EQUAL_UINT16(STATION_ADDRESS, data_port.request.response_header.common_address);
+    TEST_ASSERT_EQUAL_UINT8(20U, data_port.asked_qois[0]);
     TEST_ASSERT_FALSE(is_interrogation_active());
 }
 
@@ -1533,8 +1544,8 @@ void test_interrogation_waits_on_tx_and_window_without_skipping(void)
     assert_interrogation_frame(4U, COT_ACT_TERM, 21U, 0U);
     TEST_ASSERT_FALSE(is_interrogation_active());
 
-    /* Pencere doluyken reddedilen asdu_index=1 ayni QOI ile tekrar istenir; sira atlanmaz. Her istegin
-     * (qoi, asdu_index) cifti ayri denetlenir. */
+    /* Pencere doluyken reddedilen data_index=1 ayni QOI ile tekrar istenir; sira atlanmaz. Her istegin
+     * (qoi, data_index) cifti ayri denetlenir. */
     TEST_ASSERT_GREATER_OR_EQUAL_UINT(3U, data_port.asked_count);
     for (size_t call = 0U; call < 3U; call++) {
         TEST_ASSERT_EQUAL_UINT8(21U, data_port.asked_qois[call]);
@@ -1819,6 +1830,143 @@ void test_init_rejects_invalid_config(void)
 
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+}
+
+/* Veri cercevesindeki nesne sayisi (VSQ) ve ilk nesnenin IOA'sinin ust bayti (kume icindeki nesne sirasi). */
+static void assert_data_objects(size_t index, uint8_t object_count, uint8_t first_object_index)
+{
+    const uint8_t *asdu = &transport.frames[index][IEC104_APCI_LEN];
+
+    TEST_ASSERT_LESS_THAN_UINT(transport.frame_count, index);
+    TEST_ASSERT_EQUAL_UINT8(object_count, asdu[1]);
+    TEST_ASSERT_EQUAL_UINT8(first_object_index, asdu[8]);
+}
+
+/**
+ * @brief Tek ASDU'ya sigmayan veri kumesini kutuphane boler; uygulama yalniz diziyi verir.
+ * On kosul: Aktarim basladi, pencere genis. Veri portu 130 noktalik tek kume secer.
+ * Yontem:   QOI=20 ile C_IC_NA_1 gonder.
+ * Beklenen: ACT_CON, 60 + 60 + 10 noktali uc M_SP_NA_1 (COT=20, sorgunun OA'si) ve ACT_TERM. Port kumeyi bir
+ *           kez, sonu ogrenmek icin bir kez daha sorulur.
+ * Kaynak:   iec104_get_interrogation_data() sozlesmesi: basligi, kodlamayi ve bolmeyi kutuphane yapar.
+ */
+void test_interrogation_splits_large_data_set_into_frames(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(12U, false);
+    data_port.count          = 1U;
+    data_port.points_per_set = 130U;
+    make_interrogation(request, 20U, 7U, STATION_ADDRESS);
+
+    receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
+    assert_interrogation_frame(0U, COT_ACT_CON, 20U, 7U);
+    assert_data_frame(1U, 0U, 20U, 7U);
+    assert_data_objects(1U, 60U, 0U);
+    assert_data_objects(2U, 60U, 60U);
+    assert_data_objects(3U, 10U, 120U);
+    assert_interrogation_frame(4U, COT_ACT_TERM, 20U, 7U);
+    TEST_ASSERT_EQUAL_UINT(2U, data_port.asked_count);
+    TEST_ASSERT_EQUAL_UINT(0U, data_port.asked_indexes[0]);
+    TEST_ASSERT_EQUAL_UINT(1U, data_port.asked_indexes[1]);
+}
+
+/**
+ * @brief Pencere kume ortasinda dolarsa sorgu kaldigi nesneden surer; nesne yinelenmez ve atlanmaz.
+ * On kosul: k=2, veri portu 130 noktalik tek kume secer.
+ * Yontem:   Sorguyu al; her pencere dolusunda S onayi verip poll cagir.
+ * Beklenen: Ilk tur ACT_CON ve ilk 60 nokta; ikinci tur 60. ve 120. noktadan baslayan iki cerceve; ucuncu tur
+ *           ACT_TERM. Kume bitene kadar ayni data_index=0 yeniden istenir; sonra data_index=1 sorulur.
+ * Kaynak:   iec104_get_interrogation_data() sozlesmesi: pencere dolarsa ayni kume tekrar istenir.
+ */
+void test_interrogation_resumes_data_set_after_window_fills(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(2U, false);
+    data_port.count          = 1U;
+    data_port.points_per_set = 130U;
+    make_interrogation(request, 20U, 0U, STATION_ADDRESS);
+
+    receive_asdu(request, sizeof(request));
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_data_objects(1U, 60U, 0U);
+
+    receive_s_ack();
+    iec104_poll_1();
+    TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
+    assert_data_objects(2U, 60U, 60U);
+    assert_data_objects(3U, 10U, 120U);
+    TEST_ASSERT_TRUE(is_interrogation_active());
+
+    receive_s_ack();
+    iec104_poll_1();
+    TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
+    assert_interrogation_frame(4U, COT_ACT_TERM, 20U, 0U);
+    TEST_ASSERT_FALSE(is_interrogation_active());
+    TEST_ASSERT_EQUAL_UINT(0U, data_port.asked_indexes[0]);
+    TEST_ASSERT_EQUAL_UINT(0U, data_port.asked_indexes[1]);
+    TEST_ASSERT_EQUAL_UINT(1U, data_port.asked_indexes[2]);
+}
+
+/**
+ * @brief Sorgu verisindeki kodlanamayan nesne atlanir; diger nesneler gider ve sorgu olumlu biter.
+ * On kosul: Aktarim basladi. Uc noktalik kumenin ortadaki noktasinin IOA'si 24 biti asiyor.
+ * Yontem:   QOI=20 ile C_IC_NA_1 gonder.
+ * Beklenen: ACT_CON, 0. ve 2. noktayi tasiyan iki veri cercevesi ve olumlu ACT_TERM.
+ * Kaynak:   Kullanici karari 2026-12-11: kodlanamayan nesne loglanir, atlanir, gonderim surer.
+ */
+void test_interrogation_skips_unencodable_object(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(12U, false);
+    data_port.count            = 1U;
+    data_port.points_per_set   = 3U;
+    data_port.bad_object_index = 1U;
+    make_interrogation(request, 20U, 0U, STATION_ADDRESS);
+
+    receive_asdu(request, sizeof(request));
+
+    TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
+    assert_interrogation_frame(0U, COT_ACT_CON, 20U, 0U);
+    assert_data_objects(1U, 1U, 0U);
+    assert_data_objects(2U, 1U, 2U);
+    assert_interrogation_frame(3U, COT_ACT_TERM, 20U, 0U);
+    TEST_ASSERT_FALSE(is_interrogation_active());
+}
+
+/**
+ * @brief Port OK ile kullanilamayan kume verirse sorgu olumsuz ACT_TERM ile biter.
+ * On kosul: Aktarim basladi. Port sirasiyla NULL dizi, bos dizi ve gonderilmeyen tip (C_SC_NA_1) dondurur.
+ * Yontem:   Her durum icin QOI=20 ile C_IC_NA_1 gonder.
+ * Beklenen: Her sorguda ACT_CON ve olumsuz ACT_TERM; veri cercevesi yok.
+ * Kaynak:   iec104_get_interrogation_data() sozlesmesi: OK ile bos, NULL veya gonderilmeyen tip ERROR sayilir.
+ */
+void test_interrogation_with_unusable_data_set_ends_negative(void)
+{
+    uint8_t request[INTERROGATION_LEN];
+
+    start(12U, false);
+    data_port.count = 1U;
+    make_interrogation(request, 20U, 0U, STATION_ADDRESS);
+
+    for (uint8_t scenario = 0U; scenario < 3U; scenario++)
+    {
+        data_port.has_null_objects = (scenario == 0U);
+        data_port.points_per_set   = (scenario == 1U) ? 0U : 1U;
+        data_port.type_id          = (scenario == 2U) ? IEC104_ASDU_TYPE_C_SC_NA_1 : IEC104_ASDU_TYPE_M_SP_NA_1;
+        transport.frame_count      = 0U;
+
+        receive_asdu(request, sizeof(request));
+
+        TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+        assert_interrogation_frame(0U, COT_ACT_CON, 20U, 0U);
+        TEST_ASSERT_EQUAL_UINT8(COT_ACT_TERM | 0x40U, transport.frames[1][IEC104_APCI_LEN + IEC104_ASDU_COT_OFFSET]);
+        TEST_ASSERT_FALSE(is_interrogation_active());
+    }
 }
 
 /**

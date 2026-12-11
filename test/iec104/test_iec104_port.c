@@ -73,17 +73,10 @@ void test_unimplemented_clock_read_returns_invalid_source(void)
  */
 void test_unimplemented_interrogation_ports_support_nothing(void)
 {
-    const iec104_interrogation_request_t request = {
-        .qoi             = 20U,
-        .asdu_index      = 0U,
-        .response_header = { .cause = 20U, .common_address = 1U }
-    };
-    uint8_t asdu[IEC104_ASDU_MAX_LEN];
-    size_t  asdu_len = 0U;
+    iec104_interrogation_data_t data = {0};
 
     TEST_ASSERT_FALSE(iec104_is_interrogation_supported(20U));
-    TEST_ASSERT_EQUAL(IEC104_INTERROGATION_DATA_END,
-                      iec104_build_interrogation_asdu(&request, asdu, sizeof(asdu), &asdu_len));
+    TEST_ASSERT_EQUAL(IEC104_INTERROGATION_DATA_END, iec104_get_interrogation_data(20U, 0U, &data));
 }
 
 /*** end of file ***/

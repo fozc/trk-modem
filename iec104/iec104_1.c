@@ -101,7 +101,8 @@ typedef struct
     uint8_t                 originator_address; /* Sorgudan alinan OA. */
     bool                    is_test;            /* Sorgunun T biti; ACT_CON ve ACT_TERM'de korunur. */
     bool                    is_negative_term;   /* Veri portu ERROR dondurduyse ACT_TERM olumsuzdur. */
-    size_t                  index;              /* Siradaki veri ASDU'su. */
+    size_t                  index;              /* Siradaki veri kumesi. */
+    size_t                  offset;             /* Bu kumede gonderilmis veya atlanmis nesne sayisi. */
 } interrogation_t;
 
 /* Bir komut tipinin ortak ret sirasinda kullanilan kurallari. */
@@ -686,7 +687,121 @@ static void handle_session_changes(void)
     }
 }
 
-/* ---- 5. Sorgu: ACT_CON, veri ASDU'lari, ACT_TERM ---- */
+/* ---- 5. Veri ASDU'lari: nesne dizisi kodlanir ve I cercevelerine bolunur ---- */
+
+/* Tipe gore dizinin eleman boyu ve SQ=0 ile tek ASDU'ya sigan nesne sayisi. Gonderilmeyen tipte false doner. */
+static bool get_object_layout(uint8_t type_id, size_t *object_size, size_t *max_count)
+{
+    bool is_supported = true;
+
+    switch (type_id)
+    {
+        case IEC104_ASDU_TYPE_M_SP_NA_1:
+            *object_size = sizeof(iec104_m_sp_na_1_t);
+            *max_count   = IEC104_M_SP_NA_1_MAX_POINTS;
+        break;
+
+        case IEC104_ASDU_TYPE_M_SP_TB_1:
+            *object_size = sizeof(iec104_m_sp_tb_1_t);
+            *max_count   = IEC104_M_SP_TB_1_MAX_POINTS;
+        break;
+
+        case IEC104_ASDU_TYPE_M_ME_TF_1:
+            *object_size = sizeof(iec104_m_me_tf_1_t);
+            *max_count   = IEC104_M_ME_TF_1_MAX_VALUES;
+        break;
+
+        default:
+            is_supported = false;
+        break;
+    }
+
+    return is_supported;
+}
+
+/* Tek ASDU'yu tipin kodlayicisiyla kurar; objects, get_object_layout() ile ayni tipin dizisidir. */
+static size_t build_data_asdu(const iec104_asdu_header_result_t *header, uint8_t type_id, const void *objects,
+                              size_t object_count, uint8_t *asdu)
+{
+    size_t asdu_len = 0U;
+
+    switch (type_id)
+    {
+        case IEC104_ASDU_TYPE_M_SP_NA_1:
+            asdu_len = iec104_asdu_build_m_sp_na_1(header, objects, object_count, asdu, IEC104_ASDU_MAX_LEN);
+        break;
+
+        case IEC104_ASDU_TYPE_M_SP_TB_1:
+            asdu_len = iec104_asdu_build_m_sp_tb_1(header, objects, object_count, asdu, IEC104_ASDU_MAX_LEN);
+        break;
+
+        case IEC104_ASDU_TYPE_M_ME_TF_1:
+            asdu_len = iec104_asdu_build_m_me_tf_1(header, objects, object_count, asdu, IEC104_ASDU_MAX_LEN);
+        break;
+
+        default:
+            asdu_len = 0U;
+        break;
+    }
+
+    return asdu_len;
+}
+
+/*
+ * Nesne dizisini tek ASDU'ya sigan parcalara boler, her parcayi kodlar ve I cercevesi olarak gonderir. Islenen
+ * (gonderilen veya atlanan) nesne sayisini dondurur; pencere dolunca veya tasima reddedince durur. Kodlanamayan
+ * nesne loglanir ve atlanir; boylece cagiran ayni indekste takilmaz ve arkadaki nesneler gider.
+ */
+static size_t send_data(const iec104_asdu_header_result_t *header, uint8_t type_id, const void *objects,
+                        size_t object_count)
+{
+    size_t object_size = 0U;
+    size_t max_count   = 0U;
+    size_t done_count  = 0U;
+
+    if (!get_object_layout(type_id, &object_size, &max_count)) {
+        return 0U;
+    }
+
+    while (done_count < object_count)
+    {
+        /* Guvenli: objects, object_size boyunda object_count elemanli dizidir ve done_count < object_count. */
+        const void *chunk       = (const uint8_t *)objects + (done_count * object_size);
+        size_t      chunk_count = object_count - done_count;
+        uint8_t     asdu[IEC104_ASDU_MAX_LEN];
+
+        if (chunk_count > max_count) {
+            chunk_count = max_count;
+        }
+
+        size_t asdu_len = build_data_asdu(header, type_id, chunk, chunk_count, asdu);
+
+        /* Parca kodlanamadiysa icindeki bir nesne bozuktur; hangisi oldugu nesneler tek tek denenerek bulunur. */
+        if ((asdu_len == 0U) && (chunk_count > 1U))
+        {
+            chunk_count = 1U;
+            asdu_len    = build_data_asdu(header, type_id, chunk, chunk_count, asdu);
+        }
+
+        if (asdu_len == 0U)
+        {
+            CSLOG_ERR("IEC104: Nesne kodlanamadi, atlandi, tip=%u indeks=%u\r\n", (unsigned int)type_id,
+                      (unsigned int)done_count);
+            done_count++;
+            continue;
+        }
+
+        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
+            break;
+        }
+
+        done_count += chunk_count;
+    }
+
+    return done_count;
+}
+
+/* ---- 6. Sorgu: ACT_CON, veri ASDU'lari, ACT_TERM ---- */
 
 /* Sorgunun ACT_CON veya ACT_TERM'unu (IOA=0, QOI) kurar ve I cercevesi olarak gonderir; yanit yuvasini kullanmaz. */
 static bool send_interrogation_frame(uint8_t cause, bool is_negative)
@@ -711,8 +826,9 @@ static bool send_interrogation_frame(uint8_t cause, bool is_negative)
 }
 
 /*
- * Kabul edilen sorguyu ilerletir. TX bir adimi kabul etmezse ayni adim sonraki cagrida yeniden denenir; index
- * yalniz gonderim kabul edilince ilerler. Veriyi uygulama portu (iec104_build_interrogation_asdu) saglar.
+ * Kabul edilen sorguyu ilerletir. TX bir adimi kabul etmezse ayni adim sonraki cagrida yeniden denenir. Veri
+ * kumelerini uygulama portu (iec104_get_interrogation_data) secer; basligi, kodlamayi ve bolmeyi kutuphane yapar.
+ * index ve offset yalniz nesneler gonderime kabul edilince veya atlaninca ilerler.
  */
 static void run_interrogation(void)
 {
@@ -745,51 +861,52 @@ static void run_interrogation(void)
         interrogation->stage = INTERROGATION_DATA;
     }
 
-    /* Adim 2: Veri. Her tur en fazla k penceresi kadar ASDU gider; pencere dolunca send_asdu false doner. */
+    /* Adim 2: Veri. Her tur en fazla k penceresi kadar ASDU gider; pencere dolunca send_data() erken doner. */
     while (interrogation->stage == INTERROGATION_DATA)
     {
-        /* Sorgu yanitinin COT'u QOI ile ayni sayidir (20 istasyon, 21..36 grup 1..16). */
-        const iec104_interrogation_request_t request = {
-            .qoi             = interrogation->qoi,
-            .asdu_index      = interrogation->index,
-            .response_header = {
-                .cause              = interrogation->qoi,
-                .originator_address = interrogation->originator_address,
-                .common_address     = context.config.common_address
-            }
+        /* Sorgu yanitinin COT'u QOI ile ayni sayidir (20 istasyon, 21..36 grup 1..16); OA sorgudan alinir. */
+        const iec104_asdu_header_result_t header = {
+            .cause              = interrogation->qoi,
+            .originator_address = interrogation->originator_address,
+            .common_address     = context.config.common_address
         };
-        uint8_t asdu[IEC104_ASDU_MAX_LEN];
-        size_t  asdu_len = 0U;
+        iec104_interrogation_data_t        data        = {0};
+        size_t                             object_size = 0U;
+        size_t                             max_count   = 0U;
         iec104_interrogation_data_status_t data_status =
-            iec104_build_interrogation_asdu(&request, asdu, sizeof(asdu), &asdu_len);
+            iec104_get_interrogation_data(interrogation->qoi, interrogation->index, &data);
 
+        /* OK ile bos kume veya gonderilmeyen tip sorguyu ilerletemez; hata sayilir. */
         if ((data_status == IEC104_INTERROGATION_DATA_OK) &&
-            ((asdu_len < IEC104_ASDU_HEADER_LEN) || (asdu_len > sizeof(asdu))))
+            ((data.objects == NULL) || (data.object_count == 0U) ||
+             !get_object_layout(data.type_id, &object_size, &max_count)))
         {
             data_status = IEC104_INTERROGATION_DATA_ERROR;
         }
 
-        if (data_status == IEC104_INTERROGATION_DATA_OK)
-        {
-            if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
-                return;
-            }
-
-            if (interrogation->index == SIZE_MAX)
-            {
-                /* Sayac sifira donup ayni veriyi yeniden gondermesin; sorgu olumsuz sonlanir. */
-                interrogation->stage            = INTERROGATION_TERMINATE;
-                interrogation->is_negative_term = true;
-            }
-            else
-            {
-                interrogation->index++;
-            }
-        }
-        else
+        if (data_status != IEC104_INTERROGATION_DATA_OK)
         {
             interrogation->stage            = INTERROGATION_TERMINATE;
             interrogation->is_negative_term = (data_status != IEC104_INTERROGATION_DATA_END);
+        }
+        else
+        {
+            if (interrogation->offset < data.object_count)
+            {
+                /* Guvenli: offset < object_count; isaretci dizinin icinde kalir. */
+                const void *objects = (const uint8_t *)data.objects + (interrogation->offset * object_size);
+
+                interrogation->offset += send_data(&header, data.type_id, objects,
+                                                   data.object_count - interrogation->offset);
+            }
+
+            /* Pencere doldu; kalan nesneler sonraki turda ayni kumeden surer. */
+            if (interrogation->offset < data.object_count) {
+                return;
+            }
+
+            interrogation->index++;
+            interrogation->offset = 0U;
         }
     }
 
@@ -798,12 +915,12 @@ static void run_interrogation(void)
         return;
     }
 
-    CSLOG("IEC104 C_IC_NA_1: Sorgu bitti, QOI=%u P/N=%u ASDU=%u\r\n", (unsigned int)interrogation->qoi,
+    CSLOG("IEC104 C_IC_NA_1: Sorgu bitti, QOI=%u P/N=%u kume=%u\r\n", (unsigned int)interrogation->qoi,
           (unsigned int)interrogation->is_negative_term, (unsigned int)interrogation->index);
     *interrogation = (interrogation_t){ .stage = INTERROGATION_IDLE };
 }
 
-/* ---- 6. Bir APDU'nun yolu ---- */
+/* ---- 7. Bir APDU'nun yolu ---- */
 
 /*
  * rx_buffer icindeki tam APDU'yu isler: cerceve cozumu, oturum (sira numaralari, U istekleri), SBO temizligi ve
@@ -869,7 +986,7 @@ static void process_apdu(size_t apdu_len)
     handle_command(&header, now_ms);
 }
 
-/* ---- 7. Uygulamanin cagirdigi islevler ---- */
+/* ---- 8. Uygulamanin cagirdigi islevler ---- */
 
 static iec104_session_config_t make_session_config(const iec104_config_1_t *config)
 {
@@ -1052,7 +1169,7 @@ iec104_session_close_reason_t iec104_get_close_reason_1(void)
     return context.session.close_reason;
 }
 
-/* ---- 8. Izleme verisi gonderimi ---- */
+/* ---- 9. Izleme verisi gonderimi ---- */
 
 /* Yanit ve sorgu her zaman once gider; STOPDT sirasinda ve M_EI'den once veri gonderilmez. */
 bool iec104_can_send_data(void)
@@ -1073,120 +1190,35 @@ static iec104_asdu_header_result_t make_data_header(uint8_t cause)
 
 size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, size_t point_count)
 {
-    size_t sent_count = 0U;
-
     if ((points == NULL) || !iec104_can_send_data()) {
         return 0U;
     }
 
     const iec104_asdu_header_result_t header = make_data_header(cause);
 
-    /* Her turda bir ASDU'ya sigan kadar nokta kodlanir ve I cercevesi olarak verilir. */
-    while (sent_count < point_count)
-    {
-        uint8_t asdu[IEC104_ASDU_MAX_LEN];
-        size_t  chunk_count = point_count - sent_count;
-
-        if (chunk_count > IEC104_M_SP_NA_1_MAX_POINTS) {
-            chunk_count = IEC104_M_SP_NA_1_MAX_POINTS;
-        }
-
-        size_t asdu_len = iec104_asdu_build_m_sp_na_1(&header, &points[sent_count], chunk_count, asdu,
-                                                          sizeof(asdu));
-        /* Kodlanamayan nesne yeniden denemeyle duzelmez; pencere dolmasindan ayirt edilsin diye loglanir. */
-        if (asdu_len == 0U)
-        {
-            CSLOG_ERR("IEC104: %s kodlanamadi, indeks=%u adet=%u\r\n", "M_SP_NA_1", (unsigned int)sent_count,
-                      (unsigned int)chunk_count);
-            break;
-        }
-
-        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
-            break;
-        }
-
-        sent_count += chunk_count;
-    }
-
-    return sent_count;
+    return send_data(&header, IEC104_ASDU_TYPE_M_SP_NA_1, points, point_count);
 }
 
 size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, size_t point_count)
 {
-    size_t sent_count = 0U;
-
     if ((points == NULL) || !iec104_can_send_data()) {
         return 0U;
     }
 
     const iec104_asdu_header_result_t header = make_data_header(cause);
 
-    while (sent_count < point_count)
-    {
-        uint8_t asdu[IEC104_ASDU_MAX_LEN];
-        size_t  chunk_count = point_count - sent_count;
-
-        if (chunk_count > IEC104_M_SP_TB_1_MAX_POINTS) {
-            chunk_count = IEC104_M_SP_TB_1_MAX_POINTS;
-        }
-
-        size_t asdu_len = iec104_asdu_build_m_sp_tb_1(&header, &points[sent_count], chunk_count, asdu,
-                                                                sizeof(asdu));
-        /* Kodlanamayan nesne yeniden denemeyle duzelmez; pencere dolmasindan ayirt edilsin diye loglanir. */
-        if (asdu_len == 0U)
-        {
-            CSLOG_ERR("IEC104: %s kodlanamadi, indeks=%u adet=%u\r\n", "M_SP_TB_1", (unsigned int)sent_count,
-                      (unsigned int)chunk_count);
-            break;
-        }
-
-        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
-            break;
-        }
-
-        sent_count += chunk_count;
-    }
-
-    return sent_count;
+    return send_data(&header, IEC104_ASDU_TYPE_M_SP_TB_1, points, point_count);
 }
 
 size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count)
 {
-    size_t sent_count = 0U;
-
     if ((values == NULL) || !iec104_can_send_data()) {
         return 0U;
     }
 
     const iec104_asdu_header_result_t header = make_data_header(cause);
 
-    while (sent_count < value_count)
-    {
-        uint8_t asdu[IEC104_ASDU_MAX_LEN];
-        size_t  chunk_count = value_count - sent_count;
-
-        if (chunk_count > IEC104_M_ME_TF_1_MAX_VALUES) {
-            chunk_count = IEC104_M_ME_TF_1_MAX_VALUES;
-        }
-
-        size_t asdu_len = iec104_asdu_build_m_me_tf_1(&header, &values[sent_count], chunk_count, asdu,
-                                                                  sizeof(asdu));
-        /* Kodlanamayan nesne yeniden denemeyle duzelmez; pencere dolmasindan ayirt edilsin diye loglanir. */
-        if (asdu_len == 0U)
-        {
-            CSLOG_ERR("IEC104: %s kodlanamadi, indeks=%u adet=%u\r\n", "M_ME_TF_1", (unsigned int)sent_count,
-                      (unsigned int)chunk_count);
-            break;
-        }
-
-        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
-            break;
-        }
-
-        sent_count += chunk_count;
-    }
-
-    return sent_count;
+    return send_data(&header, IEC104_ASDU_TYPE_M_ME_TF_1, values, value_count);
 }
 
 /*** end of file ***/

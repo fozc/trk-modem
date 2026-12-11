@@ -88,14 +88,12 @@ static bool is_interrogation_supported(uint8_t qoi, int call_count)
 }
 
 /* Sorgu verisi yoktur; sorgu ACT_CON'dan sonra dogrudan ACT_TERM ile biter. */
-static iec104_interrogation_data_status_t build_interrogation_asdu(const iec104_interrogation_request_t *request,
-                                                                   uint8_t *asdu, size_t asdu_size,
-                                                                   size_t *asdu_len, int call_count)
+static iec104_interrogation_data_status_t get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                 iec104_interrogation_data_t *data, int call_count)
 {
-    (void)request;
-    (void)asdu;
-    (void)asdu_size;
-    (void)asdu_len;
+    (void)qoi;
+    (void)data_index;
+    (void)data;
     (void)call_count;
 
     return IEC104_INTERROGATION_DATA_END;
@@ -145,7 +143,7 @@ void setUp(void)
     iec104_is_c_sc_na_1_supported_Stub(is_c_sc_na_1_supported);
     iec104_execute_c_sc_na_1_Stub(execute_c_sc_na_1);
     iec104_is_interrogation_supported_Stub(is_interrogation_supported);
-    iec104_build_interrogation_asdu_Stub(build_interrogation_asdu);
+    iec104_get_interrogation_data_Stub(get_interrogation_data);
     iec104_handle_event_Stub(handle_event);
 }
 

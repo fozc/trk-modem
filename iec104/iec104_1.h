@@ -112,9 +112,10 @@ bool iec104_can_send_data(void);
  * @param[in] cause Iletim nedeni (ornegin IEC104_FRAME_COT_SPONTANEOUS).
  * @param[in] points Gonderilecek noktalar; IOA'lar ardisik olmak zorunda degildir (SQ=0).
  * @param[in] point_count Nokta sayisi.
- * @return Gonderime kabul edilen nokta sayisi. point_count'tan kucukse (pencere dolu, tasima reddetti veya
+ * @return Islenen nokta sayisi. point_count'tan kucukse (pencere dolu, tasima reddetti veya
  *         iec104_can_send_data() false) cagiran kalan noktalari sonraki turda &points[donus] ile yeniden verir.
- * @note Kodlanamayan nokta (IOA 24 biti asiyor, kalitede ayrilmis bit) bulundugu parcayi ve sonrasini durdurur.
+ * @note Kodlanamayan nokta (IOA 24 biti asiyor, kalitede ayrilmis bit, gecersiz zaman) loglanir, atlanir ve
+ *       islenmis sayilir; arkasindaki noktalar gonderilir. Cagiran hicbir durumda ayni indekste takilmaz.
  */
 size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, size_t point_count);
 
@@ -123,7 +124,7 @@ size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, si
  * @param[in] cause Iletim nedeni.
  * @param[in] points Gonderilecek noktalar (SQ=0).
  * @param[in] point_count Nokta sayisi.
- * @return Gonderime kabul edilen nokta sayisi; bkz. iec104_send_m_sp_na_1().
+ * @return Islenen nokta sayisi; bkz. iec104_send_m_sp_na_1().
  */
 size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, size_t point_count);
 
@@ -133,7 +134,7 @@ size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, si
  * @param[in] cause Iletim nedeni.
  * @param[in] values Gonderilecek olcumler (SQ=0).
  * @param[in] value_count Olcum sayisi.
- * @return Gonderime kabul edilen olcum sayisi; bkz. iec104_send_m_sp_na_1().
+ * @return Islenen olcum sayisi; bkz. iec104_send_m_sp_na_1().
  */
 size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count);
 
