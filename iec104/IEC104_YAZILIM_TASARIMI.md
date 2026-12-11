@@ -27,7 +27,7 @@ flowchart LR
     RESULT --> CONTROL[iec104_control_process]
     CONTROL -->|Tipe göre gövde| PARSE[iec104_asdu_parse_*]
     CONTROL -->|Sorgu isteği| APP[Üst uygulama katmanı]
-    CONTROL -->|Tek komut| EXEC[iec104_execute_single_command]
+    CONTROL -->|Tek komut| EXEC[iec104_execute_c_sc_na_1]
     CONTROL -->|Ret veya komut yanıtı| BUILD
     SESSION -->|Bekleyen gönderim| PENDING[iec104_session_send_pending]
     APP -->|Olay alanları| BUILD[iec104_frame_build_asdu]
@@ -74,7 +74,7 @@ Eski kütüphanedeki (`Application/libiec104/iec104.c`) işlevlerin yeni kütüp
 | `iec104_process_s_frame`, `on_ack_received`, `iec104_process_u_frame` | `iec104_session_handle_apci()` | Sıra, onay ve U komutları oturumda. |
 | `iec104_process_i_frame` içindeki tip listeleri ve `switch` | `iec104_control_process()` Adım 3-5 | `supported_command_types`, `get_type_id_length` ve IOA=0 listesi tek işlevde. |
 | `is_command_asdu` ve tek nesne, `C_TS_TA_1` boy ve SQ denetimleri | `iec104_asdu_validate_command_header()` | Oturum kabulünden önce RX içinde çalışır; hata bağlantıyı kapatır, sıra ilerlemez. |
-| `handle_relay_command` | `handle_single_command()` (static) | Röle kararı `iec104_execute_single_command()` portunda. |
+| `handle_relay_command` | `handle_single_command()` (static) | Röle kararı `iec104_execute_c_sc_na_1()` portunda. |
 | `iec104_c_cs_na_1_command_handler` | `handle_clock_sync()` (static) | Saat `iec104_set_clock()` portunda. |
 | `iec104_c_rp_na_1_command_handler` | `handle_reset_process()` (static) | Sonuç `RESET_REQUEST`; reboot uygulamada (3.9). |
 | `iec104_interrogation_handler`, `poll_interrogation` | `start_interrogation()` (static), `iec104_control_poll()` | Veri `iec104_build_interrogation_asdu()` portundan (3.10). |
@@ -317,7 +317,7 @@ flowchart TD
     KIND -->|Hayır| ORDER[Ret sırası: 44, 46, 44, 45, T/PN, 47]
     ORDER -->|Ret| NEG[Olumsuz yanıt]
     ORDER -->|C_IC_NA_1| REQ[Sorgu: 3.10]
-    ORDER -->|C_SC_NA_1| SUP{iec104_is_single_command_supported}
+    ORDER -->|C_SC_NA_1| SUP{iec104_is_c_sc_na_1_supported}
     SUP -->|Hayır| NIOA[COT=47, P/N=1]
     SUP -->|Evet| QU{QU 0 veya 3 ve ayrılmış bit 0 mı?}
     QU -->|Hayır| NCON[Olumsuz ACT_CON]
@@ -329,7 +329,7 @@ flowchart TD
     SE -->|Hayır, SBO açık| MATCH{Aynı IOA, değer, OA ve süre eşleşiyor mu?}
     MATCH -->|Hayır| NCON
     MATCH -->|Evet| CONSUME[Seçimi tüket]
-    SE -->|Hayır, SBO kapalı| EXEC[iec104_execute_single_command]
+    SE -->|Hayır, SBO kapalı| EXEC[iec104_execute_c_sc_na_1]
     CONSUME --> EXEC
     EXEC -->|true| DONE[ACT_CON ve ACT_TERM]
     EXEC -->|false| NCON
@@ -339,12 +339,12 @@ flowchart TD
 
 | Durum | Davranış |
 |---|---|
-| IOA izni | `iec104_is_single_command_supported(ioa)` her komutta, select ve execute için, ret sırasının IOA adımında sorulur. `false` ise `COT=47` döner ve komut uygulanmaz. Select'ten sonra izin kalkarsa execute de `COT=47` alır. |
+| IOA izni | `iec104_is_c_sc_na_1_supported(ioa)` her komutta, select ve execute için, ret sırasının IOA adımında sorulur. `false` ise `COT=47` döner ve komut uygulanmaz. Select'ten sonra izin kalkarsa execute de `COT=47` alır. |
 | SBO açık, select | Seçim IOA, değer, OA ve zamanla kaydedilir. Olumlu `ACT_CON` gider, komut uygulanmaz. Aynı IOA'nın etkin seçimi güncellenir; yoksa boş veya süresi dolmuş yer kullanılır. İki etkin seçim varken başka IOA'ya gelen select olumsuz `ACT_CON` alır ve mevcut seçimler korunur. |
 | SBO açık, execute | Aynı IOA için değer ve OA eşleşmeli, select üzerinden `select_timeout_ms` geçmemiş olmalıdır. Eşleşen seçim uygulama çağrısından önce tüketilir. Değeri veya OA'sı uyuşmayan execute olumsuz `ACT_CON` alır ve süresi dolmamış seçimi korur. |
-| SBO kapalı, execute | Ret sırasından ve QU denetiminden geçen execute doğrudan `iec104_execute_single_command()` işlevine verilir. Süre kullanılmaz. |
+| SBO kapalı, execute | Ret sırasından ve QU denetiminden geçen execute doğrudan `iec104_execute_c_sc_na_1()` işlevine verilir. Süre kullanılmaz. |
 | SBO kapalı, select | Uygulama çağrılmadan olumsuz `ACT_CON` döner. |
-| Uygulama sonucu | `iec104_execute_single_command()` `true` ise `ACT_CON` ve ardından `ACT_TERM` gider. `true`, uygulamanın komutu kabul ettiğini gösterir; fiziksel işlemin tamamlandığını doğrulamaz. `false` ise yalnız olumsuz `ACT_CON` gider; seçim tüketilmiş kalır ve yeni execute için yeniden select gerekir. |
+| Uygulama sonucu | `iec104_execute_c_sc_na_1()` `true` ise `ACT_CON` ve ardından `ACT_TERM` gider. `true`, uygulamanın komutu kabul ettiğini gösterir; fiziksel işlemin tamamlandığını doğrulamaz. `false` ise yalnız olumsuz `ACT_CON` gider; seçim tüketilmiş kalır ve yeni execute için yeniden select gerekir. |
 | Seçimin temizlenmesi | Kabul edilen `STOPDT_ACT` seçimleri `STOPDT_CON` beklenmeden temizler. Yeni TCP bağlantısında uygulama `iec104_control_reset()` çağırır. Komut taşımayan APDU'lar dahil her alım sonucunda süresi dolan seçimler silinir; böylece 32 bit milisaniye sayacı tur attığında (yaklaşık 49,7 gün) eski seçim yeniden geçerli olmaz. Bağlantıda hiç APDU gelmezse (`t3=0` ve karşı taraf sessiz) silme bir sonraki alıma kalır. |
 | Çalışma anında SBO ayarı | `iec104_control_set_sbo()` SBO'yu açar veya kapatır ve select süresini değiştirir. Ayar değişirse bekleyen seçimler silinir; aynı değerlerle çağrı seçimleri korur. SBO açıkken süre 0 verilirse `false` döner, önceki ayar ve seçimler korunur, kontrol çalışmaya devam eder. İstasyon adresi ve `reset_ioa` yalnız `iec104_control_init()` ile verilir. |
 | Yanıt gönderilemezse | Sonuç `REPLY_FAILED` olur. `is_command_executed=true` ise komut uygulamaya verilmiştir; uygulama aynı execute'u yeniden denememelidir. |
@@ -435,14 +435,14 @@ stateDiagram-v2
 | QOI | `IEC104_FRAME_QOI_STATION` (20) ile `IEC104_FRAME_QOI_GROUP_16` (36) arasında olmalıdır; bu aralık dışı uygulamaya sorulmadan olumsuz `ACT_CON` alır. Aralık içindeki QOI'yi `iec104_is_interrogation_supported()` kabul etmezse olumsuz `ACT_CON` gider. Kütüphane ön tanımlı grup listesi tutmaz. |
 | İkinci sorgu | Sorgu IDLE değilken gelen sorgu olumsuz `ACT_CON` alır (yanıt yuvasından). Süren sorgunun QOI ve OA değerleri değişmez. |
 | Kabul | Sonuç `INTERROGATION_STARTED` olur; `ACT_CON`'un TX'e ulaştığını göstermez. Olumlu `ACT_CON` yanıt yuvasına girmez; `CONFIRM` aşamasından `iec104_control_poll()` ile gönderilir ve kabul çağrısında bir kez denenir. Böylece onay beklerken gelen ikinci sorgu `REPLY_OVERLOAD` ile bağlantıyı kapatmaz. |
-| Veri | `iec104_build_interrogation_asdu(header, index, ...)` her ASDU'yu `index`'e göre üretir; başlıkta COT=QOI, OA sorgudan, CA istasyon adresidir. `index` (`size_t`) yalnız `send_asdu` kabul edince ilerler ve sıfıra dönmez; `SIZE_MAX` sırasındaki veri gönderilince sorgu olumsuz `ACT_TERM` ile biter; TX veya `k` penceresi doluysa aynı `index` sonraki `poll`'da tekrar istenir. Her `poll` en fazla `k` ASDU gönderir. |
+| Veri | `iec104_build_interrogation_asdu(request, ...)` her veri ASDU'sunu istekten üretir. `request->qoi` veri kümesini, `request->asdu_index` kümedeki paketi seçer. `request->response_header` içinde COT (sorgu yanıtı; sayısal olarak QOI ile aynı), OA (sorgudan) ve CA (istasyon adresi) hazırdır. Port, başlığın yerel kopyasında SQ'yu seçer ve uygun kodlayıcıyı çağırır; Type ID'yi kodlayıcı yazar, nesne sayısı kodlayıcıya verilen nokta sayısından yazılır. `asdu_index` (`size_t`) yalnız `send_asdu` kabul edince ilerler ve sıfıra dönmez; `SIZE_MAX` sırasındaki veri gönderilince sorgu olumsuz `ACT_TERM` ile biter; TX veya `k` penceresi doluysa aynı `qoi` ve `asdu_index` sonraki `poll`'da tekrar istenir. Her `poll` en fazla `k` ASDU gönderir. |
 | Sonlandırma | `END` olumlu, `ERROR` olumsuz (`P/N=1`) `ACT_TERM` üretir. `ACT_TERM` yalnız son veriden sonra gider ve TX kabul edene kadar aynı P/N ile tekrar denenir; sorgu ancak o zaman IDLE olur. |
-| STOPDT ve kapanış | Aktarım `STARTED` değilken veya yanıt yuvası doluyken aşama ve `index` korunur, veri portu çağrılmaz; sorgu `STARTDT` sonrasında sürer. `STOPDT_ACT` ve `iec104_control_set_sbo()` yalnız SBO seçimlerini temizler. Oturum `CLOSED` ise `poll` sorguyu temizler; yeni bağlantıda `iec104_control_reset()` sorguyu ve seçimleri temizler. |
+| STOPDT ve kapanış | Aktarım `STARTED` değilken veya yanıt yuvası doluyken aşama ve `asdu_index` korunur, veri portu çağrılmaz; sorgu `STARTDT` sonrasında sürer. `STOPDT_ACT` ve `iec104_control_set_sbo()` yalnız SBO seçimlerini temizler. Oturum `CLOSED` ise `poll` sorguyu temizler; yeni bağlantıda `iec104_control_reset()` sorguyu ve seçimleri temizler. |
 | Kendiliğinden olaylar | Eski ürünle aynı kural: sorgu sürerken uygulama `iec104_control_is_interrogation_active()` ile kendiliğinden olayları bekletir. |
 | Çağrı sırası | Uygulama her `iec104_session_poll()` ve `iec104_rx_process()` dönüşünde, oturum işleminden sonra `iec104_control_poll()` çağırır; bekleyen komut yanıtı sorgu çerçevelerinden önce gider. |
 | T biti | Sorgunun T biti `ACT_CON` ve `ACT_TERM`'de korunur. |
 
-**Entegrasyonda yapılacak:** `iec104_is_interrogation_supported()` QOI 20..24 için `true` döner. `iec104_build_interrogation_asdu()` eski üründeki veri kümelerini (hat değerleri, batarya uyarısı, DIN durumları; grup 3 ve 4 için arıza kayıtları) `index` sırasıyla üretir. Bu eşleme sonraki adımdır.
+**Entegrasyonda yapılacak:** `iec104_is_interrogation_supported()` QOI 20..24 için `true` döner. `iec104_build_interrogation_asdu()` eski üründeki veri kümelerini (hat değerleri, batarya uyarısı, DIN durumları; grup 3 ve 4 için arıza kayıtları) `request->qoi` ile seçer ve `asdu_index` sırasıyla üretir. Bu eşleme sonraki adımdır.
 
 ## 4. Oturum ve U çerçeveleri
 
@@ -650,12 +650,12 @@ sequenceDiagram
 - Aynı oturum tek yürütme bağlamından kullanılmalıdır. Port işlevleri beklemeden dönmeli ve aynı oturuma çağrı içinden yeniden girilmemelidir.
 - TX portu bütün APDU’yu kabul ettiğinde `true`, sıfır bayt kabul ettiğinde `false` döndürmelidir. Gönderim tamponu çağrı süresince geçerlidir. Karşı tarafın protokol onayı §5’te işlenir.
 - `iec104_get_uptime_ms()` RTC ayarlarından bağımsız, açılıştan beri geçen monoton milisaniyeyi döndürmelidir; yalnız geçen süre (t1, t2, t3, SBO süresi) için kullanılır. Tarih-saat `iec104_get_clock()` ile RTC'den okunur; RTC geçersizse `SOURCE_INVALID` döner ve zaman etiketi IV=1 ile yazılır.
-- Tek komut portu (`iec104_execute_single_command`) beklemeden dönmeli ve `true` ile yalnız komutun kabul edildiğini bildirmelidir. IOA'ya göre röle, dijital çıkış veya başka bir işlem seçilir.
+- Tek komut portu (`iec104_execute_c_sc_na_1`) beklemeden dönmeli ve `true` ile yalnız komutun kabul edildiğini bildirmelidir. IOA'ya göre röle, dijital çıkış veya başka bir işlem seçilir.
 - Saat portu (`iec104_set_clock`) beklemeden dönmeli ve yalnız takvim olarak geçerli zamanla çağrılır. `true` saatin ayarlandığını bildirir.
 - Uygulama, yeni TCP bağlantısında `iec104_control_reset()` çağırmalıdır. Kontrol ayarları `iec104_control_init()` ile verilir; başarısız init sonrasında kontrol hiçbir komutu işlemez. Web arayüzünden değişen SBO ayarı `iec104_control_set_sbo()` ile uygulanır; `init`'i yeniden çağırmak gerekmez. Çağrı, komutları işleyen aynı uygulama bağlamında yapılmalıdır; ayar yazımı ile seçimlerin silinmesi arasına execute girmemelidir. **Entegrasyonda yapılacak:** mevcut bekleyen yapılandırma akışı (`iec104_process.c`) bu çağrının yeridir.
 - **Entegrasyonda yapılacak (reset):** `reset_ioa`, `ioa_modem_reset` ayarından verilir. İstek tüketildiğinde mevcut `iec104_reboot_process` başlatılır; bu süreç onayın hatta çıkmasını bekler, soketi kapatır ve en son fiziksel reseti yapar. Uygulama döngüsü 3.9'daki denetim sırasını korumalıdır; korunamıyorsa belirli yanıtın TX'e kabul edildiğini bildiren bir mekanizma tasarlanmalıdır.
 - **Adaptörde yapıldı (saat, 7.1):** `iec104_set_clock()`, eski `apply_clock_time()` gibi zamanı `rtc_t` yapısına çevirip `rtc_sync_with_source(..., RTC_SOURCE_IEC104)` çağırmalıdır. 2026 alt sınırı ve son eşitleme kaydı bu işlevde kalır.
-- **Adaptörde yapıldı (tek komut, 7.1); ürün tarafında sınanacak:** `iec104_is_single_command_supported()`, röle IOA'larını tanımalı ve eski üründeki röle ve DIN IOA çakışma denetimini (`configured_ioa_overlaps`) tek bir uygulama girişinden çağırmalıdır. Çakışma varsa iki röle IOA'sı için de `false` döner. Gerçek bir DIN çakışmasının portu `false` döndürdüğü ürün tarafında ayrıca sınanmalıdır. Eski ürünün `sbo_execute_timeout = 0 → 60 s` dönüşümü uygulamada yapılır. Zaman etiketi RTC'den uygulamada üretilir ve `iec104_cp56time2a_t` yapısına çevrilir; RTC geçerli değilse durum `SOURCE_INVALID` verilir. Eski `cp56time2a.c` modülü `bsp.h` ve RTC'ye bağlı olduğu için kütüphaneye alınmaz.
+- **Adaptörde yapıldı (tek komut, 7.1); ürün tarafında sınanacak:** `iec104_is_c_sc_na_1_supported()`, röle IOA'larını tanımalı ve eski üründeki röle ve DIN IOA çakışma denetimini (`configured_ioa_overlaps`) tek bir uygulama girişinden çağırmalıdır. Çakışma varsa iki röle IOA'sı için de `false` döner. Gerçek bir DIN çakışmasının portu `false` döndürdüğü ürün tarafında ayrıca sınanmalıdır. Eski ürünün `sbo_execute_timeout = 0 → 60 s` dönüşümü uygulamada yapılır. Zaman etiketi RTC'den uygulamada üretilir ve `iec104_cp56time2a_t` yapısına çevrilir; RTC geçerli değilse durum `SOURCE_INVALID` verilir. Eski `cp56time2a.c` modülü `bsp.h` ve RTC'ye bağlı olduğu için kütüphaneye alınmaz.
 
 Şablon TX ve iki tek komut işlevi için `false`, zaman için `0` döndürür. Ürün portu bu gövdeleri doldurur. [Port sözleşmesi](iec104_port.h) · [Port şablonu](iec104_port.c)
 
@@ -736,7 +736,7 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-10 | 0.14 | İsim ve biçim adımı: giriş `iec104_rx_process()`, çerçeve çözücüleri `iec104_frame_parse_*`, nesne çözücüleri `iec104_asdu_parse_*`, oturum sonucu `iec104_session_result_t`. İstasyon sorgusu ve tek komut `iec104_asdu_command` modülünde birleşti; komut durumları `OK`, `INVALID_ARGUMENT`, `INVALID_LENGTH`, `INVALID_IOA` oldu. IOA okuması `iec104_frame.h` içinde ortak. Test dosyaları modüllere göre birleşti. Oturum yardımcıları ve alanları ne yaptıklarını söyleyen adlar aldı (`update_sequence_numbers`, `close_if_t1_expired`, `should_send_*_con`, `oldest_unacked_sequence` ...). |
 | 2026-12-10 | 0.15 | Gönderim A adımı: `iec104_frame_cot_t` COT değerleri ve `iec104_frame_build_asdu()` yanıt ASDU kodlayıcısı eklendi. Çağıranın ret sırası altı adım olarak yazıldı. lib60870 tablosuna yanıt gönderim sonucu satırı eklendi. |
 | 2026-12-10 | 0.16 | Gönderim B adımı: oturuma tek komut yanıtı yuvası ve `iec104_session_send_reply()` eklendi (5.1). `ACT_CON` sonrası `ACT_TERM` devri, dolu yuva için `REPLY_OVERLOAD`, yuva süresi için `REPLY_TIMEOUT`. Alım girişi dolu yuvayla gelen I komutunu uygulamaya vermez. COT bayt düzeni sabitleri `iec104_frame.h` içinde public oldu. lib60870 tablosuna `STARTDT` satırı eklendi. |
-| 2026-12-10 | 0.17 | Tek komut adımı: `iec104_control` modülü ret sırasını, QU, SBO (ayara göre, IOA'ya göre iki yerlik tablo) ve uygulama çağrısını tek akışta uygular (3.5). Süresi dolan seçimler her alım sonucunda silinir. Porta `iec104_is_single_command_supported()` ve `iec104_execute_single_command()` eklendi; IOA'nın neye karşılık geldiğine uygulama karar verir. Alım sonucu çözülen APCI'yi taşır. lib60870 tablosuna `C_SC_NA_1` satırları eklendi. |
+| 2026-12-10 | 0.17 | Tek komut adımı: `iec104_control` modülü ret sırasını, QU, SBO (ayara göre, IOA'ya göre iki yerlik tablo) ve uygulama çağrısını tek akışta uygular (3.5). Süresi dolan seçimler her alım sonucunda silinir. Porta `iec104_is_c_sc_na_1_supported()` ve `iec104_execute_c_sc_na_1()` eklendi; IOA'nın neye karşılık geldiğine uygulama karar verir. Alım sonucu çözülen APCI'yi taşır. lib60870 tablosuna `C_SC_NA_1` satırları eklendi. |
 | 2026-12-11 | 0.18 | İzleme kodlayıcıları: `iec104_asdu_build_single_points()` ve `iec104_asdu_build_timed_single_points()` eklendi (3.6). SQ=1 desteği, sabit geçersiz zaman etiketi, ortak CP56Time2a doğrulaması. COT enum'una `SPONTANEOUS` (3) ve `INTERROGATED_STATION` (20) eklendi. |
 | 2026-12-11 | 0.19 | Kontrol katmanında ret zinciri tip bazında `switch` ile düzenlendi; davranış ve yanıt baytları değişmedi. Alım sonucundaki `asdu_kind` yerine Type ID taşıyan `asdu_type` geldi. `iec104_asdu_type_t` eski ürünün `iec104_data_types.h` listesinden alındı ve `iec104_command_type_t` ile `M_SP_*_TYPE_ID` sabitlerinin yerini aldı. `NONE` tel aralığının dışında (256) tutulur; böylece telden gelen Type ID 0 da `COT=44` alır. Fonksiyon uzunluk sınırı 150 satıra çıkarıldı. İşaretçilerde `_ptr` soneki kullanılabilir (CS-7.1 revizyonu): alımda `data_ptr`, tek nokta çözücülerinde `payload_ptr`. |
 | 2026-12-11 | 0.20 | `C_TS_TA_1` eklendi (3.7): `iec104_asdu_parse_test_command()`, alım sonucunda `test_command` üyesi ve kontrolde ortak ret sırasından sonra istekteki gövdeyi aynen döndüren olumlu `ACT_CON`. lib60870 ile genel adres ve COT sırası farkı tabloya yazıldı. |
@@ -748,3 +748,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.26 | Alım sonucu gövdeyi taşımaz; kontrol gövdeyi tipine göre çözer, `is_ioa_supported()` kalktı, tek komutun IOA sorgusu `handle_single_command()` ilk adımı oldu, `C_CS_NA_1` ve `C_RP_NA_1` gövdeleri `handle_*` işlevlerine taşındı. `iec104_frame_write_ioa()` çekirdeğe alındı. Eski koddan yeni karşılıklara tablosu (1.1) eklendi. |
 | 2026-12-11 | 0.27 | Ürün adaptörü iskeleti (7.1): eski `iec104.h` adları yeni kütüphane üzerinde, kök `iec104_adapter/` dizininde. Eski başlıkla aynı dosyada derlenebilmesi için `IEC104_START_BYTE` adı `IEC104_FRAME_START_BYTE` oldu. |
 | 2026-12-11 | 0.28 | Başlatma sonu (7.1): adaptör `M_EI_NA_1`'i her TCP oturumunun ilk STARTDT'sinde gönderir, gönderilemezse yeniden dener ve t1 sonunda `INIT_TIMEOUT` ile kapatır. Kütüphaneye `IEC104_FRAME_COT_INITIALIZED` eklendi. lib60870 tablosuna M_EI satırı eklendi. |
+| 2026-12-11 | 0.29 | Port API'si: komut portlarının adı Type ID'yi taşır (`iec104_is_c_sc_na_1_supported()`, `iec104_execute_c_sc_na_1()`); ileride eklenecek komut tipleri kendi port işlevlerini alır. Sorgu verisi portu `iec104_interrogation_request_t` (`qoi`, `asdu_index`, `response_header`) alır; QOI artık COT alanında örtük taşınmaz. Davranış değişmedi. |

@@ -30,12 +30,12 @@ void test_unimplemented_tx_does_not_accept_a_frame(void)
  * On kosul: Tek komut portu sablon uygulamasiyla derlenmis.
  * Yontem:   IOA=100 icin destek sorgula ve deger 1 ile uygulamayi dene.
  * Beklenen: Iki sonuc da false.
- * Kaynak:   iec104_is_single_command_supported ve iec104_execute_single_command sozlesmesi.
+ * Kaynak:   iec104_is_c_sc_na_1_supported ve iec104_execute_c_sc_na_1 sozlesmesi.
  */
 void test_unimplemented_single_command_port_rejects_commands(void)
 {
-    TEST_ASSERT_FALSE(iec104_is_single_command_supported(100U));
-    TEST_ASSERT_FALSE(iec104_execute_single_command(100U, true));
+    TEST_ASSERT_FALSE(iec104_is_c_sc_na_1_supported(100U));
+    TEST_ASSERT_FALSE(iec104_execute_c_sc_na_1(100U, true));
 }
 
 /**
@@ -73,13 +73,17 @@ void test_unimplemented_clock_read_returns_invalid_source(void)
  */
 void test_unimplemented_interrogation_ports_support_nothing(void)
 {
-    const iec104_asdu_header_result_t header = { .cause = 20U, .common_address = 1U };
+    const iec104_interrogation_request_t request = {
+        .qoi             = 20U,
+        .asdu_index      = 0U,
+        .response_header = { .cause = 20U, .common_address = 1U }
+    };
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
     size_t  asdu_len = 0U;
 
     TEST_ASSERT_FALSE(iec104_is_interrogation_supported(20U));
     TEST_ASSERT_EQUAL(IEC104_INTERROGATION_DATA_END,
-                      iec104_build_interrogation_asdu(&header, 0U, asdu, sizeof(asdu), &asdu_len));
+                      iec104_build_interrogation_asdu(&request, asdu, sizeof(asdu), &asdu_len));
 }
 
 /*** end of file ***/

@@ -82,7 +82,7 @@ typedef enum
 typedef struct
 {
     iec104_control_status_t status;
-    bool                    is_command_executed;    /* Tek komut iec104_execute_single_command() ile kabul edildi. */
+    bool                    is_command_executed;    /* Tek komut iec104_execute_c_sc_na_1() ile kabul edildi. */
 } iec104_control_result_t;
 
 /**
@@ -155,7 +155,7 @@ bool iec104_control_is_interrogation_active(const iec104_control_t *control);
  * @note asdu_type NONE ise (ornegin dolu yuva nedeniyle REPLY_OVERLOAD) tek komut portu cagrilmaz.
  * @note Oturum alim ile bu cagri arasinda kapandiysa sonuc IGNORED olur; komut islenmez, yanit denenmez.
  * @note Ret sirasi: tip (44), CA (46), govde boyu (44), COT ACT degil (45), T veya P/N (olumsuz ACT_CON),
- *       IOA (47). Tek komutta IOA adimi iec104_is_single_command_supported() ile select ve execute icin sorulur.
+ *       IOA (47). Tek komutta IOA adimi iec104_is_c_sc_na_1_supported() ile select ve execute icin sorulur.
  * @note Her alim sonucunda, komut tasimasa da, suresi dolan SBO secimleri silinir.
  * @note SBO secimleri IOA'ya gore tutulur. Ayni IOA'nin secimi guncellenir, suresi dolmus yer yeniden
  *       kullanilir. IEC104_CONTROL_SELECTION_COUNT etkin secim varken baska IOA'ya gelen select olumsuz

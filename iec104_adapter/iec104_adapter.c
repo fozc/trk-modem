@@ -616,7 +616,7 @@ static bool has_local_io_overlap(void)
     return false;
 }
 
-bool iec104_is_single_command_supported(uint32_t ioa)
+bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
 {
     bool is_relay = (ioa == adapter.local_io.relay[0]) || (ioa == adapter.local_io.relay[1]);
 
@@ -635,9 +635,9 @@ bool iec104_is_single_command_supported(uint32_t ioa)
     return true;
 }
 
-bool iec104_execute_single_command(uint32_t ioa, bool value)
+bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value)
 {
-    /* iec104_is_single_command_supported() IOA'nin iki roleden biri oldugunu dogruladi. */
+    /* iec104_is_c_sc_na_1_supported() IOA'nin iki roleden biri oldugunu dogruladi. */
     uint8_t channel = 1U;
 
     if (ioa == adapter.local_io.relay[0]) {
@@ -698,12 +698,11 @@ bool iec104_is_interrogation_supported(uint8_t qoi)
     return false;
 }
 
-iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_asdu_header_result_t *header,
-                                                                   size_t index, uint8_t *asdu, size_t asdu_size,
+iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_interrogation_request_t *request,
+                                                                   uint8_t *asdu, size_t asdu_size,
                                                                    size_t *asdu_len)
 {
-    (void)header;
-    (void)index;
+    (void)request;
     (void)asdu;
     (void)asdu_size;
     (void)asdu_len;

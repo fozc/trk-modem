@@ -143,7 +143,7 @@ static iec104_control_result_t handle_single_command(iec104_control_t *control, 
     iec104_control_result_t result      = { .status = IEC104_CONTROL_REPLIED };
     bool                    is_accepted = false;
 
-    if (!iec104_is_single_command_supported(command->ioa))
+    if (!iec104_is_c_sc_na_1_supported(command->ioa))
     {
         CSLOG_WARN("IEC104 Kontrol: tip=%u reddedildi, COT=%u\r\n", (unsigned int)reply->type_id,
                    (unsigned int)IEC104_FRAME_COT_UNKNOWN_IOA);
@@ -182,7 +182,7 @@ static iec104_control_result_t handle_single_command(iec104_control_t *control, 
     }
     else
     {
-        result.is_command_executed = iec104_execute_single_command(command->ioa, command->value);
+        result.is_command_executed = iec104_execute_c_sc_na_1(command->ioa, command->value);
         is_accepted                = result.is_command_executed;
         CSLOG("IEC104 Kontrol: IOA=%lu execute, deger=%u, uygulama %s\r\n", (unsigned long)command->ioa,
               (unsigned int)command->value, is_accepted ? "kabul etti" : "reddetti");
@@ -410,15 +410,20 @@ void iec104_control_poll(iec104_control_t *control, iec104_session_t *session)
     /* Her tur en fazla k penceresi kadar ASDU gonderir; pencere dolunca send_asdu false doner. */
     while (interrogation->stage == IEC104_INTERROGATION_DATA)
     {
-        const iec104_asdu_header_result_t header = {
-            .cause              = interrogation->qoi,
-            .originator_address = interrogation->originator_address,
-            .common_address     = control->config.station_address
+        /* Sorgu yanitinin COT'u QOI ile ayni sayidir (20 istasyon, 21..36 grup 1..16). */
+        const iec104_interrogation_request_t request = {
+            .qoi             = interrogation->qoi,
+            .asdu_index      = interrogation->index,
+            .response_header = {
+                .cause              = interrogation->qoi,
+                .originator_address = interrogation->originator_address,
+                .common_address     = control->config.station_address
+            }
         };
         uint8_t asdu[IEC104_ASDU_MAX_LEN];
         size_t  asdu_len = 0U;
         iec104_interrogation_data_status_t data_status =
-            iec104_build_interrogation_asdu(&header, interrogation->index, asdu, sizeof(asdu), &asdu_len);
+            iec104_build_interrogation_asdu(&request, asdu, sizeof(asdu), &asdu_len);
 
         if ((data_status == IEC104_INTERROGATION_DATA_OK) &&
             ((asdu_len < IEC104_ASDU_HEADER_LEN) || (asdu_len > sizeof(asdu))))

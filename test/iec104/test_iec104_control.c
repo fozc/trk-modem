@@ -92,14 +92,17 @@ static iec104_rx_result_t   received;
  * error_index'te ERROR doner. */
 typedef struct
 {
-    size_t                      count;
-    size_t                      error_index;
-    bool                        is_endless;
-    bool                        should_block_tx_on_error;
-    uint32_t                    call_count;
-    uint32_t                    supported_call_count;
-    uint8_t                     last_asked_qoi;
-    iec104_asdu_header_result_t header;
+    size_t                          count;
+    size_t                          error_index;
+    bool                            is_endless;
+    bool                            should_block_tx_on_error;
+    uint32_t                        call_count;
+    uint32_t                        supported_call_count;
+    uint8_t                         last_asked_qoi;
+    iec104_interrogation_request_t  request;            /* Son veri istegi. */
+    size_t                          asked_indexes[16];  /* Istenen asdu_index sirasi. */
+    uint8_t                         asked_qois[16];     /* Ayni siradaki istegin QOI'si. */
+    size_t                          asked_count;
 } data_port_t;
 
 static data_port_t data_port;
@@ -128,7 +131,7 @@ static uint32_t get_time_ms(int call_count)
     return now_ms;
 }
 
-static bool execute_single_command(uint32_t ioa, bool value, int call_count)
+static bool execute_c_sc_na_1(uint32_t ioa, bool value, int call_count)
 {
     (void)call_count;
     command_port.call_count++;
@@ -139,7 +142,7 @@ static bool execute_single_command(uint32_t ioa, bool value, int call_count)
 }
 
 /* Uygulamanin nokta listesi: IOA=100, 200 ve 250 tek komut olarak tanimli. */
-static bool is_single_command_supported(uint32_t ioa, int call_count)
+static bool is_c_sc_na_1_supported(uint32_t ioa, int call_count)
 {
     (void)call_count;
     command_port.supported_call_count++;
@@ -147,14 +150,22 @@ static bool is_single_command_supported(uint32_t ioa, int call_count)
     return is_command_allowed && ((ioa == FIRST_IOA) || (ioa == SECOND_IOA) || (ioa == THIRD_IOA));
 }
 
-static iec104_interrogation_data_status_t build_interrogation_asdu(const iec104_asdu_header_result_t *header,
-                                                                   size_t index, uint8_t *asdu,
-                                                                   size_t asdu_size, size_t *asdu_len,
-                                                                   int call_count)
+static iec104_interrogation_data_status_t build_interrogation_asdu(const iec104_interrogation_request_t *request,
+                                                                   uint8_t *asdu, size_t asdu_size,
+                                                                   size_t *asdu_len, int call_count)
 {
+    const iec104_asdu_header_result_t *header = &request->response_header;
+    const size_t                       index  = request->asdu_index;
+
     (void)call_count;
     data_port.call_count++;
-    data_port.header = *header;
+    data_port.request = *request;
+    if (data_port.asked_count < (sizeof(data_port.asked_indexes) / sizeof(data_port.asked_indexes[0])))
+    {
+        data_port.asked_indexes[data_port.asked_count] = index;
+        data_port.asked_qois[data_port.asked_count]    = request->qoi;
+        data_port.asked_count++;
+    }
 
     if (index == data_port.error_index)
     {
@@ -220,8 +231,8 @@ void setUp(void)
     data_port.error_index    = NO_DATA_ERROR;
     iec104_send_frame_Stub(send_frame);
     iec104_get_uptime_ms_Stub(get_time_ms);
-    iec104_execute_single_command_Stub(execute_single_command);
-    iec104_is_single_command_supported_Stub(is_single_command_supported);
+    iec104_execute_c_sc_na_1_Stub(execute_c_sc_na_1);
+    iec104_is_c_sc_na_1_supported_Stub(is_c_sc_na_1_supported);
     iec104_set_clock_Stub(set_clock);
     iec104_build_interrogation_asdu_Stub(build_interrogation_asdu);
     iec104_is_interrogation_supported_Stub(is_interrogation_supported);
@@ -686,7 +697,7 @@ void test_any_apdu_clears_expired_selection(void)
  * @brief Select'ten sonra izin kalkarsa execute IOA hatasi alir ve uygulanmaz.
  * On kosul: SBO acik; IOA=100 secildi.
  * Yontem:   Uygulamanin iznini kaldir, ardindan eslesen execute gonder.
- * Beklenen: COT=47 ve P/N=1; iec104_execute_single_command() cagrilmaz.
+ * Beklenen: COT=47 ve P/N=1; iec104_execute_c_sc_na_1() cagrilmaz.
  * Kaynak:   iec104_port.h: izin select ve execute icin her komutta sorulur.
  */
 void test_execute_is_rejected_when_permission_is_removed_after_select(void)
@@ -1486,8 +1497,9 @@ void test_interrogation_runs_confirm_data_terminate_in_order(void)
     assert_data_frame(2U, 1U, 20U, 7U);
     assert_data_frame(3U, 2U, 20U, 7U);
     assert_interrogation_frame(4U, COT_ACT_TERM, 20U, 7U);
-    TEST_ASSERT_EQUAL_UINT8(20U, data_port.header.cause);
-    TEST_ASSERT_EQUAL_UINT16(STATION_ADDRESS, data_port.header.common_address);
+    TEST_ASSERT_EQUAL_UINT8(20U, data_port.request.qoi);
+    TEST_ASSERT_EQUAL_UINT8(20U, data_port.request.response_header.cause);
+    TEST_ASSERT_EQUAL_UINT16(STATION_ADDRESS, data_port.request.response_header.common_address);
     TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
 }
 
@@ -1525,6 +1537,17 @@ void test_interrogation_waits_on_tx_and_window_without_skipping(void)
     assert_data_frame(3U, 2U, 21U, 0U);
     assert_interrogation_frame(4U, COT_ACT_TERM, 21U, 0U);
     TEST_ASSERT_FALSE(iec104_control_is_interrogation_active(&control));
+
+    /* Pencere doluyken reddedilen asdu_index=1 ayni QOI ile tekrar istenir; sira atlanmaz. Her istegin
+     * (qoi, asdu_index) cifti ayri denetlenir. */
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(3U, data_port.asked_count);
+    for (size_t call = 0U; call < 3U; call++) {
+        TEST_ASSERT_EQUAL_UINT8(21U, data_port.asked_qois[call]);
+    }
+
+    TEST_ASSERT_EQUAL_UINT(0U, data_port.asked_indexes[0]);
+    TEST_ASSERT_EQUAL_UINT(1U, data_port.asked_indexes[1]);
+    TEST_ASSERT_EQUAL_UINT(1U, data_port.asked_indexes[2]);
 }
 
 /**

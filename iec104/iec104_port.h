@@ -5,7 +5,8 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * IEC 104 kutuphanesinin tasima, zaman ve tek komut portunu tanimlar.
+ * IEC 104 kutuphanesinin tasima, zaman, komut, saat ve sorgu portlarini tanimlar. Komut portlarinin adi isledikleri
+ * Type ID'yi tasir (ornegin C_SC_NA_1 icin iec104_execute_c_sc_na_1).
  */
 
 #ifndef IEC104_PORT_H
@@ -36,26 +37,26 @@ bool iec104_send_frame(void *tx_context, const uint8_t *frame, size_t frame_len)
 uint32_t iec104_get_uptime_ms(void);
 
 /**
- * @brief IOA'nin bu istasyonda tek komut (C_SC_NA_1) olarak tanimli ve su an izinli olup olmadigini sorar.
+ * @brief C_SC_NA_1 (tek komut): IOA'nin bu istasyonda tanimli ve su an izinli olup olmadigini sorar.
  *        Bu islevi uygulamanin portu saglar.
  * @param[in] ioa Komuttaki bilgi nesnesi adresi.
  * @return true komut islenebilir, false komut IOA hatasi (COT=47) ile reddedilir.
  * @note Kontrol katmani bu islevi select ve execute icin her komutta cagirir. Select'ten sonra izin
- *       kalkarsa execute de reddedilir ve iec104_execute_single_command() cagrilmaz.
+ *       kalkarsa execute de reddedilir ve iec104_execute_c_sc_na_1() cagrilmaz.
  * @note IOA'nin role, dijital cikis veya baska bir islem olduguna uygulama karar verir. Uygulama burada
  *       yapilandirilmis IOA'larin cakismadigini da denetler.
  */
-bool iec104_is_single_command_supported(uint32_t ioa);
+bool iec104_is_c_sc_na_1_supported(uint32_t ioa);
 
 /**
- * @brief Tek komutu uygular. Bu islevi uygulamanin portu saglar.
- * @param[in] ioa iec104_is_single_command_supported() ile kabul edilmis IOA.
+ * @brief C_SC_NA_1 (tek komut): komutu uygular. Bu islevi uygulamanin portu saglar.
+ * @param[in] ioa iec104_is_c_sc_na_1_supported() ile kabul edilmis IOA.
  * @param[in] value Komut degeri (SCS): true 1, false 0.
  * @return true uygulama komutu kabul etti; ACT_CON ve ACT_TERM gonderilir. false ise olumsuz ACT_CON gider.
  * @note true, fiziksel islemin tamamlandigini dogrulamaz.
  * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
  */
-bool iec104_execute_single_command(uint32_t ioa, bool value);
+bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value);
 
 /**
  * @brief RTC'den guncel tarih-saati CP56Time2a alanlari olarak okur. Bu islevi uygulamanin portu saglar.
@@ -96,23 +97,34 @@ typedef enum
     IEC104_INTERROGATION_DATA_ERROR     /* ASDU kurulamadi; sorgu olumsuz ACT_TERM ile biter. */
 } iec104_interrogation_data_status_t;
 
+/** @brief Sorgu verisi portuna verilen istek: hangi sorgunun kacinci veri ASDU'su ve hangi baslikla. */
+typedef struct
+{
+    uint8_t                     qoi;                /* IEC104_FRAME_QOI_STATION..IEC104_FRAME_QOI_GROUP_16 */
+    size_t                      asdu_index;         /* Bu sorgudaki veri ASDU sirasi, 0'dan baslar. */
+    iec104_asdu_header_result_t response_header;    /* COT, OA ve CA hazir. */
+} iec104_interrogation_request_t;
+
 /**
- * @brief Genel veya grup sorgusunun index sirasindaki veri ASDU'sunu kodlar. Bu islevi uygulamanin portu saglar.
- * @param[in] header Hazir baslik: cause sorgunun QOI'si (20..36), originator_address sorgudan, common_address
- *                   istasyon adresi. Tip, nesne sayisi ve SQ'yu kodlayici yazar.
- * @param[in] index 0'dan baslayan ASDU sirasi. Gonderim kabul edilmezse ayni index tekrar istenir. SIZE_MAX
- *                  sirasindaki ASDU gonderildikten sonra sorgu olumsuz ACT_TERM ile biter; index sifira donmez.
+ * @brief C_IC_NA_1 (genel/grup sorgusu): sorgunun asdu_index sirasindaki veri ASDU'sunu kodlar. Bu islevi
+ *        uygulamanin portu saglar.
+ * @param[in] request qoi veri kumesini, asdu_index kumedeki paketi secer. response_header'da COT (sorgu
+ *                    yaniti, QOI ile ayni sayi), OA (sorgudan) ve CA (istasyon adresi) hazirdir. Port basligin
+ *                    yerel kopyasinda SQ'yu secer; Type ID'yi kodlayici yazar, nesne sayisi kodlayiciya verilen
+ *                    nokta sayisindan yazilir.
  * @param[out] asdu Hedef tampon.
  * @param[in] asdu_size Hedef tamponun boyu.
  * @param[out] asdu_len OK ile yazilan ASDU boyu.
  * @return OK, END veya ERROR.
- * @note ASDU index'e gore uretilir; cagri kaydi tuketmez. Ayni index birden cok kez istenebilir.
+ * @note ASDU sira numarasina gore uretilir; cagri kaydi tuketmez. Gonderim kabul edilmezse ayni qoi ve
+ *       asdu_index tekrar istenir. SIZE_MAX sirasindaki ASDU gonderildikten sonra sorgu olumsuz ACT_TERM ile
+ *       biter; sira sifira donmez.
  * @note Aktarim durmusken (STOPDT) veya yanit yuvasi doluyken cagrilmaz.
  * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
  */
-iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_asdu_header_result_t *header,
-                                                                   size_t index, uint8_t *asdu,
-                                                                   size_t asdu_size, size_t *asdu_len);
+iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_interrogation_request_t *request,
+                                                                   uint8_t *asdu, size_t asdu_size,
+                                                                   size_t *asdu_len);
 
 #endif /* IEC104_PORT_H */
 

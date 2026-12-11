@@ -26,7 +26,7 @@ uint32_t iec104_get_uptime_ms(void)
 }
 
 /* Bu govde port edilirken uygulamanin tek komut IOA listesine ve cakisma denetimine baglanir. */
-bool iec104_is_single_command_supported(uint32_t ioa)
+bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
 {
     (void)ioa;
 
@@ -34,7 +34,7 @@ bool iec104_is_single_command_supported(uint32_t ioa)
 }
 
 /* Bu govde port edilirken IOA'ya gore role, dijital cikis veya diger islemlere baglanir. */
-bool iec104_execute_single_command(uint32_t ioa, bool value)
+bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value)
 {
     (void)ioa;
     (void)value;
@@ -67,12 +67,11 @@ bool iec104_is_interrogation_supported(uint8_t qoi)
 }
 
 /* Bu govde port edilirken urunun destekledigi gruplarin veri kumelerine baglanir. Sablon veri gondermez. */
-iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_asdu_header_result_t *header,
-                                                                   size_t index, uint8_t *asdu,
-                                                                   size_t asdu_size, size_t *asdu_len)
+iec104_interrogation_data_status_t iec104_build_interrogation_asdu(const iec104_interrogation_request_t *request,
+                                                                   uint8_t *asdu, size_t asdu_size,
+                                                                   size_t *asdu_len)
 {
-    (void)header;
-    (void)index;
+    (void)request;
     (void)asdu;
     (void)asdu_size;
     (void)asdu_len;
