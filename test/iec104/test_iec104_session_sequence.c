@@ -1082,5 +1082,88 @@ void test_t3_probe_times_out_when_tx_fails_until_deadline(void)
     TEST_ASSERT_EQUAL_UINT(2U, transport.attempts);
 }
 
+/**
+ * @brief Onay izlemesi yalniz izlenen son I cercevesini kapsayan N(R) ile tamamlanir.
+ * On kosul: STARTDT tamamlanmis, k=2; iki I cercevesi gonderilmis ve izleme baslatilmis.
+ * Yontem:   Once N(R)=1, sonra N(R)=2 ile S cercevesi al.
+ * Beklenen: Ilk onay yalniz birinci cerceveyi kapsar, izleme surer. Ikinci onayla izleme tamamlanir.
+ * Kaynak:   Eski iec104.c on_ack_received(): olay, son cercevesini kapsayan onayla tamamlanir.
+ */
+void test_tracked_ack_completes_when_last_frame_is_acked(void)
+{
+    transport_t transport = { .writable = true };
+    const iec104_session_config_t config = { .t1_ms = 100U, .k = 2U, .w = 2U, .t2_ms = 10U };
+    iec104_session_t session = {0};
+
+    start_session(&session, &transport, &config);
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, asdu, sizeof(asdu)));
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, asdu, sizeof(asdu)));
+    iec104_session_track_ack(&session);
+    TEST_ASSERT_FALSE(iec104_session_is_tracked_ack_received(&session));
+
+    TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, receive_ack(&session, 1U));
+    TEST_ASSERT_FALSE(iec104_session_is_tracked_ack_received(&session));
+
+    TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, receive_ack(&session, 2U));
+    TEST_ASSERT_TRUE(iec104_session_is_tracked_ack_received(&session));
+}
+
+/**
+ * @brief Onaysiz I cercevesi yokken baslatilan izleme hemen tamamlanir; sonuc kapanistan sonra da okunur.
+ * On kosul: STARTDT tamamlanmis; tek I cercevesi gonderilmis ve onaylanmis.
+ * Yontem:   Izlemeyi baslat, sonra oturumu kapat.
+ * Beklenen: Izleme iki durumda da tamamlanmis okunur.
+ * Kaynak:   iec104_session_track_ack() sozlesmesi: ayni TCP parcasinda onaydan sonra gelen kapanis teslim
+ *           bilgisini silmez.
+ */
+void test_tracked_ack_is_immediate_without_unacked_frames_and_survives_close(void)
+{
+    transport_t transport = { .writable = true };
+    const iec104_session_config_t config = { .t1_ms = 100U, .k = 2U, .w = 2U, .t2_ms = 10U };
+    iec104_session_t session = {0};
+
+    start_session(&session, &transport, &config);
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, receive_ack(&session, 1U));
+
+    iec104_session_track_ack(&session);
+    TEST_ASSERT_TRUE(iec104_session_is_tracked_ack_received(&session));
+
+    iec104_session_close(&session, IEC104_SESSION_CLOSE_INVALID_FRAME);
+    TEST_ASSERT_TRUE(iec104_session_is_tracked_ack_received(&session));
+}
+
+/**
+ * @brief Onay izlemesi 32767'den sifira gecen sira numaralarinda dogru calisir.
+ * On kosul: k=2; 32767 I cercevesi gonderilip onaylanmis. Sonra N(S)=32767 ve N(S)=0 gonderilmis, izleme baslamis.
+ * Yontem:   Once N(R)=0, sonra N(R)=1 ile S cercevesi al.
+ * Beklenen: N(R)=0 yalniz 32767 numarali cerceveyi kapsar, izleme surer. N(R)=1 ile tamamlanir.
+ * Kaynak:   IEC 104 referansi bolum 4.2.1, mod 32768.
+ */
+void test_tracked_ack_handles_sequence_wrap(void)
+{
+    transport_t transport = { .writable = true };
+    const iec104_session_config_t config = { .t1_ms = 100U, .k = 2U, .w = 2U, .t2_ms = 10U };
+    iec104_session_t session = {0};
+
+    start_session(&session, &transport, &config);
+    for (uint16_t sequence = 0U; sequence < 32767U; sequence++)
+    {
+        TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, asdu, sizeof(asdu)));
+        TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, receive_ack(&session, (uint16_t)(sequence + 1U)));
+    }
+
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, asdu, sizeof(asdu)));
+    TEST_ASSERT_TRUE(iec104_session_send_asdu(&session, asdu, sizeof(asdu)));
+    TEST_ASSERT_EQUAL_UINT16(1U, session.send_sequence);
+    iec104_session_track_ack(&session);
+
+    TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, receive_ack(&session, 0U));
+    TEST_ASSERT_FALSE(iec104_session_is_tracked_ack_received(&session));
+
+    TEST_ASSERT_EQUAL(IEC104_SESSION_ACCEPTED, receive_ack(&session, 1U));
+    TEST_ASSERT_TRUE(iec104_session_is_tracked_ack_received(&session));
+}
+
 /*** end of file ***/
 

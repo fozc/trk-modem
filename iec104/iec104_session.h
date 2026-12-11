@@ -86,6 +86,9 @@ typedef struct
     size_t                        reply_len;                /**< Yuvadaki yanitin boyu; sifirsa yuva bostur. */
     bool                          should_send_act_term;     /**< ACT_CON gidince ayni kare ACT_TERM olarak gidecek. */
     uint32_t                      reply_pending_since_ms;   /**< Yuvadaki yanitin beklemeye basladigi zaman. */
+    bool                          is_tracking_ack;          /**< tracked_sequence icin onay bekleniyor. */
+    uint16_t                      tracked_sequence;         /**< Izlenen son I cercevesinden sonraki N(S). */
+    bool                          is_tracked_ack_received;  /**< Izlenen cerceveyi kapsayan N(R) alindi. */
 } iec104_session_t;
 
 /**
@@ -138,6 +141,23 @@ void iec104_session_send_pending(iec104_session_t *session);
  * @pre Ayni oturuma tek baglamdan erisilir. ISR icinden cagrilmaz.
  */
 void iec104_session_poll(iec104_session_t *session);
+
+/**
+ * @brief Su ana kadar gonderilen son I cercevesinin onayini izlemeye baslar.
+ * @param[in,out] session Oturum nesnesi.
+ * @note Ayni anda tek izleme vardir; yeni cagri oncekinin yerini alir. Onaysiz I cercevesi yoksa izleme hemen
+ *       tamamlanir. Sonuc iec104_session_is_tracked_ack_received() ile okunur ve oturum kapansa da korunur; boylece
+ *       ayni TCP parcasinda onaydan sonra gelen kapanis teslim bilgisini silmez.
+ * @pre Ayni oturuma tek baglamdan erisilir. ISR icinden cagrilmaz.
+ */
+void iec104_session_track_ack(iec104_session_t *session);
+
+/**
+ * @brief Izlenen I cercevesini kapsayan gecerli N(R) alindi mi.
+ * @param[in] session Oturum nesnesi.
+ * @return true: iec104_session_track_ack() cagrisindan onceki butun I cerceveleri karsi tarafca onaylandi.
+ */
+bool iec104_session_is_tracked_ack_received(const iec104_session_t *session);
 
 /**
  * @brief Hazir ASDU'yu I biciminde tasimaya sunar.

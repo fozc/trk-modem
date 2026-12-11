@@ -136,6 +136,14 @@ static bool update_sequence_numbers(iec104_session_t *session, const iec104_apci
     /* Kismi ACK yalniz halka dizinin basini ilerletir. Kalan I'larin zamani korunur. */
     if (ack_count > 0U)
     {
+        /* Izlenen cerceve, onaylanan araligin icindeyse teslim edilmistir. Uzaklik onay ilerlemeden olculur. */
+        if (session->is_tracking_ack &&
+            (sequence_distance(session->oldest_unacked_sequence, session->tracked_sequence) <= ack_count))
+        {
+            session->is_tracking_ack         = false;
+            session->is_tracked_ack_received = true;
+        }
+
         session->oldest_send_time_index  = (session->oldest_send_time_index + ack_count) % session->config.k;
         session->oldest_unacked_sequence = apci->receive_sequence;
     }
@@ -511,6 +519,22 @@ void iec104_session_poll(iec104_session_t *session)
 
     iec104_session_send_pending(session);
     send_testfr_act_if_idle(session, now_ms);
+}
+
+void iec104_session_track_ack(iec104_session_t *session)
+{
+    if (session == NULL) {
+        return;
+    }
+
+    session->tracked_sequence        = session->send_sequence;
+    session->is_tracked_ack_received = (session->oldest_unacked_sequence == session->send_sequence);
+    session->is_tracking_ack         = !session->is_tracked_ack_received;
+}
+
+bool iec104_session_is_tracked_ack_received(const iec104_session_t *session)
+{
+    return (session != NULL) && session->is_tracked_ack_received;
 }
 
 bool iec104_session_send_asdu(iec104_session_t *session, const uint8_t *asdu, size_t asdu_len)

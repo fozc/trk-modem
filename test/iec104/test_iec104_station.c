@@ -1571,4 +1571,323 @@ void test_send_rf_communication_states_sends_rf_and_trip_failed(void)
     assert_data_frame(1U, 30U, 3U, 3U, TRIP_FAILED_IOA);
 }
 
+/* ---- Kalici kayitlarin SCADA onayina bagli teslimi ---- */
+
+#define RECORD_ID   0x1234U
+
+static struct
+{
+    size_t      call_count;
+    uint16_t    record_id;
+} record_ack;
+
+static void on_record_ack(uint16_t record_id)
+{
+    record_ack.call_count++;
+    record_ack.record_id = record_id;
+}
+
+/* Hat 1, faz 1 icin gecici ariza kaydi: 12.5 A, 250 ms, enerji var, yuk akimi yok. */
+static iec104_event_record_t make_fault_record(void)
+{
+    iec104_event_record_t record = { .kind = IEC104_EVENT_FAULT };
+    fault_log_t           fault  = {0};
+
+    (void)memcpy(&fault.tm, data_time, sizeof(data_time));
+    fault_log_set_current_amps(&fault, 12.5f);
+    fault.fault_duration_ms = 250U;
+    fault.info.feeder       = 1U;
+    fault.info.phase        = 1U;
+    fault.info.power_status = 1U;
+    record.payload.fault    = fault;
+    record_ack.call_count   = 0U;
+
+    return record;
+}
+
+/**
+ * @brief Ariza kaydi iki ASDU olarak gider ve yalniz ikinci ASDU'yu kapsayan onayla tamamlanir.
+ * On kosul: Aktarim basladi; M_EI (N(S)=0) onaylanmadi.
+ * Yontem:   Ariza kaydini ver; ikinci bir kayit dene; N(R)=2, sonra N(R)=3 ile onayla.
+ * Beklenen: M_ME_TF_1 (akim, sure) ve M_SP_TB_1 (enerji, yuk akimi) COT 3 ile gider. Onay beklenirken ikinci kayit
+ *           reddedilir. N(R)=2 ilk ASDU'yu kapsar, geri cagri gelmez; N(R)=3 ile kayit numarasiyla cagrilir.
+ * Kaynak:   Eski iec104.c iec104_emit_event_record_tracked(), send_fault_record_me(), send_fault_record_sp().
+ */
+void test_fault_record_is_delivered_after_last_frame_ack(void)
+{
+    iec104_event_record_t record = make_fault_record();
+    /* 12.5f = 0x41480000. */
+    const uint8_t current_bytes[] = {0x00U, 0x00U, 0x48U, 0x41U, 0x00U};
+
+    start_transfer();
+    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_data_frame(0U, 36U, 3U, 2U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_ariza_akimi_ioa(1U, 1U, 0U)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(current_bytes, &transport.frames[0][15], sizeof(current_bytes));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data_time, &transport.frames[0][20], sizeof(data_time));
+    assert_data_frame(1U, 30U, 3U, 2U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_enerji_varyok_ioa(1U, 1U, 0U)));
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[1][15]);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, transport.frames[1][12U + 11U + 3U]);
+
+    TEST_ASSERT_TRUE(iec104_event_ack_pending());
+    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, 7U, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+
+    acknowledge(2U);
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+    TEST_ASSERT_TRUE(iec104_event_ack_pending());
+
+    acknowledge(3U);
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+    TEST_ASSERT_EQUAL_UINT16(RECORD_ID, record_ack.record_id);
+    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+}
+
+/**
+ * @brief k=1 iken ariza kaydinin ikinci ASDU'su pencere acilinca gider; kayit ondan sonra tamamlanir.
+ * On kosul: k=1; aktarim basladi, M_EI pencereyi dolduruyor.
+ * Yontem:   Kaydi ver; M_EI'yi onayla ve yeniden ver; N(R)=2, sonra N(R)=3 ile onayla.
+ * Beklenen: Pencere doluyken kayit reddedilir ve hatta cerceve cikmaz. Sonra yalniz M_ME_TF_1 gider. N(R)=2
+ *           pencereyi acar, M_SP_TB_1 gider ama geri cagri gelmez. N(R)=3 ile kayit tamamlanir.
+ * Kaynak:   Eski iec104.c: reddedilen ikinci cerceve saklanir ve kabul edilene kadar yeniden denenir.
+ */
+void test_fault_record_second_frame_waits_for_window(void)
+{
+    iec104_event_record_t record = make_fault_record();
+    iec104_config_t       config = make_config();
+
+    config.k_max = 1U;
+    init_station(&config);
+    start_transfer();
+
+    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+
+    acknowledge(1U);
+    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT8(36U, transport.frames[0][6]);
+
+    acknowledge(2U);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT8(30U, transport.frames[1][6]);
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+
+    acknowledge(3U);
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+    TEST_ASSERT_EQUAL_UINT16(RECORD_ID, record_ack.record_id);
+}
+
+/**
+ * @brief Yapisal olarak gecersiz ariza kaydi gonderilmeden tamamlanir.
+ * On kosul: Aktarim basladi. Kaydin faz alani 3 (gecersiz).
+ * Yontem:   Kaydi ver.
+ * Beklenen: true; cerceve yok; geri cagri hemen gelir ve onay beklenmez.
+ * Kaynak:   Eski iec104.c emit_fault_record(): gecersiz faz "kayit atlandi" ile true doner; replay kilitlenmez.
+ */
+void test_invalid_fault_record_is_skipped(void)
+{
+    iec104_event_record_t record = make_fault_record();
+
+    record.payload.fault.info.phase = 3U;
+    start_transfer();
+
+    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+}
+
+/**
+ * @brief Aktarim baslamadan verilen kayit reddedilir.
+ * On kosul: Baglanti yok.
+ * Yontem:   Ariza kaydini ver.
+ * Beklenen: false; cerceve ve geri cagri yok.
+ * Kaynak:   Eski iec104.c emit_fault_record(): link_active degilse false.
+ */
+void test_record_is_rejected_before_transfer_starts(void)
+{
+    iec104_event_record_t record = make_fault_record();
+
+    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+}
+
+/**
+ * @brief Acma basarisiz alarmi hattin IOA'sina tek M_SP_TB_1 olarak gider; IOA yoksa bekler, gecersizse atlanir.
+ * On kosul: Hat 1 kullanimda; faz 2'nin acma basarisiz IOA'si tanimli, faz 0'inki tanimsiz. Aktarim basladi.
+ * Yontem:   Faz 0, fider 9 ve faz 2 icin alarm kaydi ver; sonuncuyu onayla.
+ * Beklenen: Faz 0 reddedilir (false, cerceve yok). Fider 9 atlanir (geri cagri hemen). Faz 2 tek noktali
+ *           M_SP_TB_1 olarak gider (SPI=1) ve N(R)=2 ile tamamlanir.
+ * Kaynak:   Eski iec104.c emit_alarm_record().
+ */
+void test_alarm_record_delivery(void)
+{
+    iec104_event_record_t record = { .kind = IEC104_EVENT_TRIP_FAILURE };
+    power_line_t         *line   = use_line_1();
+
+    line->iec104.trip_failed[2] = iec104_make_ioa_3byte(TRIP_FAILED_IOA + 2U);
+    (void)memcpy(&record.payload.alarm.time, data_time, sizeof(data_time));
+    record.payload.alarm.feeder = 1U;
+    record.payload.alarm.active = 1U;
+    record_ack.call_count       = 0U;
+    start_transfer();
+
+    record.payload.alarm.phase = 0U;
+    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+
+    record.payload.alarm.feeder = 9U;
+    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+
+    record.payload.alarm.feeder = 1U;
+    record.payload.alarm.phase  = 2U;
+    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, 55U, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 30U, 3U, 1U, TRIP_FAILED_IOA + 2U);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[0][15]);
+
+    acknowledge(2U);
+    TEST_ASSERT_EQUAL_UINT(2U, record_ack.call_count);
+    TEST_ASSERT_EQUAL_UINT16(55U, record_ack.record_id);
+}
+
+/**
+ * @brief Alarm onayi sabit araliktaki IOA'ya tek M_SP_TB_1 olarak gider.
+ * On kosul: Aktarim basladi. Kayit fider 1, faz 2.
+ * Yontem:   Kaydi ver ve onayla.
+ * Beklenen: IOA 300005 (300000 + 1 * 3 + 2), SPI=1; N(R)=2 ile tamamlanir. Aralik bostayken
+ *           iec104_alarm_ack_range_available() true doner.
+ * Kaynak:   Eski iec104.c emit_alarm_ack_record().
+ */
+void test_alarm_ack_record_delivery(void)
+{
+    iec104_event_record_t record = { .kind = IEC104_EVENT_TRIP_FAILURE_ACK };
+
+    (void)memcpy(&record.payload.alarm_ack.time, data_time, sizeof(data_time));
+    record.payload.alarm_ack.feeder = 1U;
+    record.payload.alarm_ack.phase  = 2U;
+    record_ack.call_count           = 0U;
+    start_transfer();
+
+    TEST_ASSERT_TRUE(iec104_alarm_ack_range_available());
+    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 30U, 3U, 1U, IEC104_ALARM_ACK_IOA_FIRST + 5U);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[0][15]);
+
+    acknowledge(2U);
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+}
+
+/**
+ * @brief Alarm onayi araligi baska bir IOA ile cakisiyorsa kayit bekler.
+ * On kosul: Kullanimda olmayan hat 2'nin akim IOA'si 300003. Aktarim basladi.
+ * Yontem:   Alarm onayi kaydini ver.
+ * Beklenen: iec104_alarm_ack_range_available() false; kayit reddedilir, cerceve ve geri cagri yok.
+ * Kaynak:   Eski iec104.c iec104_alarm_ack_range_available(): kullanilmayan hatlar da denetlenir.
+ */
+void test_alarm_ack_record_waits_on_ioa_overlap(void)
+{
+    iec104_event_record_t record  = { .kind = IEC104_EVENT_TRIP_FAILURE_ACK };
+    breaker_t            *breaker = nvram_get_breaker_rw();
+    const ioa_3byte_t     saved   = breaker->line[2].iec104.anlik_akim[0];
+
+    record_ack.call_count                = 0U;
+    breaker->line[2].iec104.anlik_akim[0] = iec104_make_ioa_3byte(IEC104_ALARM_ACK_IOA_FIRST + 3U);
+    start_transfer();
+
+    const bool is_available = iec104_alarm_ack_range_available();
+    const bool is_accepted  = iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack);
+
+    breaker->line[2].iec104.anlik_akim[0] = saved;
+
+    TEST_ASSERT_FALSE(is_available);
+    TEST_ASSERT_FALSE(is_accepted);
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+}
+
+/**
+ * @brief Dijital giris degisimi kanalin IOA'sina tek M_SP_TB_1 olarak gider.
+ * On kosul: Aktarim basladi. Kayit kanal 2, aktif.
+ * Yontem:   Kaydi ver ve onayla; sonra gecersiz kanal (4) ile dene.
+ * Beklenen: IOA ilk DIN IOA'si + 2, SPI=1, kaydin zaman etiketi; N(R)=2 ile tamamlanir. Gecersiz kanal reddedilir.
+ * Kaynak:   Eski iec104.c emit_din_record().
+ */
+void test_din_record_delivery(void)
+{
+    iec104_event_record_t record = { .kind = IEC104_EVENT_DIN_CHANGE };
+
+    (void)memcpy(&record.payload.din.time, data_time, sizeof(data_time));
+    record.payload.din.channel = 2U;
+    record.payload.din.active  = 1U;
+    record_ack.call_count      = 0U;
+    start_transfer();
+
+    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 30U, 3U, 1U, IEC104_DIN_IOA_FIRST + 2U);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[0][15]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data_time, &transport.frames[0][16], sizeof(data_time));
+
+    acknowledge(2U);
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+
+    record.payload.din.channel = IEC104_DIN_COUNT;
+    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+}
+
+/**
+ * @brief Soket reseti onay beklenen kaydi geri cagri yapmadan birakir.
+ * On kosul: Ariza kaydi gonderildi, onay bekleniyor.
+ * Yontem:   iec104_reset() ve poll.
+ * Beklenen: Geri cagri gelmez; bekleyen kayit kalmaz. Kayit kalici gunlukte gonderilmemis kalir.
+ * Kaynak:   Eski iec104.h: "Reset abandons the callback without consuming the persistent record."
+ */
+void test_reset_abandons_pending_record(void)
+{
+    iec104_event_record_t record = make_fault_record();
+
+    start_transfer();
+    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+
+    iec104_reset();
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+}
+
+/**
+ * @brief Onay ile baglantiyi kapatan bozuk bayt ayni TCP parcasinda gelirse kayit yine teslim edilmis sayilir.
+ * On kosul: Ariza kaydi gonderildi (N(S)=1 ve 2), onay bekleniyor.
+ * Yontem:   N(R)=3 tasiyan S cercevesi ile hemen ardindan gecersiz baslangic baytini tek parcada ver; poll.
+ * Beklenen: Geri cagri kayit numarasiyla gelir; baglanti INVALID_FRAME ile kapanir.
+ * Kaynak:   iec104_session_track_ack() sozlesmesi: SCADA'nin onayladigi kayit yeniden gonderilmez.
+ */
+void test_record_ack_followed_by_close_in_same_segment_is_delivered(void)
+{
+    iec104_event_record_t record    = make_fault_record();
+    const uint8_t         segment[] = {0x68U, 0x04U, 0x01U, 0x00U, 0x06U, 0x00U, 0x00U};
+
+    start_transfer();
+    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+
+    receive(segment, sizeof(segment));
+    libiec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+    TEST_ASSERT_EQUAL_UINT16(RECORD_ID, record_ack.record_id);
+    TEST_ASSERT_EQUAL(IEC104_CLOSE_INVALID_FRAME, iec104_get_close_reason());
+}
+
 /*** end of file ***/

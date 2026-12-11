@@ -101,6 +101,19 @@ bool iec104_is_link_active_1(void);
 iec104_session_close_reason_t iec104_get_close_reason_1(void);
 
 /**
+ * @brief Su ana kadar gonderilen son I cercevesinin SCADA onayini izlemeye baslar.
+ * @note Uygulama kalici bir kaydin cercevelerini gonderdikten sonra cagirir. Ayni anda tek izleme vardir.
+ */
+void iec104_track_ack(void);
+
+/**
+ * @brief iec104_track_ack() ile izlenen cerceveler SCADA tarafindan onaylandi mi.
+ * @return true: izleme baslatilmadan once gonderilen butun I cerceveleri gecerli N(R) ile onaylandi. Sonuc oturum
+ *         kapansa da iec104_close() veya yeni iec104_open() cagrisina kadar korunur.
+ */
+bool iec104_is_tracked_ack_received(void);
+
+/**
  * @brief Su an izleme verisi gonderilebilir mi.
  * @return true: aktarim acik, M_EI_NA_1 gonderildi, bekleyen komut yaniti ve suren sorgu yok.
  * @note Uygulama veriyi okumadan once sorabilir; gonderim islevleri ayni kosulu kendileri de denetler.

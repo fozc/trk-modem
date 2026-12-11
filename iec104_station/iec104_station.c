@@ -17,8 +17,14 @@
  *     1. iec104_open()                  Soketin ilk verisinde oturum acilir.
  *     2. iec104_data_received_1()       Baytlar kutuphaneye verilir: komut, yanit, sorgu.
  *     3. iec104_poll_1()                Zamanlayicilar, M_EI, suren sorgu.
- *     4. send_battery_warning()         Kapi aciksa: batarya uyarisi degistiyse gonderilir.
- *     5. send_periodic_update()         Kapi aciksa: aralik dolduysa akim, enerji, yuk, RF.
+ *     4. poll_tracked_record()          Onay beklenen kalici kayit: kalan ASDU, sonra on_ack.
+ *     5. send_battery_warning()         Kapi aciksa: batarya uyarisi degistiyse gonderilir.
+ *     6. send_periodic_update()         Kapi aciksa: aralik dolduysa akim, enerji, yuk, RF.
+ *
+ *   iec104_emit_event_record_tracked()  Replay sureci kalici bir kaydi (ariza, alarm, alarm onayi, DIN) verir:
+ *     build_record_objects()            Kaydin nesneleri kurulur; gecersiz kayit atlanir.
+ *     iec104_send_m_me_tf_1(), _m_sp_tb_1()   ASDU'lar gonderilir.
+ *     iec104_track_ack()                Son cercevenin SCADA onayi izlenir; on_ack poll_tracked_record()'dan gelir.
  *
  * Kutuphanenin istasyon modulunu cagirdigi yerler (iec104_port.h):
  *
@@ -93,6 +99,36 @@ typedef struct
     bool        is_active;  /* Gonderim basladi ve henuz bitmedi. */
 } send_cursor_t;
 
+/* Bir ariza kaydinin tasidigi nesneler: akim ve sure (M_ME_TF_1), enerji ve yuk akimi (M_SP_TB_1). */
+#define RECORD_OBJECT_COUNT     2U
+
+/* Bir kalici kaydin hatta nasil karsilanacagi. */
+typedef enum
+{
+    RECORD_SEND = 0,    /* Nesneler kuruldu; gonderilecek. */
+    RECORD_SKIP,        /* Kayit yapisal olarak gecersiz; gonderilmeden tamamlanmis sayilir. */
+    RECORD_WAIT         /* Simdi gonderilemez (IOA tanimsiz veya cakisiyor); replay yeniden dener. */
+} record_action_t;
+
+/* Kalici kayittan kurulan nesneler. Ariza kaydi iki olcum ve iki nokta, diger kayitlar tek nokta tasir. */
+typedef struct
+{
+    iec104_m_me_tf_1_t  values[RECORD_OBJECT_COUNT];
+    size_t              value_count;
+    iec104_m_sp_tb_1_t  points[RECORD_OBJECT_COUNT];
+    size_t              point_count;
+} record_objects_t;
+
+/* SCADA onayi beklenen kalici kayit. Ayni anda tek kayit izlenir (eski motorla ayni). */
+typedef struct
+{
+    bool                    is_pending;     /* on_ack henuz cagrilmadi. */
+    uint16_t                record_id;
+    iec104_event_ack_fn_t   on_ack;
+    iec104_m_sp_tb_1_t      rest_points[RECORD_OBJECT_COUNT]; /* Ilk ASDU gitti; pencereye sigmayan noktalar. */
+    size_t                  rest_point_count;
+} tracked_record_t;
+
 /* Sorgu portunun kutuphaneye verdigi dizi. Ayni anda tek kume kullanildigi icin tipler ayni bellegi paylasir. */
 typedef union
 {
@@ -125,6 +161,7 @@ typedef struct
     uint32_t                    periodic_elapsed_s; /* Son periyodik yayindan beri gecen saniye; aralikta durur. */
     send_cursor_t               periodic;           /* Suren periyodik yayinin kaldigi yer. */
     send_cursor_t               rf_states;          /* Suren RF durumu gonderiminin kaldigi yer. */
+    tracked_record_t            tracked_record;     /* SCADA onayi beklenen kalici kayit. */
 } station_t;
 
 static station_t station;
@@ -399,11 +436,12 @@ static bool ioa_in_range(uint32_t ioa, uint32_t first, uint32_t length)
 }
 
 /*
- * IOA batarya, modem reset, kullanilan hatlarin nokta IOA'lari veya ariza bloklarinda kullaniliyor mu. 0 degerli
+ * IOA batarya, modem reset, hatlarin nokta IOA'lari veya ariza bloklarinda kullaniliyor mu. is_active_lines_only
+ * true ise yalniz kullanimdaki hatlara bakilir. 0 degerli
  * alanlar kullanilmiyor sayilir. Ariza kayitlari tabandan baslayan ardisik bir blok kapladigi icin yalniz onlarda
  * aralik denetlenir; diger alanlar tek IOA'dir.
  */
-static bool is_ioa_used(uint32_t ioa)
+static bool is_ioa_used(uint32_t ioa, bool is_active_lines_only)
 {
     if ((ioa == iec104_ioa_3byte_to_uint32(station.config.ioa_aku_uyarisi)) ||
         (ioa == iec104_ioa_3byte_to_uint32(station.config.ioa_modem_reset)))
@@ -417,7 +455,7 @@ static bool is_ioa_used(uint32_t ioa)
     for (uint32_t line_index = 0U; line_index < MAX_POWER_LINE_COUNT; line_index++)
     {
         const power_line_t *line = breaker_get_power_line_by_idx(line_index);
-        if ((line == NULL) || (line->iec104.in_use == 0U)) {
+        if ((line == NULL) || (is_active_lines_only && (line->iec104.in_use == 0U))) {
             continue;
         }
 
@@ -461,7 +499,7 @@ static bool is_relay_or_din_ioa_used(void)
     for (size_t relay = 0U; relay < IEC104_RELAY_COUNT; relay++)
     {
         const uint32_t ioa = station.local_io.relay[relay];
-        if ((ioa != 0U) && is_ioa_used(ioa)) {
+        if ((ioa != 0U) && is_ioa_used(ioa, true)) {
             return true;
         }
     }
@@ -469,7 +507,7 @@ static bool is_relay_or_din_ioa_used(void)
     for (size_t din = 0U; din < IEC104_DIN_COUNT; din++)
     {
         const uint32_t ioa = station.local_io.din[din];
-        if ((ioa != 0U) && is_ioa_used(ioa)) {
+        if ((ioa != 0U) && is_ioa_used(ioa, true)) {
             return true;
         }
     }
@@ -802,6 +840,306 @@ bool iec104_send_rf_communication_states(cause_of_transmission_t cause)
     return false;
 }
 
+/* ---- Kalici kayitlar: SCADA onayina bagli teslim ---- */
+
+/* Eski API: alarm onayi IOA araligi (300000-300023) baska bir alanla cakismiyorsa true. Butun hatlara bakilir. */
+bool iec104_alarm_ack_range_available(void)
+{
+    for (uint32_t ioa = IEC104_ALARM_ACK_IOA_FIRST; ioa <= IEC104_ALARM_ACK_IOA_LAST; ioa++)
+    {
+        if (is_ioa_used(ioa, false)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*
+ * Ariza kaydi: akim ve sure M_ME_TF_1, enerji ve yuk akimi M_SP_TB_1 olarak, kaydin kendi zaman etiketiyle gider.
+ * Gecici ve kalici ariza ayri IOA bloklarini kullanir. Hat kullanimda olmasa da kayit gonderilir: olay gercektir.
+ * Eski motor: emit_fault_record(), fault_record_ioa().
+ */
+static record_action_t build_fault_objects(const fault_log_t *fault, record_objects_t *objects)
+{
+    const uint32_t feeder = fault->info.feeder;
+    /* Guvenli: phase iki bitlik alandir (0..3). */
+    const uint8_t  phase  = (uint8_t)fault->info.phase;
+
+    if ((feeder >= MAX_POWER_LINE_COUNT) || (phase >= (uint8_t)PHASE_MAX) ||
+        (breaker_get_power_line_by_idx(feeder) == NULL))
+    {
+        CSLOG_WARN("IEC104 Istasyon: Ariza kaydi gecersiz (fider=%u faz=%u), atlandi\r\n", (unsigned int)feeder,
+                   (unsigned int)phase);
+        return RECORD_SKIP;
+    }
+
+    const bool                is_permanent = (fault->info.type == FAULT_LOG_TYPE_PERMANENT);
+    const cp56time2a_t        record_time  = fault->tm;
+    const iec104_cp56time2a_t timestamp    = convert_timestamp(&record_time);
+
+    const ioa_3byte_t current_ioa  = is_permanent ?
+                                     iec104_get_feeder_permanent_fault_ariza_akimi_ioa(feeder, phase, 0U) :
+                                     iec104_get_feeder_temporary_fault_ariza_akimi_ioa(feeder, phase, 0U);
+    const ioa_3byte_t duration_ioa = is_permanent ?
+                                     iec104_get_feeder_permanent_fault_ariza_suresi_ioa(feeder, phase, 0U) :
+                                     iec104_get_feeder_temporary_fault_ariza_suresi_ioa(feeder, phase, 0U);
+    const ioa_3byte_t energy_ioa   = is_permanent ?
+                                     iec104_get_feeder_permanent_fault_enerji_varyok_ioa(feeder, phase, 0U) :
+                                     iec104_get_feeder_temporary_fault_enerji_varyok_ioa(feeder, phase, 0U);
+    const ioa_3byte_t load_ioa     = is_permanent ?
+                                     iec104_get_feeder_permanent_fault_yuk_akimi_varyok_ioa(feeder, phase, 0U) :
+                                     iec104_get_feeder_temporary_fault_yuk_akimi_varyok_ioa(feeder, phase, 0U);
+
+    objects->values[0] = (iec104_m_me_tf_1_t){
+        .ioa = iec104_ioa_3byte_to_uint32(current_ioa), .value = fault_log_current_amps(fault), .timestamp = timestamp
+    };
+    objects->values[1] = (iec104_m_me_tf_1_t){
+        .ioa = iec104_ioa_3byte_to_uint32(duration_ioa), .value = (float)fault->fault_duration_ms,
+        .timestamp = timestamp
+    };
+    objects->value_count = 2U;
+
+    objects->points[0] = (iec104_m_sp_tb_1_t){
+        .ioa = iec104_ioa_3byte_to_uint32(energy_ioa), .value = (fault->info.power_status != 0U),
+        .timestamp = timestamp
+    };
+    objects->points[1] = (iec104_m_sp_tb_1_t){
+        .ioa = iec104_ioa_3byte_to_uint32(load_ioa), .value = (fault->info.nominal_current_status != 0U),
+        .timestamp = timestamp
+    };
+    objects->point_count = 2U;
+
+    return RECORD_SEND;
+}
+
+/* Acma basarisiz alarmi: hattin trip_failed IOA'sina tek M_SP_TB_1. Eski motor: emit_alarm_record(). */
+static record_action_t build_alarm_objects(const iec104_alarm_record_t *alarm, record_objects_t *objects)
+{
+    if ((alarm->feeder >= MAX_POWER_LINE_COUNT) || (alarm->phase >= (uint8_t)PHASE_MAX) || (alarm->active > 1U))
+    {
+        CSLOG_WARN("IEC104 Istasyon: Alarm kaydi gecersiz (fider=%u faz=%u), atlandi\r\n",
+                   (unsigned int)alarm->feeder, (unsigned int)alarm->phase);
+        return RECORD_SKIP;
+    }
+
+    const power_line_t *line = breaker_get_power_line_by_idx(alarm->feeder);
+    const uint32_t      ioa  = (line != NULL) ? iec104_ioa_3byte_to_uint32(line->iec104.trip_failed[alarm->phase]) : 0U;
+
+    if (ioa == 0U) {
+        return RECORD_WAIT;
+    }
+
+    const cp56time2a_t record_time = alarm->time;
+
+    objects->points[0] = (iec104_m_sp_tb_1_t){
+        .ioa       = ioa,
+        .value     = (alarm->active != 0U),
+        .quality   = (record_time.iv_bit != 0U) ? IEC104_QDS_INVALID : 0U,
+        .timestamp = convert_timestamp(&record_time)
+    };
+    objects->point_count = 1U;
+
+    return RECORD_SEND;
+}
+
+/* Alarm onayi: sabit araliktaki (300000 + fider * 3 + faz) IOA'ya tek M_SP_TB_1. Eski motor:
+ * emit_alarm_ack_record(). */
+static record_action_t build_alarm_ack_objects(const iec104_alarm_ack_record_t *alarm_ack, record_objects_t *objects)
+{
+    if ((alarm_ack->feeder >= MAX_POWER_LINE_COUNT) || (alarm_ack->phase >= (uint8_t)PHASE_MAX) ||
+        !iec104_alarm_ack_range_available())
+    {
+        return RECORD_WAIT;
+    }
+
+    const cp56time2a_t record_time = alarm_ack->time;
+
+    objects->points[0] = (iec104_m_sp_tb_1_t){
+        .ioa       = IEC104_ALARM_ACK_IOA_FIRST + ((uint32_t)alarm_ack->feeder * (uint32_t)PHASE_MAX) +
+                     alarm_ack->phase,
+        .value     = true,
+        .quality   = (record_time.iv_bit != 0U) ? IEC104_QDS_INVALID : 0U,
+        .timestamp = convert_timestamp(&record_time)
+    };
+    objects->point_count = 1U;
+
+    return RECORD_SEND;
+}
+
+/* Dijital giris degisimi: kanalin IOA'sina tek M_SP_TB_1. Eski motor: emit_din_record(). */
+static record_action_t build_din_objects(const iec104_din_record_t *din, record_objects_t *objects)
+{
+    if ((din->channel >= IEC104_DIN_COUNT) || is_relay_or_din_ioa_used()) {
+        return RECORD_WAIT;
+    }
+
+    const cp56time2a_t record_time = din->time;
+
+    objects->points[0] = (iec104_m_sp_tb_1_t){
+        .ioa       = station.local_io.din[din->channel],
+        .value     = (din->active != 0U),
+        .timestamp = convert_timestamp(&record_time)
+    };
+    objects->point_count = 1U;
+
+    return RECORD_SEND;
+}
+
+/* Kaydin turune gore nesneleri kurar. Bilinmeyen tur eski motordaki gibi gonderilmeden tamamlanir. */
+static record_action_t build_record_objects(const iec104_event_record_t *record, record_objects_t *objects)
+{
+    record_action_t action = RECORD_SKIP;
+
+    switch (record->kind)
+    {
+        case IEC104_EVENT_FAULT:
+        {
+            const fault_log_t fault = record->payload.fault;
+
+            action = build_fault_objects(&fault, objects);
+        }
+        break;
+
+        case IEC104_EVENT_TRIP_FAILURE:
+        {
+            const iec104_alarm_record_t alarm = record->payload.alarm;
+
+            action = build_alarm_objects(&alarm, objects);
+        }
+        break;
+
+        case IEC104_EVENT_TRIP_FAILURE_ACK:
+        {
+            const iec104_alarm_ack_record_t alarm_ack = record->payload.alarm_ack;
+
+            action = build_alarm_ack_objects(&alarm_ack, objects);
+        }
+        break;
+
+        case IEC104_EVENT_DIN_CHANGE:
+        {
+            const iec104_din_record_t din = record->payload.din;
+
+            action = build_din_objects(&din, objects);
+        }
+        break;
+
+        default:
+            action = RECORD_SKIP;
+        break;
+    }
+
+    return action;
+}
+
+bool iec104_event_ack_pending(void)
+{
+    return station.tracked_record.is_pending;
+}
+
+/*
+ * Eski API: kalici bir kaydi gonderir ve SCADA onayini izler. true: kayit kabul edildi; on_ack, kaydin son
+ * cercevesini kapsayan onay gelince (veya kayit atlandiysa hemen) cagrilir. false: simdi gonderilemedi, cagiran
+ * yeniden dener; hatta hicbir sey gitmemistir.
+ */
+bool iec104_emit_event_record_tracked(const iec104_event_record_t *record, uint16_t record_id,
+                                      iec104_event_ack_fn_t on_ack)
+{
+    tracked_record_t *tracked = &station.tracked_record;
+    record_objects_t  objects = {0};
+
+    if ((record == NULL) || (on_ack == NULL) || tracked->is_pending) {
+        return false;
+    }
+
+    /* Adim 1: Kaydin butun nesneleri gonderimden once kurulur. IOA'lar 24 bit, kalite yalniz IV, zaman etiketi
+     * convert_timestamp() ciktisi oldugu icin kurulan her nesne kodlanabilir; yarim kayit hatta cikmaz. */
+    const record_action_t action = build_record_objects(record, &objects);
+
+    if (action == RECORD_WAIT) {
+        return false;
+    }
+
+    /* Adim 2: Gonderilemeyen kayit atlanir. Kalici gunluk yalniz en yeni kaydi ilerletebildigi icin atlanan kayit
+     * da tamamlanmis sayilir; aksi halde arkasindaki kayitlar hic gitmez. */
+    if (action == RECORD_SKIP)
+    {
+        on_ack(record_id);
+
+        return true;
+    }
+
+    /* Adim 3: Ilk ASDU. Gitmezse hatta hicbir sey yoktur; cagiran ayni kaydi yeniden verir. */
+    const uint8_t cause = IEC104_FRAME_COT_SPONTANEOUS;
+
+    if (objects.value_count != 0U)
+    {
+        if (iec104_send_m_me_tf_1(cause, objects.values, objects.value_count) != objects.value_count) {
+            return false;
+        }
+    }
+    else if (iec104_send_m_sp_tb_1(cause, objects.points, objects.point_count) != objects.point_count)
+    {
+        return false;
+    }
+    else
+    {
+        objects.point_count = 0U;
+    }
+
+    /* Adim 4: Ariza kaydinin ikinci ASDU'su. Pencereye sigmazsa noktalar saklanir ve poll_tracked_record() gonderir;
+     * onay izlemesi son ASDU gidince baslar. */
+    if ((objects.point_count != 0U) &&
+        (iec104_send_m_sp_tb_1(cause, objects.points, objects.point_count) != objects.point_count))
+    {
+        (void)memcpy(tracked->rest_points, objects.points, sizeof(tracked->rest_points));
+        tracked->rest_point_count = objects.point_count;
+    }
+    else
+    {
+        iec104_track_ack();
+    }
+
+    tracked->is_pending = true;
+    tracked->record_id  = record_id;
+    tracked->on_ack     = on_ack;
+
+    return true;
+}
+
+/* Onay beklenen kaydi ilerletir: once kalan ASDU gonderilir, sonra SCADA onayi gelince on_ack cagrilir. */
+static void poll_tracked_record(void)
+{
+    tracked_record_t *tracked = &station.tracked_record;
+
+    if (!tracked->is_pending) {
+        return;
+    }
+
+    if (tracked->rest_point_count != 0U)
+    {
+        if (iec104_send_m_sp_tb_1(IEC104_FRAME_COT_SPONTANEOUS, tracked->rest_points, tracked->rest_point_count) ==
+            tracked->rest_point_count)
+        {
+            tracked->rest_point_count = 0U;
+            iec104_track_ack();
+        }
+
+        return;
+    }
+
+    if (iec104_is_tracked_ack_received())
+    {
+        const iec104_event_ack_fn_t on_ack    = tracked->on_ack;
+        const uint16_t              record_id = tracked->record_id;
+
+        /* Geri cagri yeni kayit gonderebilir; durum once temizlenir. */
+        *tracked = (tracked_record_t){0};
+        on_ack(record_id);
+    }
+}
+
 void libiec104_poll(void)
 {
     /* Adim 1: Gecersiz kurulumda gelen veri islenmez; kapanis nedeni eski listede olmadigi icin NONE kalir. */
@@ -838,7 +1176,10 @@ void libiec104_poll(void)
     /* Adim 4: Zamanlayicilar, bekleyen onaylar, baslatma sonu ve suren sorgu. */
     iec104_poll_1();
 
-    /* Adim 5: Kendiliginden gonderimler. Kapi kapaliyken urun verisi okunmaz. */
+    /* Adim 5: Onay beklenen kalici kayit. Onay ile kapanis ayni TCP parcasinda geldiyse de teslim bildirilir. */
+    poll_tracked_record();
+
+    /* Adim 6: Kendiliginden gonderimler. Kapi kapaliyken urun verisi okunmaz. */
     if (!station.is_close_requested && iec104_can_send_data())
     {
         send_battery_warning();
@@ -868,6 +1209,9 @@ void iec104_reset(void)
     station.periodic_elapsed_s  = 0U;
     station.periodic            = (send_cursor_t){0};
     station.rf_states           = (send_cursor_t){0};
+    /* Onay beklenen kayit geri cagri yapilmadan birakilir; kalici gunlukte gonderilmemis kalir ve replay yeniden
+     * gonderir. */
+    station.tracked_record      = (tracked_record_t){0};
     iec104_close();
 }
 

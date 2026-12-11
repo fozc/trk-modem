@@ -34,6 +34,7 @@
  *   iec104_send_m_*()                   [9] Uygulama izleme verisi gonderir:
  *     iec104_can_send_data()                Kapi: aktarim acik, M_EI gitti, sorgu ve bekleyen yanit yok.
  *     send_data()                       [5] Dizi ASDU'lara bolunur, kodlanir, I cercevesi olarak gonderilir.
+ *     iec104_track_ack()                    Istenirse: gonderilen son cercevenin SCADA onayi izlenir.
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
@@ -1205,6 +1206,16 @@ iec104_session_close_reason_t iec104_get_close_reason_1(void)
 }
 
 /* ---- 9. Izleme verisi gonderimi ---- */
+
+void iec104_track_ack(void)
+{
+    iec104_session_track_ack(&context.session);
+}
+
+bool iec104_is_tracked_ack_received(void)
+{
+    return iec104_session_is_tracked_ack_received(&context.session);
+}
 
 /* Yanit ve sorgu her zaman once gider; STOPDT sirasinda ve M_EI'den once veri gonderilmez. */
 bool iec104_can_send_data(void)

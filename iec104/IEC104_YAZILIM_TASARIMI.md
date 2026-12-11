@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.41  
+**Sürüm:** 0.42  
 **Tarih:** 2026-12-11
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -613,7 +613,9 @@ sequenceDiagram
 | Sorgu verisi | QOI 20, 21 ve 22 için veri kümeleri ürün callback'lerinden okunur (3.10). |
 | Periyodik yayın | `periodical_send_interval` saniyede bir, kullanılan hatların akım (`M_ME_TF_1`), enerji, yük akımı ve RF haberleşme (`M_SP_TB_1`) değerleri COT 3 ile gönderilir. Aralık 0 ise yayın kapalıdır. Süreyi `iec104_tick()` (1 s) sayar; sayaç aralığa ulaşınca durur ve yayın tamamlanınca sıfırlanır. Sayaç bağlantının ilk STARTDT'sinden önce işlemez, STOPDT sırasında işlemeye devam eder (eski motorla aynı). TX veya pencere dolarsa yayın kaldığı nesneden sonraki turda sürer. Bağlantı reseti ve ayar değişikliği sayacı ve imleci sıfırlar. |
 | Ürünün çağırdığı gönderimler | `iec104_send_din_states()` dört DIN noktasını `M_SP_NA_1` ile gönderir: kapı kapalıysa veya TX reddederse `false`, gönderilecek veri yoksa `true` döner. `iec104_send_rf_communication_states()` RF haberleşme ve açma başarısız ailelerini `M_SP_TB_1` ile gönderir; hepsi gidince `true` döner, aksi hâlde sonraki çağrı kaldığı nesneden sürer. Eski motor iki aileyi faz başına sırayla yazardı; yeni yapıda önce RF, sonra açma başarısız ailesi gider. |
-| Henüz yok | Arıza kayıtları (QOI 23 ve 24 olumsuz `ACT_CON` alır), DIN ve arıza olay kayıtlarının onaya bağlı teslimi (`iec104_emit_event_record_tracked()`, `iec104_event_ack_pending()`), arıza yayıcıları (`iec104_emit_feeder_*_faults()`). `M_DP_TB_1` gönderimini ürün çağırmadığı için kodlayıcısı eklenmedi. |
+| Kalıcı kayıtların teslimi | `iec104_emit_event_record_tracked()` aynı anda tek kaydı gönderir ve SCADA onayını izler. Arıza kaydı iki ASDU'dur: akım ve süre `M_ME_TF_1`, enerji ve yük akımı `M_SP_TB_1`. Açma başarısız alarmı, alarm onayı (IOA 300000 + fider × 3 + faz) ve DIN değişimi tek `M_SP_TB_1` taşır. Nesnelerin hepsi gönderimden önce kurulur. İkinci ASDU pencereye sığmazsa istasyon modülünde saklanır ve `libiec104_poll()` gönderir. Son ASDU gidince `iec104_track_ack()` çağrılır; oturum, bu çerçeveyi kapsayan geçerli N(R) geldiğinde tek bir işaret koyar ve `on_ack` sonraki `poll` turunda çağrılır. İşaret oturum kapansa da korunur: onay ile kapanış aynı TCP parçasında gelirse kayıt teslim edilmiş sayılır. Soket reseti bekleyen kaydı geri çağrı yapmadan bırakır; kayıt gönderilmemiş kalır. |
+| Gönderilemeyen kayıt | Yapısal olarak geçersiz kayıt (arıza veya alarm kaydında geçersiz fider ya da faz, bilinmeyen kayıt türü) uyarı loguyla atlanır ve `on_ack` hemen çağrılır. Kalıcı günlük yalnız en yeni kaydı ilerletebildiği için atlanan kayıt da gönderilmiş işaretlenir; aksi hâlde arkasındaki kayıtlar gitmez. IOA'sı tanımsız alarm, aralığı çakışan alarm onayı ve geçersiz kanallı DIN kaydı eski motordaki gibi reddedilir (`false`) ve replay yeniden dener. |
+| Henüz yok | Arıza kaydı sorguları (QOI 23 ve 24 olumsuz `ACT_CON` alır) ve arıza yayıcıları (`iec104_emit_feeder_*_faults()`). `M_DP_TB_1` gönderimini ürün çağırmadığı için kodlayıcısı eklenmedi. |
 
 ### 7.2 Kütüphane girişi
 
@@ -737,3 +739,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-11 | 0.39 | Sorgu verisi istasyon modülüne bağlandı (3.10): QOI 20, 21 ve 22 desteklenir; veri kümeleri eski motorun sırasıyla ürün callback'lerinden okunur. `M_ME_NC_1` kodlayıcısı eklendi (3.6). Boş veri kümesi (`object_count = 0`) hata sayılmaz, atlanır. QOI 23 ve 24 arıza kayıtlarıyla birlikte bağlanacak. |
 | 2026-12-11 | 0.40 | İstasyon modülüne periyodik yayın ile `iec104_send_din_states()` ve `iec104_send_rf_communication_states()` eklendi (7.1). Veri kümesi doldurma işlevleri sorgu, periyodik yayın ve kendiliğinden gönderimde ortaktır. `M_DP_TB_1` ürün tarafından çağrılmadığı için eklenmedi. |
 | 2026-12-11 | 0.41 | Periyodik yayın sayacı bağlantının ilk STARTDT'sine bağlandı (7.1); önceki sürümde bağlantı yokken de sayıyordu. |
+| 2026-12-11 | 0.42 | Kalıcı kayıtların SCADA onayına bağlı teslimi eklendi (7.1): oturumda tek onay işareti (`iec104_session_track_ack()`), kütüphanede `iec104_track_ack()` ve `iec104_is_tracked_ack_received()`, istasyon modülünde dört kayıt türü ve atlama yolu. |
