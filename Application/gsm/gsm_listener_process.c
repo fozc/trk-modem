@@ -865,8 +865,14 @@ static void handle_read_socket_data(const gsm_listener_cfg_t *p_cfg,
 			break;
 
 		case GSM_ERROR:
+			/* Okuma hatasinda IDLE'a donulur. CHECK_SOCKET'e donulurse modem
+			 * soket durumunu '3' (veri bekliyor) bildirip okumaya ERROR
+			 * verdigi surece surec SS/SRECV arasinda doner; bekleyen
+			 * gonderim ve kapatma istegi yalniz IDLE'da ele alindigi icin
+			 * islenmez. Bekleyen veri sonraki SRING bildirimi veya IDLE'daki
+			 * periyodik soket kontroluyle okunur. */
 			gsm_set_delay(50);
-			ls_set_state(ctx, GSM_LS_CHECK_SOCKET);
+			ls_set_state(ctx, GSM_LS_IDLE);
 			break;
 
 		case GSM_TIMEOUT:
