@@ -16,21 +16,11 @@
 #include "gsm_listener_process.h"
 #include "reboot.h"
 #include "iec104_replay.h"
-#include "sys/pt-sem.h"
 
-/* Replay surecinin tuttugu semafor; iec104_replay.c kullanir. Ariza sorgusu surecleri kaldirildigi icin baska
- * kullanicisi yoktur; replay, suren sorguyu iec104_station_is_replay_blocked() ile bekler. */
-struct pt_sem iec104_tx_sem;
 
 /* C_RP_NA_1 reset zinciri: once ACT_CON hatta ciksin, sonra soket kapansin. */
 #define IEC104_REBOOT_ACK_FLUSH_MS      3000U
 #define IEC104_REBOOT_SOCKET_CLOSE_MS   2000U
-
-void iec104_application_init(void)
-{
-    /* Semaforu 1 (Binary Mutex olarak) ilklendiriyoruz */
-    PT_SEM_INIT(&iec104_tx_sem, 1);
-}
 
 void iec104_application_event_handler(iec104_station_event_t evt)
 {
@@ -63,8 +53,6 @@ void iec104_application_event_handler(iec104_station_event_t evt)
         if(process_is_running(&iec104_replay_fallback_timer)){
             process_exit(&iec104_replay_fallback_timer);
         }
-
-        PT_SEM_INIT(&iec104_tx_sem, 1);
     }
 }
 

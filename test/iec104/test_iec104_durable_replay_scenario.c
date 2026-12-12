@@ -14,7 +14,6 @@
 #include "spi_flash_log.h"
 #include "spi_flash_organization.h"
 #include "contiki.h"
-#include "sys/pt-sem.h"
 #include "mock_iec104_station.h"
 #include "mock_fault_log.h"
 #include "mock_w25qxx.h"
@@ -34,7 +33,6 @@ TEST_SOURCE_FILE("xprintf.c")
 
 #include "../support/iec104_event_log_fixture.h"
 
-struct pt_sem iec104_tx_sem;
 
 static clock_time_t now;
 static bool link_active;
@@ -157,7 +155,6 @@ void setUp(void)
     snapshots = 0U;
     process_init();
     process_start(&etimer_process, NULL);
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     iec104_station_is_link_active_StubWithCallback(is_link_active);
     iec104_station_send_event_record_StubWithCallback(send_tracked);
     iec104_station_is_replay_blocked_StubWithCallback(ack_pending);

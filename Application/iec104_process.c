@@ -346,7 +346,6 @@ void iec104_process_init(void)
     local_io_config = *nvram_get_ioa_io();
     digital_input_set_change_handler(din_changed);
 	generate_dummy_test_data();
-	iec104_application_init();
 
 	process_start(&iec104_process, NULL);
 }

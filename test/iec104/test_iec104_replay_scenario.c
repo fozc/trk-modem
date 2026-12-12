@@ -11,14 +11,12 @@
 #include "stm32u3xx_hal.h"
 #include "iec104_replay.h"
 #include "contiki.h"
-#include "sys/pt-sem.h"
 #include "mock_iec104_station.h"
 #include "mock_iec104_event_log.h"
 #include "mock_fault_log.h"
 
 TEST_SOURCE_FILE("contiki_replay_scheduler.c")
 
-struct pt_sem iec104_tx_sem;
 
 static clock_time_t now;
 static uint16_t unsent;
@@ -122,7 +120,6 @@ void setUp(void)
     reject_snapshot = true;
     process_init();
     process_start(&etimer_process, NULL);
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     iec104_station_is_link_active_IgnoreAndReturn(true);
     iec104_event_log_get_unsent_count_StubWithCallback(get_unsent);
     iec104_event_log_read_newest_unsent_StubWithCallback(read_record);

@@ -22,7 +22,6 @@
 #include "spi_flash_log.h"
 #include "spi_flash_organization.h"
 #include "contiki.h"
-#include "sys/pt-sem.h"
 #include "mock_fault_log.h"
 #include "mock_w25qxx.h"
 #include "mock_spi.h"
@@ -74,8 +73,6 @@ TEST_SOURCE_FILE("iec104_event_log.c")
 #define REPLAY_START_TICKS    (15U * CLOCK_SECOND)
 #define STEP_TICKS            100U
 
-/* Replay sureci iec104_application.c'de olusturulur; uygulama katmani mock oldugu icin semafor burada tanimlanir. */
-struct pt_sem iec104_tx_sem;
 
 static clock_time_t     now;
 static breaker_t        breaker_state;
@@ -247,7 +244,6 @@ void setUp(void)
     iec104_elog_disconnected_Ignore();
     process_init();
     process_start(&etimer_process, NULL);
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     tx_reset();
     init_station();
     start_link();
@@ -270,7 +266,6 @@ void test_operator_ack_replays_after_restart_and_waits_for_real_apci_ack(void)
     TEST_ASSERT_TRUE(iec104_event_log_add_alarm_ack(&entry, NULL));
     close_link();
     reboot_fixture();
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
     advance(REPLAY_START_TICKS);
@@ -307,7 +302,6 @@ void test_offline_din_events_survive_restart_and_replay_with_current_state_after
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
 
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
     advance(REPLAY_START_TICKS);
@@ -317,7 +311,6 @@ void test_offline_din_events_survive_restart_and_replay_with_current_state_after
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
 
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
     advance(REPLAY_START_TICKS);
@@ -361,7 +354,6 @@ void test_din_record_waits_for_valid_io_map_and_is_delivered_after_reconnect(voi
     iec104_report_din_change(2U, true, on_at);
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
 
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
     advance(REPLAY_START_TICKS);
@@ -380,7 +372,6 @@ void test_din_record_waits_for_valid_io_map_and_is_delivered_after_reconnect(voi
 
     close_link();
     TEST_ASSERT_TRUE(iec104_station_set_io_map(&(iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS));
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
     advance(REPLAY_START_TICKS);
@@ -402,7 +393,6 @@ void test_real_tx_queue_loss_keeps_records_durable_until_reconnected_ack(void)
     close_link();
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
     advance(REPLAY_START_TICKS);
@@ -520,7 +510,6 @@ void test_failed_ack_state_sync_replays_record_after_reboot(void)
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
     sync_fails = false;
-    PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
     advance(REPLAY_START_TICKS);

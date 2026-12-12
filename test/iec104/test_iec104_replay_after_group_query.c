@@ -23,7 +23,6 @@
 #include "spi_flash_organization.h"
 #include "contiki.h"
 #include "contiki_process.h"
-#include "sys/pt-sem.h"
 #include "mock_fault_log.h"
 #include "mock_w25qxx.h"
 #include "mock_spi.h"
@@ -218,7 +217,6 @@ static void connect(uint8_t k_max)
     received_i_frame_count = 0U;
     process_init();
     process_start(&etimer_process, NULL);
-    iec104_application_init();
     tx_reset();
     iec104_station_init(&(iec104_station_io_t){.send = iec104_send,
                                .on_event = iec104_application_event_handler}, &config);

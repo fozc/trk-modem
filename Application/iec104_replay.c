@@ -24,7 +24,6 @@
 #include "console_logger.h"
 #include "contiki.h"
 #include "contiki_process.h"
-#include "sys/pt-sem.h"
 
 /* Kayit basina gecikme: GI yayicilariyla ayni tempo (tick = 1 ms). */
 #define REPLAY_RECORD_PERIOD_TICKS   100U
@@ -67,10 +66,8 @@ PROCESS_THREAD(iec104_replay_process, ev, data)
 	CSLOG("Hafizadaki %u gonderilmemis kayit icin replay basliyor\r\n",
 	      iec104_event_log_get_unsent_count());
 
-	/* GI yayicilariyla ayni semafor: replay sirasinda gelen bir grup 3/4
-	 * sorgulamasi, replay bitene kadar kendi sirasini bekler. */
-	PT_SEM_WAIT(&iec104_replay_process.pt, &iec104_tx_sem);
-
+	/* Suren sorgu ve bekleyen onay iec104_station_is_replay_blocked() ile
+	 * beklenir; ayri bir kilit gerekmez. */
 	CSLOG("replay: basliyor (unsent=%u)\r\n",
 	      iec104_event_log_get_unsent_count());
 
@@ -138,8 +135,6 @@ PROCESS_THREAD(iec104_replay_process, ev, data)
 	(void)iec104_event_log_sync();
 	CSLOG("replay: bitti (kalan unsent=%u)\r\n",
 	      iec104_event_log_get_unsent_count());
-
-	PT_SEM_SIGNAL(&process_pt, &iec104_tx_sem);
 
 	PROCESS_END();
 }
