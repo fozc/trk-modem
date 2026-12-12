@@ -164,6 +164,15 @@ iec104_send_result_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1
 iec104_send_result_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, size_t point_count);
 
 /**
+ * @brief M_ME_NC_1 (kisa kayan noktali olcum) gonderir; diziyi gerekirse birden fazla I cercevesine boler.
+ * @param[in] cause Iletim nedeni.
+ * @param[in] values Gonderilecek olcumler (SQ=0).
+ * @param[in] value_count Olcum sayisi.
+ * @return Bkz. iec104_send_result_t.
+ */
+iec104_send_result_t iec104_send_m_me_nc_1(uint8_t cause, const iec104_m_me_nc_1_t *values, size_t value_count);
+
+/**
  * @brief M_ME_TF_1 (zaman etiketli kisa kayan noktali olcum) gonderir; diziyi gerekirse birden fazla I
  *        cercevesine boler.
  * @param[in] cause Iletim nedeni.

@@ -1434,6 +1434,21 @@ iec104_send_result_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1
     return send_m_sp_tb_1(&header, points, point_count);
 }
 
+iec104_send_result_t iec104_send_m_me_nc_1(uint8_t cause, const iec104_m_me_nc_1_t *values, size_t value_count)
+{
+    if ((values == NULL) && (value_count != 0U)) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_INVALID };
+    }
+
+    if (!iec104_can_send_data()) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_BUSY };
+    }
+
+    const iec104_asdu_header_t header = make_data_header(cause);
+
+    return send_m_me_nc_1(&header, values, value_count);
+}
+
 iec104_send_result_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count)
 {
     if ((values == NULL) && (value_count != 0U)) {

@@ -618,6 +618,36 @@ void test_send_is_gated_before_start_and_during_interrogation(void)
 }
 
 /**
+ * @brief M_ME_NC_1 olcumleri dogrudan gonderilir ve ASDU sinirinda bolunur.
+ * On kosul: Aktarim basladi, pencere genis. Bir ASDU en fazla IEC104_M_ME_NC_1_MAX_VALUES olcum tasir.
+ * Yontem:   Sinirdan bir fazla olcumu M_ME_NC_1 ile gonder.
+ * Beklenen: OK ve sent = olcum sayisi; iki cerceve, tip 13, COT 3; ikincisi tek olcum tasir.
+ * Kaynak:   iec104_send_m_me_nc_1(); IEC 60870-5-101 7.3.1.13.
+ */
+void test_send_m_me_nc_1_splits_values_into_frames(void)
+{
+    iec104_m_me_nc_1_t values[IEC104_M_ME_NC_1_MAX_VALUES + 1U];
+    const size_t       count = IEC104_M_ME_NC_1_MAX_VALUES + 1U;
+
+    for (size_t i = 0U; i < count; i++) {
+        values[i] = (iec104_m_me_nc_1_t){ .ioa = 500U + (uint32_t)i, .value = (float)i };
+    }
+
+    start(12U);
+
+    const iec104_send_result_t result = iec104_send_m_me_nc_1(COT_SPONTANEOUS, values, count);
+
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(count, result.sent);
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT8(IEC104_ASDU_TYPE_M_ME_NC_1, transport.frames[0][TYPE_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(COT_SPONTANEOUS, transport.frames[0][COT_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(IEC104_M_ME_NC_1_MAX_VALUES, transport.frames[0][VSQ_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(1U, transport.frames[1][VSQ_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT32(500U + (uint32_t)IEC104_M_ME_NC_1_MAX_VALUES, read_first_ioa(1U));
+}
+
+/**
  * @brief Gonderim kodlanamayan nesnede durur; sent yalniz TX'e verilen nesneleri sayar.
  * On kosul: Aktarim basladi, pencere genis. Dizide tek bozuk nokta var (IOA 24 biti asiyor).
  * Yontem:   Bozuk nokta basta, ortada (7. nokta) ve sonda iken 10 noktayi M_SP_NA_1 ile gonder.
