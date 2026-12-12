@@ -1,6 +1,6 @@
 # IEC 104 yazılım tasarımı
 
-**Sürüm:** 0.51
+**Sürüm:** 0.52
 **Tarih:** 2026-12-12
 
 **Amaç:** IEC 104 kütüphanesindeki çağrı sırasını, tampon sahipliğini, oturum geçişlerini ve zamanlayıcıların başlangıç noktalarını açıklamak.
@@ -17,7 +17,7 @@ APDU, TCP üzerinden taşınan tam IEC 104 çerçevesidir. APCI, APDU’nun baş
 
 ```mermaid
 flowchart LR
-    TCP[TCP baytları] --> ENTRY[iec104_data_received_1]
+    TCP[TCP baytları] --> ENTRY[iec104_receive]
     ENTRY --> RX[assemble_apdu]
     RX -->|Tam APDU| PROC[process_apdu]
     PROC --> APCI[iec104_frame_parse_apci]
@@ -31,7 +31,7 @@ flowchart LR
     GI -->|Sorgu verisi| APP[iec104_get_interrogation_data]
     GI --> SEND[iec104_session_send_asdu]
     DATA[iec104_send_m_sp_na_1 ve benzerleri] --> SEND
-    POLL[iec104_poll_1] --> SPOLL[iec104_session_poll]
+    POLL[iec104_poll] --> SPOLL[iec104_session_poll]
     POLL --> GI
     REPLY --> TX[iec104_send_frame]
     SEND --> TX
@@ -43,18 +43,18 @@ flowchart LR
 | [Çerçeve](iec104_frame.c) | APDU tel sabitlerini, üç baytlık IOA okumasını ve CP56Time2a çözme, doğrulama ve yazma işlevlerini tanımlar; takvim kuralı tek yerdedir. I, S ve U biçimlerini doğrular, sıra alanlarını veya komutu çözer. I çerçevesindeki ASDU başlığını çözer ve gövdeyi işaret eder. Verilen başlık alanlarını ve gövdeyi yanıt ASDU'su olarak kodlar (`iec104_frame_build_asdu`). | APCI ve başlık sonucu çağırana döner. Gövde RX tamponunda kalır. Kodlanan ASDU çağıranın tamponuna yazılır. |
 | [Oturum](iec104_session.c) | Veri aktarım durumunu, sıra numaralarını, bekleyen yanıtları ve zaman aşımını yönetir. Gönderilemeyen komut yanıtını tek yanıt yuvasında tutar. | Oturum durumu, tek yanıt yuvası (en fazla 249 bayt) ve uygulamanın ayırdığı gönderim zamanı dizisi. |
 | [Veri kodlayıcıları](iec104_asdu_builder.c) | İzleme yönündeki veri ASDU'larını nesne dizilerinden kodlar (3.6): `M_SP_NA_1` ve `M_SP_TB_1` için IOA, değer ve kalite, zamanlı tipte CP56Time2a; `M_ME_TF_1` için IOA, kısa kayan noktalı değer, QDS ve CP56Time2a. İşlev ve nesne tipi adları Type ID'yi taşır (`iec104_asdu_build_m_sp_na_1()`, `iec104_m_sp_na_1_t`). | Kodlanan ASDU çağıranın tamponuna yazılır. |
-| [Kütüphane girişi](iec104_1.c) | Uygulamanın çağırdığı tek dosyadır (7.2) ve bir komutun bütün yolu bu dosyada yukarıdan aşağı okunur. TCP parçalarını birleştirip APDU sınırını bulur (`assemble_apdu`). Her APDU'yu APCI, ASDU başlığı, oturum ve komut adımlarından geçirir (`process_apdu`). Komutta ret sırasını (3.1) uygular (`handle_command`): ilk `switch` tipin gövde boyunu ve ret kurallarını verir, ortak zincir tek yerde kalır, ikinci `switch` denetimden geçen komutu Type ID adını taşıyan işleyiciye verir (`handle_c_sc_na_1` gibi). Yeni komut tipi iki `switch`'e birer `case` ekler. Tek komutta QU, SBO ve uygulama çağrısını yürütür (3.5), genel ve grup sorgusunu sürdürür (`run_interrogation`, 3.10). Başlatma sonunu (`M_EI_NA_1`) gönderir, veri gönderim kapısını tutar, reset onayını bekler ve izleme verisi dizilerini ASDU'lara böler. | Dosya kapsamlı tek bağlam: ayarlar, oturum, APDU tamponu ve alım durumu, iki yerlik select tablosu, sorgu durumu ve gönderim zamanı dizisi. |
-| [Port](iec104_port.h) | TX'i, açılıştan beri geçen süreyi (`iec104_get_uptime_ms`), RTC tarih-saatini (`iec104_get_clock`), tek komutları ve saat ayarını (`iec104_set_clock`) platforma bağlar. Tek komut IOA'sının röle, dijital çıkış veya başka bir işlem olduğuna uygulama karar verir. Alınan TCP baytlarını uygulama `iec104_data_received_1()` işlevine verir. | Platform tamponları ve saat kaynağı uygulamaya aittir. |
+| [Kütüphane girişi](iec104.c) | Uygulamanın çağırdığı tek dosyadır (7.2) ve bir komutun bütün yolu bu dosyada yukarıdan aşağı okunur. TCP parçalarını birleştirip APDU sınırını bulur (`assemble_apdu`). Her APDU'yu APCI, ASDU başlığı, oturum ve komut adımlarından geçirir (`process_apdu`). Komutta ret sırasını (3.1) uygular (`handle_command`): ilk `switch` tipin gövde boyunu ve ret kurallarını verir, ortak zincir tek yerde kalır, ikinci `switch` denetimden geçen komutu Type ID adını taşıyan işleyiciye verir (`handle_c_sc_na_1` gibi). Yeni komut tipi iki `switch`'e birer `case` ekler. Tek komutta QU, SBO ve uygulama çağrısını yürütür (3.5), genel ve grup sorgusunu sürdürür (`run_interrogation`, 3.10). Başlatma sonunu (`M_EI_NA_1`) gönderir, veri gönderim kapısını tutar, reset onayını bekler ve izleme verisi dizilerini ASDU'lara böler. | Dosya kapsamlı tek bağlam: ayarlar, oturum, APDU tamponu ve alım durumu, iki yerlik select tablosu, sorgu durumu ve gönderim zamanı dizisi. |
+| [Port](iec104_port.h) | TX'i, açılıştan beri geçen süreyi (`iec104_get_uptime_ms`), RTC tarih-saatini (`iec104_get_clock`), tek komutları ve saat ayarını (`iec104_set_clock`) platforma bağlar. Tek komut IOA'sının röle, dijital çıkış veya başka bir işlem olduğuna uygulama karar verir. Alınan TCP baytlarını uygulama `iec104_receive()` işlevine verir. | Platform tamponları ve saat kaynağı uygulamaya aittir. |
 
-Uygulama alt modülleri doğrudan çağırmaz; alınan baytları `iec104_data_received_1()` işlevine verir. Bu işlev girdideki bütün APDU'ları sırayla işler; eksik APDU sonraki TCP parçasından tamamlanır. Hatalı başlangıç veya uzunluk baytında oturum `INVALID_FRAME` ile kapanır ve kalan baytlar atılır. `M_SP_NA_1` ve `M_SP_TB_1` çözücüleri ve kodlayıcıları alım akışından bağımsız arayüzlerdir. [Alım testleri](../test/iec104/test_iec104_1_receive.c) · [Komut testleri](../test/iec104/test_iec104_1_command.c)
+Uygulama alt modülleri doğrudan çağırmaz; alınan baytları `iec104_receive()` işlevine verir. Bu işlev girdideki bütün APDU'ları sırayla işler; eksik APDU sonraki TCP parçasından tamamlanır. Hatalı başlangıç veya uzunluk baytında oturum `INVALID_FRAME` ile kapanır ve kalan baytlar atılır. `M_SP_NA_1` ve `M_SP_TB_1` çözücüleri ve kodlayıcıları alım akışından bağımsız arayüzlerdir. [Alım testleri](../test/iec104/test_iec104_receive.c) · [Komut testleri](../test/iec104/test_iec104_command.c)
 
 ### 1.1 Eski koddan yeni karşılıklara
 
-Eski kütüphanedeki (`Application/libiec104/iec104.c`) işlevlerin yeni kütüphanedeki karşılıkları aşağıdadır. "Karşılığı yok" satırları istasyon modülüne veya sonraki adımlara kalan işlerdir.
+Kaldırılan eski kütüphanedeki (`Application/libiec104/iec104.c`, 2026-12-12 tarihinde silindi) işlevlerin yeni kütüphanedeki karşılıkları aşağıdadır; tablo geçiş kaydı olarak korunur. "Karşılığı yok" satırları istasyon modülüne veya sonraki adımlara kalan işlerdir.
 
 | Eski | Yeni | Not |
 |---|---|---|
-| `iec104_data_received`, `iec104_process_package` | `iec104_data_received_1()`, `assemble_apdu()` ve `process_apdu()` (static) | Girdideki bütün APDU'lar aynı çağrıda işlenir. |
+| `iec104_station_receive`, `iec104_process_package` | `iec104_receive()`, `assemble_apdu()` ve `process_apdu()` (static) | Girdideki bütün APDU'lar aynı çağrıda işlenir. |
 | `is_valid_frame_header` | `iec104_frame_parse_asdu_header()`, `is_command_header_valid()` (static) | Yapısal hata oturum kabulünden önce bağlantıyı kapatır. |
 | `iec104_is_i_format`, `iec104_is_s_format`, `iec104_is_u_format` | `iec104_frame_parse_apci()` sonucundaki `format` | |
 | `iec104_process_s_frame`, `on_ack_received`, `iec104_process_u_frame` | `iec104_session_handle_apci()` | Sıra, onay ve U komutları oturumda. |
@@ -71,16 +71,16 @@ Eski kütüphanedeki (`Application/libiec104/iec104.c`) işlevlerin yeni kütüp
 | `iec104_ioa_3byte_to_uint32` | `iec104_frame_read_ioa()`, `iec104_frame_write_ioa()` | |
 | `cp56time2a_*` | `iec104_frame_parse_cp56time2a()`, `iec104_frame_is_cp56time2a_valid()`, `iec104_frame_write_cp56time2a()` | |
 | `make_siq` | `iec104_asdu_build_m_sp_na_1()` içinde | |
-| `close_protocol_session`, `iec104_get_close_reason` | `iec104_session_close()`, `session.close_reason` | |
-| `iec104_tick` (1 s), `libiec104_poll` zamanlayıcıları | `iec104_session_poll()` | Süreler milisaniye; t1 turda bir kez (6). |
+| `close_protocol_session`, `iec104_station_get_close_reason` | `iec104_session_close()`, `session.close_reason` | |
+| `iec104_station_tick` (1 s), `iec104_station_poll` zamanlayıcıları | `iec104_session_poll()` | Süreler milisaniye; t1 turda bir kez (6). |
 | `iec104_send_test_frame` | `send_testfr_act_if_idle()` (static, oturum) | |
 | `iec104_set_sbo_state`, `iec104_get_sbo_state` | `iec104_set_sbo()` | Ayar yalnız yazılır; okuma işlevi yoktur. |
-| `iec104_set_common_address` | `iec104_config_1_t.common_address` | Bağlantılar arasında `iec104_init_1()` ile verilir. |
-| `iec104_is_link_active` | `iec104_is_link_active_1()` | İstasyon modülü eski adı korumalıdır; dışarıda çağıranlar vardır. |
+| `iec104_set_common_address` | `iec104_protocol_config_t.common_address` | Bağlantılar arasında `iec104_init()` ile verilir. |
+| `iec104_station_is_link_active` | `iec104_is_link_active()` | İstasyon modülü eski adı korumalıdır; dışarıda çağıranlar vardır. |
 | `notify_event` | Karşılığı yok | Kütüphane sonucu döndürür. `LINK_ACTIVATED`, soket kapatma ve reset olaylarını istasyon modülü oturum durumundan türetir (7.1). |
 | `M_ME_TF_1` gönderimi, `iec104_send_end_of_initialization` | `iec104_asdu_build_m_me_tf_1()` (3.6); M_EI istasyon modülünde (7.1) | Ölçüm kodlayıcısı kütüphanede, başlatma sonu ürün kuralı olarak istasyon modülünde. |
 | `make_diq`, arıza kaydı gönderimleri, periyodik yayın | Karşılığı yok | Kodlayıcılar ve istasyon modülü sonraki adımlarda. |
-| `iec104_emit_event_record_tracked` (onaya bağlı teslim) | Karşılığı yok | Oturumda yalnız `oldest_unacked_sequence` var; teslim bildirimi ayrıca tasarlanacak. |
+| `iec104_station_send_event_record` (onaya bağlı teslim) | Karşılığı yok | Oturumda yalnız `oldest_unacked_sequence` var; teslim bildirimi ayrıca tasarlanacak. |
 
 ## 2. TCP alım bloğu
 
@@ -94,7 +94,7 @@ Eski kütüphanedeki (`Application/libiec104/iec104.c`) işlevlerin yeni kütüp
 sequenceDiagram
     participant T as TCP
     participant C as Uygulama
-    participant R as iec104_data_received_1
+    participant R as iec104_receive
     participant P as process_apdu
     T->>C: İlk parça, 68 04 07
     C->>R: Parçayı ver
@@ -108,7 +108,7 @@ sequenceDiagram
     R-->>C: Dönüş
 ```
 
-Uygulama tüketilen bayt sayısını izlemez; `iec104_data_received_1()` girdinin tamamını işler. Geçersiz başlangıç veya uzunlukta oturum `INVALID_FRAME` ile kapanır, kalan baytlar atılır ve `CLOSED` olayı bir kez bildirilir. Oturum kapalıyken verilen baytlar APDU tamponuna yazılmaz. Alım durumu (`FRAMESTART`, `FRAMELENGTH`, `FRAMEBODY`) dosyaya özeldir. [Giriş sözleşmesi](iec104_1.h) · [Parçalı ve birleşik alım testleri](../test/iec104/test_iec104_1_receive.c)
+Uygulama tüketilen bayt sayısını izlemez; `iec104_receive()` girdinin tamamını işler. Geçersiz başlangıç veya uzunlukta oturum `INVALID_FRAME` ile kapanır, kalan baytlar atılır ve `CLOSED` olayı bir kez bildirilir. Oturum kapalıyken verilen baytlar APDU tamponuna yazılmaz. Alım durumu (`FRAMESTART`, `FRAMELENGTH`, `FRAMEBODY`) dosyaya özeldir. [Giriş sözleşmesi](iec104.h) · [Parçalı ve birleşik alım testleri](../test/iec104/test_iec104_receive.c)
 
 ## 3. APCI çözümleme bloğu
 
@@ -173,7 +173,7 @@ sequenceDiagram
     C->>K: ASDU başlığı
 ```
 
-`IEC104_ASDU_HEADER_OK` sonucunda başlık alanları değer olarak döner. `payload` ve `payload_len` ASDU’nun kalan bölümünü gösterir. Bu adres APDU tamponunu gösterir ve yalnız o APDU işlenirken geçerlidir. Uygulama kapanış bilgisini `iec104_is_link_active_1()` ve `iec104_get_close_reason_1()` ile okur. [Giriş sözleşmesi](iec104_1.h)
+`IEC104_ASDU_HEADER_OK` sonucunda başlık alanları değer olarak döner. `payload` ve `payload_len` ASDU’nun kalan bölümünü gösterir. Bu adres APDU tamponunu gösterir ve yalnız o APDU işlenirken geçerlidir. Uygulama kapanış bilgisini `iec104_is_link_active()` ve `iec104_get_close_reason()` ile okur. [Giriş sözleşmesi](iec104.h)
 
 | Girdi | Karar |
 |---|---|
@@ -182,11 +182,11 @@ sequenceDiagram
 | Yapısal başlığı geçerli, fakat Type ID desteklenmiyor | APCI kabul ederse oturum açık kalır ve alım sırası ilerler. `COT=44` yanıtını `handle_command()` verir. |
 | Yapısal başlığı geçerli, fakat komutun tipe özgü gövde boyu hatalı | APCI kabul ederse oturum açık kalır ve alım sırası ilerler. Eski ürünün olumsuz `COT=44` yanıtını `handle_command()` verir. `C_TS_TA_1` için yukarıdaki erken kapanış kuralı uygulanır. |
 
-Komut başlığı denetimi `IEC104_ASDU_TYPE_*` sabitlerini kullanır. Tip işleme `switch`’i aynı sabitleri kullanmalıdır. [Komut başlığı denetimi](iec104_1.c) · [Üründeki erken başlık ve gövde kontrolleri](../Application/libiec104/iec104.c)
+Komut başlığı denetimi `IEC104_ASDU_TYPE_*` sabitlerini kullanır. Tip işleme `switch`’i aynı sabitleri kullanmalıdır. [Komut başlığı denetimi](iec104.c) · [Üründeki erken başlık ve gövde kontrolleri](../Application/libiec104/iec104.c)
 
-`C_SC_NA_1` için üç bayt IOA ve bir bayt SCO okunur. Tek nesne için `SQ=0` ve `SQ=1` aynı gövde düzeniyle çözülür. Komut değeri, QU, S/E ve SCO’nun ayrılmış biti `handle_c_sc_na_1()` içinde gövdeden okunur; `C_IC_NA_1` için IOA ve QOI ortak zincirde ve `handle_c_ic_na_1()` içinde okunur. Ayrı çözücü işlevi yoktur. [Komut işleyicileri](iec104_1.c)
+`C_SC_NA_1` için üç bayt IOA ve bir bayt SCO okunur. Tek nesne için `SQ=0` ve `SQ=1` aynı gövde düzeniyle çözülür. Komut değeri, QU, S/E ve SCO’nun ayrılmış biti `handle_c_sc_na_1()` içinde gövdeden okunur; `C_IC_NA_1` için IOA ve QOI ortak zincirde ve `handle_c_ic_na_1()` içinde okunur. Ayrı çözücü işlevi yoktur. [Komut işleyicileri](iec104.c)
 
-Komutu kullanan katman, aşağıdaki kontrolleri ürünün komut davranışına göre ve bu sırayla yapmalıdır. Bu sıra [kütüphane girişinde](iec104_1.c) tek işlevde (`handle_command`) uygulanır. Sıra yalnız erken çerçeve ve komut başlığı denetimlerini geçmiş, oturumun kabul ettiği I çerçevelerinde başlar. Erken denetimde bağlantıyı kapatan çerçeve bu listeye girmez (3.1). `handle_command()` bu kararlar için ASDU başlığını ve tipin kurallarını (gövde boyu, genel adres izni, IOA=0 koşulu) birlikte kullanır. Gövde durumu CA’dan sonra okunur; böylece CA’sı yanlış ve gövdesi kısa bir istek `COT=46` alır. [Üründeki adres ve komut denetimleri](../Application/libiec104/iec104.c)
+Komutu kullanan katman, aşağıdaki kontrolleri ürünün komut davranışına göre ve bu sırayla yapmalıdır. Bu sıra [kütüphane girişinde](iec104.c) tek işlevde (`handle_command`) uygulanır. Sıra yalnız erken çerçeve ve komut başlığı denetimlerini geçmiş, oturumun kabul ettiği I çerçevelerinde başlar. Erken denetimde bağlantıyı kapatan çerçeve bu listeye girmez (3.1). `handle_command()` bu kararlar için ASDU başlığını ve tipin kurallarını (gövde boyu, genel adres izni, IOA=0 koşulu) birlikte kullanır. Gövde durumu CA’dan sonra okunur; böylece CA’sı yanlış ve gövdesi kısa bir istek `COT=46` alır. [Üründeki adres ve komut denetimleri](../Application/libiec104/iec104.c)
 
 | Sıra | Çağıranın denetimi | Ürün yanıtı |
 |---|---|---|
@@ -211,7 +211,7 @@ Yanıt, istek başlığının kopyasından kodlanır. Çağıran `cause`, `is_ne
 | `IOA != 0` (en yüksek bayt dahil) | Olumsuz `COT=47`. |
 | Geçerli gövde | QOI teldeki değeriyle `handle_c_ic_na_1()` işlevine gelir; QOI denetimi ve sorgunun yürütülmesi 3.10'dadır. |
 
-Bu denetimler oturum I çerçevesini kabul ettikten sonra yapılır; ret, daha önce kabul edilen sıra ve ACK geçerliliğini değiştirmez. Kabul `CSLOG` ile QOI ve OA'yı, ret `CSLOG_WARN` ile nedenini gösterir. [Komut işleyicileri](iec104_1.c) · [Alım testleri](../test/iec104/test_iec104_1_receive.c)
+Bu denetimler oturum I çerçevesini kabul ettikten sonra yapılır; ret, daha önce kabul edilen sıra ve ACK geçerliliğini değiştirmez. Kabul `CSLOG` ile QOI ve OA'yı, ret `CSLOG_WARN` ile nedenini gösterir. [Komut işleyicileri](iec104.c) · [Alım testleri](../test/iec104/test_iec104_receive.c)
 
 ### 3.3 Çok nesneli tek nokta bilgisi
 
@@ -225,7 +225,7 @@ Kontrollü istasyon `M_SP_TB_1` almaz; bu tip yalnız gönderilir. Çözücü 0.
 
 Standart `C_SC_NA_1` için bir IOA'ya iki durumlu bir değer gönderildiğini tanımlar. IOA'nın röle, dijital çıkış veya bir işlem (örneğin modem reset) olduğu projenin nokta listesine bağlıdır. Bu yüzden kütüphane IOA listesini tutmaz. Ret sırası, QU, SBO ve yanıtlar kütüphanede kalır; IOA'nın tanımlı olup olmadığı ve komutun ne yapacağı iki port işlevinden sorulur. [Port sözleşmesi](iec104_port.h)
 
-Ret sırasından (3.1) geçen `C_SC_NA_1` komutu `handle_c_sc_na_1()` içinde aşağıdaki sırayla işlenir. Yanıtlar istek başlığının kopyasından `iec104_frame_build_asdu()` ile kodlanır ve `iec104_session_send_reply()` ile gönderilir. [Komut işleyicileri](iec104_1.c) · [Komut testleri](../test/iec104/test_iec104_1_command.c)
+Ret sırasından (3.1) geçen `C_SC_NA_1` komutu `handle_c_sc_na_1()` içinde aşağıdaki sırayla işlenir. Yanıtlar istek başlığının kopyasından `iec104_frame_build_asdu()` ile kodlanır ve `iec104_session_send_reply()` ile gönderilir. [Komut işleyicileri](iec104.c) · [Komut testleri](../test/iec104/test_iec104_command.c)
 
 ```mermaid
 flowchart TD
@@ -265,7 +265,7 @@ flowchart TD
 | SBO kapalı, select | Uygulama çağrılmadan olumsuz `ACT_CON` döner. |
 | Uygulama sonucu | `iec104_execute_c_sc_na_1()` `true` ise `ACT_CON` ve ardından `ACT_TERM` gider. `true`, uygulamanın komutu kabul ettiğini gösterir; fiziksel işlemin tamamlandığını doğrulamaz. `false` ise yalnız olumsuz `ACT_CON` gider; seçim tüketilmiş kalır ve yeni execute için yeniden select gerekir. |
 | Seçimin temizlenmesi | Kabul edilen `STOPDT_ACT` seçimleri `STOPDT_CON` beklenmeden temizler. Yeni TCP bağlantısında `iec104_open()` select tablosunu siler. Komut taşımayan APDU'lar dahil her APDU'da süresi dolan seçimler silinir; böylece 32 bit milisaniye sayacı tur attığında (yaklaşık 49,7 gün) eski seçim yeniden geçerli olmaz. Bağlantıda hiç APDU gelmezse (`t3=0` ve karşı taraf sessiz) silme bir sonraki alıma kalır. |
-| Çalışma anında SBO ayarı | `iec104_set_sbo()` SBO'yu açar veya kapatır ve select süresini değiştirir. Ayar değişirse bekleyen seçimler silinir; aynı değerlerle çağrı seçimleri korur. SBO açıkken süre 0 verilirse `false` döner, önceki ayar ve seçimler korunur. İstasyon adresi yalnız `iec104_init_1()` ile verilir. Reset IOA'sı kütüphane ayarı değildir; `iec104_is_c_rp_na_1_supported()` portu karar verir. |
+| Çalışma anında SBO ayarı | `iec104_set_sbo()` SBO'yu açar veya kapatır ve select süresini değiştirir. Ayar değişirse bekleyen seçimler silinir; aynı değerlerle çağrı seçimleri korur. SBO açıkken süre 0 verilirse `false` döner, önceki ayar ve seçimler korunur. İstasyon adresi yalnız `iec104_init()` ile verilir. Reset IOA'sı kütüphane ayarı değildir; `iec104_is_c_rp_na_1_supported()` portu karar verir. |
 | Yanıt gönderilemezse | Oturum yanıtı kabul etmezse hata `CSLOG_ERR` ile yazılır. Komut bu noktada uygulamaya verilmiş olabilir; uygulama aynı execute'u yeniden denememelidir. |
 
 SBO ayarı web arayüzündeki **SBO etkin** kutusundan gelir. NVRAM varsayılanı (`IEC104_DEFAULT_SBO_STATE = 0`) değiştirilmemiştir; bu ayarla seçimsiz gelen geçerli execute doğrudan uygulanır. Ürünün fabrikadan SBO açık çıkması ayrı bir ürün kararıdır. [Web arayüzü kılavuzu](../doc/WEB_ARAYUZU_KULLANIM_KILAVUZU.md) · [Eski röle işleyicisi](../Application/libiec104/iec104.c)
@@ -303,7 +303,7 @@ flowchart LR
 
 ### 3.7 Test komutu (C_TS_TA_1)
 
-Gövde IOA[3], TSC[2] ve CP56Time2a[7] olmak üzere 12 bayttır; APDU uzunluk alanı 22, başlangıç ve uzunluk baytlarıyla toplam çerçeve 24 bayttır. `SQ=1` veya farklı gövde boyu oturumdan önce `CLOSED / INVALID_FRAME` ile bağlantıyı kapatır. [Komut işleyicileri](iec104_1.c) · [Komut testleri](../test/iec104/test_iec104_1_command.c)
+Gövde IOA[3], TSC[2] ve CP56Time2a[7] olmak üzere 12 bayttır; APDU uzunluk alanı 22, başlangıç ve uzunluk baytlarıyla toplam çerçeve 24 bayttır. `SQ=1` veya farklı gövde boyu oturumdan önce `CLOSED / INVALID_FRAME` ile bağlantıyı kapatır. [Komut işleyicileri](iec104.c) · [Komut testleri](../test/iec104/test_iec104_command.c)
 
 | Konu | Kural |
 |---|---|
@@ -313,7 +313,7 @@ Gövde IOA[3], TSC[2] ve CP56Time2a[7] olmak üzere 12 bayttır; APDU uzunluk al
 
 ### 3.8 Saat senkronu (C_CS_NA_1)
 
-Gövde IOA[3] ve CP56Time2a[7] olmak üzere 10 bayttır. [Komut işleyicileri](iec104_1.c) · [Port sözleşmesi](iec104_port.h) · [Komut testleri](../test/iec104/test_iec104_1_command.c)
+Gövde IOA[3] ve CP56Time2a[7] olmak üzere 10 bayttır. [Komut işleyicileri](iec104.c) · [Port sözleşmesi](iec104_port.h) · [Komut testleri](../test/iec104/test_iec104_command.c)
 
 | Konu | Kural |
 |---|---|
@@ -324,7 +324,7 @@ Gövde IOA[3] ve CP56Time2a[7] olmak üzere 10 bayttır. [Komut işleyicileri](i
 
 ### 3.9 Reset komutu (C_RP_NA_1)
 
-Gövde IOA[3] ve QRP[1] olmak üzere 4 bayttır. [Komut işleyicileri](iec104_1.c) · [Komut testleri](../test/iec104/test_iec104_1_command.c)
+Gövde IOA[3] ve QRP[1] olmak üzere 4 bayttır. [Komut işleyicileri](iec104.c) · [Komut testleri](../test/iec104/test_iec104_command.c)
 
 | Konu | Kural |
 |---|---|
@@ -336,7 +336,7 @@ Gövde IOA[3] ve QRP[1] olmak üzere 4 bayttır. [Komut işleyicileri](iec104_1.
 
 ### 3.10 Genel ve grup sorgusu (C_IC_NA_1)
 
-Sorgunun sırasını kütüphane yönetir, veriyi uygulama sağlar. Eski üründeki `poll_interrogation()` aşamaları korunur. [Sorgu yürütme](iec104_1.c) · [Port sözleşmesi](iec104_port.h) · [Komut testleri](../test/iec104/test_iec104_1_command.c)
+Sorgunun sırasını kütüphane yönetir, veriyi uygulama sağlar. Eski üründeki `poll_interrogation()` aşamaları korunur. [Sorgu yürütme](iec104.c) · [Port sözleşmesi](iec104_port.h) · [Komut testleri](../test/iec104/test_iec104_command.c)
 
 ```mermaid
 stateDiagram-v2
@@ -360,7 +360,7 @@ stateDiagram-v2
 | Sonlandırma | `END` olumlu, `ERROR` olumsuz (`P/N=1`) `ACT_TERM` üretir. `ACT_TERM` yalnız son veriden sonra gider ve TX kabul edene kadar aynı P/N ile tekrar denenir; sorgu ancak o zaman IDLE olur. |
 | STOPDT ve kapanış | Aktarım `STARTED` değilken veya yanıt yuvası doluyken aşama, `index` ve `offset` korunur, veri portu çağrılmaz; sorgu `STARTDT` sonrasında sürer. `STOPDT_ACT` ve `iec104_set_sbo()` yalnız SBO seçimlerini temizler. Oturum `CLOSED` ise `run_interrogation()` sorguyu temizler; yeni bağlantıda `iec104_open()` sorguyu ve seçimleri temizler. |
 | Kendiliğinden olaylar | Eski ürünle aynı kural: sorgu sürerken `iec104_can_send_data()` `false` döner ve gönderim işlevleri veri kabul etmez (7.2). |
-| Çağrı sırası | `iec104_poll_1()` ve `iec104_data_received_1()`, oturum işleminden sonra `run_interrogation()` çağırır; bekleyen komut yanıtı sorgu çerçevelerinden önce gider. |
+| Çağrı sırası | `iec104_poll()` ve `iec104_receive()`, oturum işleminden sonra `run_interrogation()` çağırır; bekleyen komut yanıtı sorgu çerçevelerinden önce gider. |
 | T biti | Sorgunun T biti `ACT_CON` ve `ACT_TERM`'de korunur. |
 
 **İstasyon modülündeki eşleme:** `iec104_is_interrogation_supported()` QOI 20-24 için `true` döner. `iec104_get_interrogation_data()` veri kümelerini eski motorun `poll_interrogation()` sırasıyla verir; `data_index` küme numarasıdır:
@@ -539,8 +539,8 @@ sequenceDiagram
 
 | `t1` denetimi | `close_reason` | Eski ürün ve olay kaydı karşılığı |
 |---|---|---|
-| Gönderilen en eski I için ACK gelmedi | `ACK_TIMEOUT` | `libiec104_poll()` gönderim ACK süresi. `IEC104_ELOG_DISC_ACK_TIMEOUT`. |
-| Gönderilen `TESTFR_ACT` için `TESTFR_CON` gelmedi | `TESTFR_TIMEOUT` | `libiec104_poll()` bağlantı testi yanıt süresi. `IEC104_ELOG_DISC_TESTFR_TIMEOUT`. |
+| Gönderilen en eski I için ACK gelmedi | `ACK_TIMEOUT` | `iec104_station_poll()` gönderim ACK süresi. `IEC104_ELOG_DISC_ACK_TIMEOUT`. |
+| Gönderilen `TESTFR_ACT` için `TESTFR_CON` gelmedi | `TESTFR_TIMEOUT` | `iec104_station_poll()` bağlantı testi yanıt süresi. `IEC104_ELOG_DISC_TESTFR_TIMEOUT`. |
 | Bekleyen `STARTDT_CON`, `STOPDT_CON` veya `TESTFR_CON` gönderilemedi | `REPLY_TIMEOUT` | `poll_command_reply()` ile aynı yerel yanıt bekleme sınıfı. `IEC104_ELOG_DISC_REPLY_TIMEOUT`. |
 | Yuvadaki komut yanıtı (`ACT_CON`, olumsuz yanıt veya `ACT_TERM`) gönderilemedi | `REPLY_TIMEOUT` | `poll_command_reply()` komut yanıtı süresi. `IEC104_ELOG_DISC_REPLY_TIMEOUT`. |
 | Alınan I için yerel S onayı TX’e verilemedi | `REPLY_TIMEOUT` | Yerel yanıt bekleme sınıfı. Ürün olay kaydında `IEC104_ELOG_DISC_REPLY_TIMEOUT`. |
@@ -590,7 +590,7 @@ sequenceDiagram
 - `iec104_get_uptime_ms()` RTC ayarlarından bağımsız, açılıştan beri geçen monoton milisaniyeyi döndürmelidir; yalnız geçen süre (t1, t2, t3, SBO süresi) için kullanılır. Tarih-saat `iec104_get_clock()` ile RTC'den okunur; RTC geçersizse `SOURCE_INVALID` döner ve zaman etiketi IV=1 ile yazılır.
 - Tek komut portu (`iec104_execute_c_sc_na_1`) beklemeden dönmeli ve `true` ile yalnız komutun kabul edildiğini bildirmelidir. IOA'ya göre röle, dijital çıkış veya başka bir işlem seçilir.
 - Saat portu (`iec104_set_clock`) beklemeden dönmeli ve yalnız takvim olarak geçerli zamanla çağrılır. `true` saatin ayarlandığını bildirir.
-- Ayarlar `iec104_init_1()` ile verilir; başarısız init sonrasında `iec104_open()` `false` döner ve hiçbir komut işlenmez. Web arayüzünden değişen SBO ayarı `iec104_set_sbo()` ile uygulanır; `init`'i yeniden çağırmak gerekmez. Çağrı, komutları işleyen aynı uygulama bağlamında yapılmalıdır; ayar yazımı ile seçimlerin silinmesi arasına execute girmemelidir. **Entegrasyonda yapılacak:** mevcut bekleyen yapılandırma akışı (`iec104_process.c`) bu çağrının yeridir.
+- Ayarlar `iec104_init()` ile verilir; başarısız init sonrasında `iec104_open()` `false` döner ve hiçbir komut işlenmez. Web arayüzünden değişen SBO ayarı `iec104_set_sbo()` ile uygulanır; `init`'i yeniden çağırmak gerekmez. Çağrı, komutları işleyen aynı uygulama bağlamında yapılmalıdır; ayar yazımı ile seçimlerin silinmesi arasına execute girmemelidir. **Entegrasyonda yapılacak:** mevcut bekleyen yapılandırma akışı (`iec104_process.c`) bu çağrının yeridir.
 - **Entegrasyonda yapılacak (reset):** Reset IOA'sını `iec104_is_c_rp_na_1_supported()` portu `ioa_modem_reset` ayarından denetler. İstek tüketildiğinde mevcut `iec104_reboot_process` başlatılır; bu süreç onayın hatta çıkmasını bekler, soketi kapatır ve en son fiziksel reseti yapar. Uygulama döngüsü 3.9'daki denetim sırasını korumalıdır; korunamıyorsa belirli yanıtın TX'e kabul edildiğini bildiren bir mekanizma tasarlanmalıdır.
 - **İstasyon modülünde yapıldı (saat, 7.1):** `iec104_set_clock()`, eski `apply_clock_time()` gibi zamanı `rtc_t` yapısına çevirip `rtc_sync_with_source(..., RTC_SOURCE_IEC104)` çağırmalıdır. 2026 alt sınırı ve son eşitleme kaydı bu işlevde kalır.
 - **İstasyon modülünde yapıldı (tek komut, 7.1); ürün tarafında sınanacak:** `iec104_is_c_sc_na_1_supported()`, röle IOA'larını tanımalı ve eski üründeki röle ve DIN IOA çakışma denetimini (`configured_ioa_overlaps`) tek bir uygulama girişinden çağırmalıdır. Çakışma varsa iki röle IOA'sı için de `false` döner. Gerçek bir DIN çakışmasının portu `false` döndürdüğü ürün tarafında ayrıca sınanmalıdır. Eski ürünün `sbo_execute_timeout = 0 → 60 s` dönüşümü uygulamada yapılır. Zaman etiketi RTC'den uygulamada üretilir ve `iec104_cp56time2a_t` yapısına çevrilir; RTC geçerli değilse durum `SOURCE_INVALID` verilir. Eski `cp56time2a.c` modülü `bsp.h` ve RTC'ye bağlı olduğu için kütüphaneye alınmaz.
@@ -599,29 +599,29 @@ sequenceDiagram
 
 ### 7.1 İstasyon modülü
 
-[İstasyon modülü](../iec104_station/iec104_station.c), ürünün kullandığı eski `libiec104/iec104.h` adlarını yeni kütüphane üzerinde gerçekler; `iec104_process.c` ve diğer ürün dosyaları bu adlarla çağırmaya devam eder. Eski motorla aynı sembolleri tanımladığı için ikisi aynı derlemede bulunamaz. [İstasyon modülü testleri](../test/iec104/test_iec104_station.c)
+[İstasyon modülü](../iec104_station/iec104_station.c) ürünün IEC 104 uygulamasıdır. Ürün dosyaları yalnız [`iec104_station.h`](../iec104_station/iec104_station.h) arayüzünü (`iec104_station_` önekli işlevler) kullanır; kütüphane başlıklarını içermez. Modül kütüphane portlarını (`iec104_port.h`) ürün servisleriyle gerçekler. [İstasyon modülü testleri](../test/iec104/test_iec104_station.c)
 
-**Firmware derlemesi (2026-12-12):** `.cproject` içinde `iec104/` ve `iec104_station/` kaynak yolu olarak eklidir; `Application/libiec104/iec104.c` (eski motor) derlemeden dışlanmıştır. `iec104/iec104_port.c` derlenir ve isteğe bağlı portların zayıf varsayılanlarını verir; port işlevlerini istasyon modülü gerçekler ve bağlamada onun tanımları seçilir. `iec104_application.c` içindeki grup 3 ve 4 sorgu süreçleri kaldırılmıştır. Eski motorun kaynağı ve host testleri depoda durur; kaldırılmaları ayrı karardır. Kütüphane işlevlerindeki `_1` soneki, eski başlıktaki aynı adlar durduğu sürece kalır.
+**Firmware derlemesi (2026-12-12):** `.cproject` içinde `iec104/` ve `iec104_station/` kaynak yolu olarak eklidir; Eski motor (`Application/libiec104/iec104.c/.h`) depodan kaldırılmıştır; aynı dizindeki ayar, günlük, zaman ve yardımcı dosyalar kullanılmaya devam eder. `iec104/iec104_port.c` derlenir ve isteğe bağlı portların zayıf varsayılanlarını verir; port işlevlerini istasyon modülü gerçekler ve bağlamada onun tanımları seçilir. `iec104_application.c` içindeki grup 3 ve 4 sorgu süreçleri kaldırılmıştır. Kütüphane işlevlerindeki geçici `_1` soneki kaldırılmıştır; Type ID adlarındaki `_1` (`m_sp_na_1` gibi) standarda aittir ve kalır.
 
 | Konu | Kural |
 |---|---|
-| Alım | `iec104_data_received()` eski motordaki gibi yalnız 1280 baytlık tampona ekler; komutlar `libiec104_poll()` içinde, IEC 104 sürecinde işlenir. Tampon taşarsa bağlantı `RX_OVERFLOW` ile kapanır. |
-| Oturum açılışı | Oturum, soketin ilk verisinden sonraki ilk `poll` çağrısında açılır; boş bağlantıda açılmadığı için TCP yokken t3 işlemez. Eski motor t3'ü ilk STARTDT'den sonra başlatır; yeni oturum ilk veriden sonra başlatır. Protokol kapanışından sonra soket reseti (`iec104_reset()`) gelene kadar yeni veri işlenmez ve oturum yeniden açılmaz. |
+| Alım | `iec104_station_receive()` eski motordaki gibi yalnız 1280 baytlık tampona ekler; komutlar `iec104_station_poll()` içinde, IEC 104 sürecinde işlenir. Tampon taşarsa bağlantı `RX_OVERFLOW` ile kapanır. |
+| Oturum açılışı | Oturum, soketin ilk verisinden sonraki ilk `poll` çağrısında açılır; boş bağlantıda açılmadığı için TCP yokken t3 işlemez. Eski motor t3'ü ilk STARTDT'den sonra başlatır; yeni oturum ilk veriden sonra başlatır. Protokol kapanışından sonra soket reseti (`iec104_station_reset()`) gelene kadar yeni veri işlenmez ve oturum yeniden açılmaz. |
 | Kapanış | Yeni oturum nedenleri eski `iec104_close_reason_t` değerlerine açık `switch` ile eşlenir (sayısal değerler farklıdır). `RX_OVERFLOW` istasyon modülünün kendi nedenidir. İlk neden soket reseti gelene kadar korunur; `REQUEST_SOCKET_CLOSE` bağlantı başına bir kez bildirilir. |
 | Olaylar | Kütüphane olayları `iec104_handle_event()` portunda eski olaylara çevrilir: `LINK_STARTED` → `LINK_ACTIVATED`, `RESET_CONFIRMED` → `REBOOT_REQUESTED`, `CLOSED` → kapanış nedeni eşlenir ve `REQUEST_SOCKET_CLOSE` bir kez bildirilir. Olayların ne zaman üretildiği 7.2'dedir. |
 | Portlar | `iec104_send_frame` → `io.send` (0 başarı, -1 ret); `iec104_get_uptime_ms` → `bsp_get_tick()`; tek komut → yerel IO röle IOA'ları ve `io.set_relay`; eski `configured_ioa_overlaps()` kuralındaki iki röleyi birlikte reddetme korunur; sıfır tabanlı arıza blokları her hatta atlanır. `is_relay_or_din_ioa_used()` her röle ve DIN IOA'sını `is_ioa_used()` ile sorar; batarya, modem reset ve kullanılan hatların noktaları eşitlikle, arıza kayıtları ise taban + hat × blok boyu adresinden başlayan 180 IOA'lık bloklar olarak denetlenir. Denetim komut anında yapılır, çünkü web kaydında hat IOA'ları hemen, röle/DIN/batarya IOA'ları soket kapanınca devreye girer ve açık bağlantıda geçici bir çakışma oluşabilir. Ürün geçişinde bütün IOA ayarları tek bir etkin yapılandırma olarak devreye alınırsa çakışma açılışta ve ayar uygulanırken bir kez denetlenir, komut başına tarama kaldırılır. Saat portları eski `cp56time2a` modülü ve `rtc_sync_with_source(..., RTC_SOURCE_IEC104)` üzerinden çalışır. |
-| Ayarlar | `iec104_set_config()` ve `iec104_set_io_map()` yalnız oturum yokken uygulanır; web değişikliği bugünkü gibi soket kapanışında devreye girer. Yeni oturumun veya kontrolün kabul etmediği ayar (`t2 >= t1`, `k` veya `w` sıfır, CA 0 ya da 65535) `iec104_set_config()` tarafından kopyalanmadan reddedilir; önceki ayar çalışmaya devam eder. `iec104_init()` verilen ayarı eski motordaki gibi olduğu gibi saklar (port, SBO ve adresler korunur), geçersizse kurulumu reddeder. GSM katmanı TCP bağlantısını kabul edebilir; istasyon modülü ilk veriden sonraki `poll()` çağrısında IEC 104 oturumunu açmadan soketin kapatılmasını bir kez ister (neden `NONE`, açıklama CSLOG'da). Komut işlenmez, röle sürülmez. Web'den düzeltilen ayar soket kapanışında uygulanır. Ürün yolunda bu duruma bozuk NVRAM ya da kod hatası dışında ulaşılmaz; web aynı alanları kayıttan önce denetler. Aralık dışındaki t3, eski motordaki gibi init sırasında saklanan ayara varsayılan olarak yazılır; oturum ve `iec104_get_t3_timeout()` aynı değeri görür. SBO süresi saniyedir, 0 ise 60 s. |
+| Ayarlar | `iec104_station_set_config()` ve `iec104_station_set_io_map()` yalnız oturum yokken uygulanır; web değişikliği bugünkü gibi soket kapanışında devreye girer. Yeni oturumun veya kontrolün kabul etmediği ayar (`t2 >= t1`, `k` veya `w` sıfır, CA 0 ya da 65535) `iec104_station_set_config()` tarafından kopyalanmadan reddedilir; önceki ayar çalışmaya devam eder. `iec104_station_init()` verilen ayarı eski motordaki gibi olduğu gibi saklar (port, SBO ve adresler korunur), geçersizse kurulumu reddeder. GSM katmanı TCP bağlantısını kabul edebilir; istasyon modülü ilk veriden sonraki `poll()` çağrısında IEC 104 oturumunu açmadan soketin kapatılmasını bir kez ister (neden `NONE`, açıklama CSLOG'da). Komut işlenmez, röle sürülmez. Web'den düzeltilen ayar soket kapanışında uygulanır. Ürün yolunda bu duruma bozuk NVRAM ya da kod hatası dışında ulaşılmaz; web aynı alanları kayıttan önce denetler. Aralık dışındaki t3, eski motordaki gibi init sırasında saklanan ayara varsayılan olarak yazılır; oturum ve `iec104_station_get_t3_timeout()` aynı değeri görür. SBO süresi saniyedir, 0 ise 60 s. |
 | Başlatma sonu ve kapı | Kütüphanededir (7.2). İstasyon modülü M_EI göndermez, yanıt yuvasına ve sorgu durumuna bakmaz. |
-| Batarya uyarısı | `iec104_can_send_data()` doğruysa ve kapatma isteği yoksa `libiec104_poll()` sonunda denenir; `iec104_send_m_sp_na_1()` ile `M_SP_NA_1`, tek nesne, COT 3, IOA `ioa_aku_uyarisi`. IOA 0 ise gönderilmez. Nokta güç kartı özetinden (`power_board_get_snapshot()`) okunur; özet yoksa veya alarm alanı geçerli değilse IV=1 gider. Bağlantıda bir kez, sonra yalnız hattaki SIQ baytı değişince gider (yalnız kalite biti değişse de). Son değer gönderim 1 döndürünce güncellenir; 0 dönerse sonraki turda yeniden denenir. Soket reseti gönderildi bilgisini temizler. İstasyon sorgusundaki (COT 20) batarya nesnesi GI veri kümeleri adımındadır. |
+| Batarya uyarısı | `iec104_can_send_data()` doğruysa ve kapatma isteği yoksa `iec104_station_poll()` sonunda denenir; `iec104_send_m_sp_na_1()` ile `M_SP_NA_1`, tek nesne, COT 3, IOA `ioa_aku_uyarisi`. IOA 0 ise gönderilmez. Nokta güç kartı özetinden (`power_board_get_snapshot()`) okunur; özet yoksa veya alarm alanı geçerli değilse IV=1 gider. Bağlantıda bir kez, sonra yalnız hattaki SIQ baytı değişince gider (yalnız kalite biti değişse de). Son değer gönderim 1 döndürünce güncellenir; 0 dönerse sonraki turda yeniden denenir. Soket reseti gönderildi bilgisini temizler. İstasyon sorgusundaki (COT 20) batarya nesnesi GI veri kümeleri adımındadır. |
 | Röle IOA'sı 0 | IOA'sı 0 bırakılmış röle kullanılmıyor sayılır; IOA=0 taşıyan `C_SC_NA_1` röleyi sürmez ve `COT=47` alır. |
-| Sorgu verisi | QOI 20, 21 ve 22 için veri kümeleri ürün servislerinden doğrudan okunur (3.10): hat verisi `rf_get_phase_data()`, batarya `power_board_get_snapshot()`, dijital girişler `digital_input_get_all()`. Röle komutu `relay_set()` çağırır. Eski `iec104_io_t` yapısından yalnız `send` ve `on_event` kullanılır. |
-| Periyodik yayın | `periodical_send_interval` saniyede bir, kullanılan hatların akım (`M_ME_TF_1`), enerji, yük akımı ve RF haberleşme (`M_SP_TB_1`) değerleri COT 3 ile gönderilir. Aralık 0 ise yayın kapalıdır. Süreyi `iec104_tick()` (1 s) sayar; sayaç aralığa ulaşınca durur ve yayın tamamlanınca sıfırlanır. Sayaç bağlantının ilk STARTDT'sinden önce işlemez, STOPDT sırasında işlemeye devam eder (eski motorla aynı). TX veya pencere dolarsa yayın kaldığı nesneden sonraki turda sürer. Bağlantı reseti ve ayar değişikliği sayacı ve imleci sıfırlar. |
-| Ürünün çağırdığı gönderimler | `iec104_send_din_states()` dört DIN noktasını `M_SP_NA_1` ile gönderir: kapı kapalıysa veya TX reddederse `false`, gönderilecek veri yoksa `true` döner. `iec104_send_rf_communication_states()` RF haberleşme ve açma başarısız ailelerini `M_SP_TB_1` ile gönderir; hepsi gidince `true` döner, aksi hâlde sonraki çağrı kaldığı nesneden sürer. Eski motor iki aileyi faz başına sırayla yazardı; yeni yapıda önce RF, sonra açma başarısız ailesi gider. |
-| Kalıcı kayıtların teslimi | `iec104_emit_event_record_tracked()` aynı anda tek kaydı gönderir ve SCADA onayını izler. Arıza kaydı iki ASDU'dur: akım ve süre `M_ME_TF_1`, enerji ve yük akımı `M_SP_TB_1`. Açma başarısız alarmı, alarm onayı (IOA 300000 + fider × 3 + faz) ve DIN değişimi tek `M_SP_TB_1` taşır. Nesnelerin hepsi gönderimden önce kurulur. İkinci ASDU pencereye sığmazsa istasyon modülünde saklanır ve `libiec104_poll()` gönderir. Son ASDU gidince `iec104_track_ack()` çağrılır; oturum, bu çerçeveyi kapsayan geçerli N(R) geldiğinde tek bir işaret koyar ve `on_ack` sonraki `poll` turunda çağrılır. İşaret oturum kapansa da korunur: onay ile kapanış aynı TCP parçasında gelirse kayıt teslim edilmiş sayılır. Soket reseti bekleyen kaydı geri çağrı yapmadan bırakır; kayıt gönderilmemiş kalır. |
-| Gönderilemeyen kayıt | Yapısal olarak geçersiz kayıt (arıza veya alarm kaydında geçersiz fider ya da faz, bilinmeyen kayıt türü) uyarı loguyla atlanır ve `on_ack` hemen çağrılır. Kalıcı günlük yalnız en yeni kaydı ilerletebildiği için atlanan kayıt da gönderilmiş işaretlenir; aksi hâlde arkasındaki kayıtlar gitmez. IOA'sı tanımsız alarm, aralığı çakışan alarm onayı ve geçersiz kanallı DIN kaydı eski motordaki gibi reddedilir (`false`) ve replay yeniden dener. |
-| Replay beklemesi | Kayıt gönderimi ortak gönderim kapısından geçer; süren sorgu, bekleyen komut yanıtı ve gönderilmemiş `M_EI` kaydı reddeder. Replay süreci art arda retleri hata saydığı için `iec104_event_ack_pending()` bu durumlarda da `true` döner ve replay hata saymadan bekler. Eski motorda aynı beklemeyi arıza sorgusu süreçlerinin tuttuğu semafor sağlıyordu. Pencere doluluğu eski motordaki gibi hata sayılır. Gerçek replay süreciyle küçük `k` penceresindeki sınama devreye almada yapılır. |
+| Sorgu verisi | QOI 20, 21 ve 22 için veri kümeleri ürün servislerinden doğrudan okunur (3.10): hat verisi `rf_get_phase_data()`, batarya `power_board_get_snapshot()`, dijital girişler `digital_input_get_all()`. Röle komutu `relay_set()` çağırır. Eski `iec104_station_io_t` yapısından yalnız `send` ve `on_event` kullanılır. |
+| Periyodik yayın | `periodical_send_interval` saniyede bir, kullanılan hatların akım (`M_ME_TF_1`), enerji, yük akımı ve RF haberleşme (`M_SP_TB_1`) değerleri COT 3 ile gönderilir. Aralık 0 ise yayın kapalıdır. Süreyi `iec104_station_tick()` (1 s) sayar; sayaç aralığa ulaşınca durur ve yayın tamamlanınca sıfırlanır. Sayaç bağlantının ilk STARTDT'sinden önce işlemez, STOPDT sırasında işlemeye devam eder (eski motorla aynı). TX veya pencere dolarsa yayın kaldığı nesneden sonraki turda sürer. Bağlantı reseti ve ayar değişikliği sayacı ve imleci sıfırlar. |
+| Ürünün çağırdığı gönderimler | `iec104_station_send_din_states()` dört DIN noktasını `M_SP_NA_1` ile gönderir: kapı kapalıysa veya TX reddederse `false`, gönderilecek veri yoksa `true` döner. `iec104_station_send_rf_communication_states()` RF haberleşme ve açma başarısız ailelerini `M_SP_TB_1` ile gönderir; hepsi gidince `true` döner, aksi hâlde sonraki çağrı kaldığı nesneden sürer. Eski motor iki aileyi faz başına sırayla yazardı; yeni yapıda önce RF, sonra açma başarısız ailesi gider. |
+| Kalıcı kayıtların teslimi | `iec104_station_send_event_record()` aynı anda tek kaydı gönderir ve SCADA onayını izler. Arıza kaydı iki ASDU'dur: akım ve süre `M_ME_TF_1`, enerji ve yük akımı `M_SP_TB_1`. Açma başarısız alarmı, alarm onayı (IOA 300000 + fider × 3 + faz) ve DIN değişimi tek `M_SP_TB_1` taşır. Nesnelerin hepsi gönderimden önce kurulur. İkinci ASDU pencereye sığmazsa istasyon modülünde saklanır ve `iec104_station_poll()` gönderir. Son ASDU gidince `iec104_track_ack()` çağrılır; oturum, bu çerçeveyi kapsayan geçerli N(R) geldiğinde tek bir işaret koyar ve `on_done` sonraki `poll` turunda çağrılır. İşaret oturum kapansa da korunur: onay ile kapanış aynı TCP parçasında gelirse kayıt teslim edilmiş sayılır. Soket reseti bekleyen kaydı geri çağrı yapmadan bırakır; kayıt gönderilmemiş kalır. |
+| Gönderilemeyen kayıt | Yapısal olarak geçersiz kayıt (arıza veya alarm kaydında geçersiz fider ya da faz, bilinmeyen kayıt türü) uyarı loguyla atlanır ve `on_done` hemen çağrılır. Kalıcı günlük yalnız en yeni kaydı ilerletebildiği için atlanan kayıt da gönderilmiş işaretlenir; aksi hâlde arkasındaki kayıtlar gitmez. IOA'sı tanımsız alarm, aralığı çakışan alarm onayı ve geçersiz kanallı DIN kaydı eski motordaki gibi reddedilir (`false`) ve replay yeniden dener. |
+| Replay beklemesi | Kayıt gönderimi ortak gönderim kapısından geçer; süren sorgu, bekleyen komut yanıtı ve gönderilmemiş `M_EI` kaydı reddeder. Replay süreci art arda retleri hata saydığı için `iec104_station_is_replay_blocked()` bu durumlarda da `true` döner ve replay hata saymadan bekler. Eski motorda aynı beklemeyi arıza sorgusu süreçlerinin tuttuğu semafor sağlıyordu. Pencere doluluğu eski motordaki gibi hata sayılır. Gerçek replay süreciyle küçük `k` penceresindeki sınama devreye almada yapılır. |
 | Arıza kaydı sorguları | QOI 23 geçici, QOI 24 kalıcı arıza kayıtlarını arıza günlüğünden okur (3.10). `ACT_CON`, veri ve `ACT_TERM` sırasını kütüphane yürütür; eski motorda bu işi ürün süreçleri yapıyordu. |
-| Gerçeklenmeyen eski API | `iec104_emit_feeder_*_faults()` ve `iec104_send_general_interrogation_con/term()`: arıza sorgusunu kütüphane yürüttüğü için gerekmez; `iec104_application.c` içindeki grup 3 ve 4 süreçleri devreye almada kaldırılır. `iec104_emit_event_record()`, `iec104_emit_evtlog_record()` ve `M_DP_TB_1` gönderimini ürün çağırmaz. |
+| Taşınmayan eski işlevler | Arıza sorgusunu kütüphane yürüttüğü için fider arıza gönderimi ve sorgu onayı işlevleri yoktur. İzlenmeyen kayıt gönderimi ve `M_DP_TB_1` gönderimini ürün çağırmadığı için taşınmamıştır. |
 
 ### 7.2 Kütüphane girişi
 
@@ -629,22 +629,22 @@ sequenceDiagram
 
 **Amaç:** Uygulamanın protokol sırasını bilmeden kütüphaneyi kullanmasını sağlamak.
 
-**Kullanım yeri:** Uygulama yalnız [`iec104_1.h`](iec104_1.h) ve [`iec104_port.h`](iec104_port.h) başlıklarını kullanır. Oturum, çerçeve ve kodlayıcı modülleri kütüphanenin iç parçalarıdır; alım ve komut işleme giriş dosyasının içindedir. [Giriş testleri](../test/iec104/test_iec104_1.c) · [Alım testleri](../test/iec104/test_iec104_1_receive.c) · [Komut testleri](../test/iec104/test_iec104_1_command.c)
+**Kullanım yeri:** Uygulama yalnız [`iec104.h`](iec104.h) ve [`iec104_port.h`](iec104_port.h) başlıklarını kullanır. Oturum, çerçeve ve kodlayıcı modülleri kütüphanenin iç parçalarıdır; alım ve komut işleme giriş dosyasının içindedir. [Giriş testleri](../test/iec104/test_iec104.c) · [Alım testleri](../test/iec104/test_iec104_receive.c) · [Komut testleri](../test/iec104/test_iec104_command.c)
 
-Eski motordaki adlarla çakışan işlevler `_1` sonekini taşır; ürün geçişinde eski motor derlemeden çıkınca sonek kaldırılır.
+Kütüphane girişleri `iec104_init()`, `iec104_open()`, `iec104_receive()`, `iec104_poll()` ve `iec104_close()` işlevleridir; ayar tipi `iec104_protocol_config_t` adını taşır (`iec104_config_t` NVRAM tipidir).
 
 | İşlev | Ne zaman çağrılır | Ne yapar |
 |---|---|---|
-| `iec104_init_1()` | Açılışta ve ayar değişince, bağlantı yokken | Ayarları denetler ve saklar. `false` dönerse `iec104_open()` da `false` döner. |
+| `iec104_init()` | Açılışta ve ayar değişince, bağlantı yokken | Ayarları denetler ve saklar. `false` dönerse `iec104_open()` da `false` döner. |
 | `iec104_open()` | Yeni TCP bağlantısında | Alım durumunu, select tablosunu, sorguyu ve bayrakları sıfırlar, oturumu açar. |
 | `iec104_close()` | Soket kapanınca | Oturumu kapatır; olay bildirmez. |
 | `iec104_set_sbo()` | SBO ayarı çalışma anında değişince | SBO'yu açar veya kapatır, select süresini değiştirir (3.5). |
-| `iec104_data_received_1()` | TCP verisi gelince | Aşağıdaki alım adımlarını her APDU için sırayla yürütür. |
-| `iec104_poll_1()` | Her döngü turunda | Zamanlayıcılar, bekleyen yanıt, M_EI yeniden denemesi ve süren sorgu. |
+| `iec104_receive()` | TCP verisi gelince | Aşağıdaki alım adımlarını her APDU için sırayla yürütür. |
+| `iec104_poll()` | Her döngü turunda | Zamanlayıcılar, bekleyen yanıt, M_EI yeniden denemesi ve süren sorgu. |
 | `iec104_can_send_data()` | Veri hazırlamadan önce | Kapı: oturum `STARTED`, M_EI gönderilmiş, yanıt yuvası boş, süren sorgu yok. |
 | `iec104_send_m_sp_na_1()`, `iec104_send_m_sp_tb_1()`, `iec104_send_m_me_tf_1()` | Kapı açıkken | Diziyi ASDU'lara böler (60, 22 ve 16 nesne), her ASDU'yu ayrı I çerçevesiyle gönderir. |
 
-**Alım adımları (`iec104_data_received_1()`, her APDU için):**
+**Alım adımları (`iec104_receive()`, her APDU için):**
 
 1. `assemble_apdu()` baytları APDU tamponunda birleştirir; APDU tamamlanmadıysa işlev döner.
 2. `process_apdu()` APDU'yu çözer, oturuma verir ve kabul edilen I çerçevesindeki komutu `handle_command()` ile işler (3.1). Bekleyen reset onayı yanıt yuvasından çıktıysa komuttan önce `RESET_CONFIRMED` bildirilir.
@@ -656,7 +656,7 @@ Eski motordaki adlarla çakışan işlevler `_1` sonekini taşır; ürün geçi�
 - Kodlanamayan nesne (IOA 24 biti aşıyor, kalitede ayrılmış bit, geçersiz zaman) `CSLOG_ERR` ile loglanır, atlanır ve işlenmiş sayılır; arkasındaki nesneler gönderilir. Parça kodlanamazsa bozuk nesne, parçadaki nesneler tek tek denenerek bulunur; bu durumda sağlam nesneler tek nesnelik ASDU'larla gider.
 - Gönderim işlevleri işlenen (gönderilen veya atlanan) nesne sayısını döndürür. Dönüş `count` değerinden küçükse `k` penceresi veya TX dolmuştur; uygulama sonraki turda `&points[dönüş]` adresinden devam etmelidir. Çağıran hiçbir durumda aynı indekste takılmaz. Kütüphane izleme verisini kuyruğa almaz.
 - Kapı kapalıyken gönderim işlevleri 0 döndürür. Uygulama, veriyi okumadan önce `iec104_can_send_data()` ile sormalıdır.
-- OA ve CA `iec104_init_1()` ayarlarından yazılır; uygulama ASDU başlığı doldurmaz.
+- OA ve CA `iec104_init()` ayarlarından yazılır; uygulama ASDU başlığı doldurmaz.
 - `M_EI_NA_1` (tip 70, `COT=4`, IOA 0, COI 0) her TCP oturumunun ilk `STARTED` geçişinde bir kez gönderilir. Gönderilemezse her `poll` turunda aynı N(S) ile yeniden denenir; oturumun açıldığı andan itibaren t1 içinde gönderilemezse oturum `INIT_TIMEOUT` ile kapanır. Aynı bağlantıda STOPDT sonrası STARTDT yeni M_EI göndermez. `LINK_STARTED`, M_EI TX'e kabul edilmese de bildirilir.
 - M_EI beklerken kabul edilen sorgunun hiçbir çerçevesi (olumlu `ACT_CON`, veri, `ACT_TERM`) gönderilmez. `handle_c_ic_na_1()` sorguyu yalnız kabul eder; bu çerçeveler `run_interrogation()` içinden çıkar. Reddedilen sorgunun (desteklenmeyen QOI, süren sorgu varken gelen ikinci sorgu) olumsuz `ACT_CON` yanıtı ile tek komut, saat ve test yanıtları yanıt yuvasından gider ve M_EI'yi beklemez.
 - Eski motorun sayacı INIT_TIMEOUT süresini ilk STARTDT'den sayar; kütüphane oturumun açıldığı andan sayar. SCADA genellikle ilk çerçeve olarak STARTDT gönderdiği için fark küçüktür.
@@ -757,3 +757,4 @@ Karşılaştırma, lib60870’nin IEC 104 sunucu alım yolunu kapsar. GPLv3 refe
 | 2026-12-12 | 0.49 | Test master'ının tip ve iletim nedeni itirazları (`INVALID_COT`, `MISMATCHED_TYPE_ID`) açık risk olarak not edildi; SCADA testinde bakılacak maddeler yazıldı (3.10). |
 | 2026-12-12 | 0.50 | Uygulama arayüzü sadeleştirildi (7.2): `iec104_is_type_supported()` ile komut tipi desteğini uygulama bildirir, desteklenmeyen tip COT 44 alır. Reset kabulü `iec104_is_c_rp_na_1_supported()` portuna taşındı; `reset_ioa` ayarı kaldırıldı. `iec104_port.c` isteğe bağlı portların zayıf (weak) varsayılanlarını verir ve firmware'de derlenir; taşıma ve süre sayacı portları zorunludur. İstasyon modülünde saat ayarı tel biçimine geri çevrilmeden doğrudan RTC alanlarına yazılır. Kayıt teslimi, onay izleme ve periyodik yayın değişmedi. |
 | 2026-12-12 | 0.51 | İstasyon modülü ürün verisini servislerden doğrudan okur: `iec104_io_t` içindeki sekiz veri ve komut callback'i kullanılmaz, `iec104_process.c` içindeki okuma işlevleri kaldırıldı. Kalite ve zaman kuralları `fill_currents()` ve `read_state()` içindedir ve eski okuma işlevleriyle aynıdır. Servislere geçen süre `bsp_get_tick()` ile verilir; bu sayaç `HAL_GetTick()` ile aynı TIM17 kesmesinde artar. Callback'in `NULL` olabildiği durumlar (açma başarısız ailesinin atlanması, DIN'in gönderilmemesi) üründe hiç oluşmadığı için kalktı. Protokol davranışı, periyodik yayın, onay izleme ve kayıt teslimi değişmedi. |
+| 2026-12-12 | 0.52 | Eski motor (`Application/libiec104/iec104.c/.h`) ve ona özgü testler kaldırıldı. İstasyon modülü kendi arayüzünü tanımlar (`iec104_station.h`, `iec104_station_` öneki); DIN ve RF gönderiminden COT parametresi kalktı, `on_ack` `on_done`, onay bekleme sorgusu `iec104_station_is_replay_blocked()` oldu. Kütüphane dosyası `iec104.c/.h`, girişler `iec104_init`, `iec104_receive`, `iec104_poll`, ayar tipi `iec104_protocol_config_t` oldu. Protokol davranışı değişmedi (7.1, 7.2). |

@@ -95,11 +95,11 @@ static void receive_bytes(const void *bytes, size_t length)
     (void)at_engine_process();
 }
 
-uint16_t iec104_get_t3_timeout(void)
+uint16_t iec104_station_get_t3_timeout(void)
 {
     return 60U;
 }
-uint16_t iec104_get_listen_port(void)
+uint16_t iec104_station_get_listen_port(void)
 {
     return 2404U;
 }

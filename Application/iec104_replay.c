@@ -17,7 +17,7 @@
  */
 #define CSLOG_MODULE LOG_MOD_IEC104
 #include "iec104_replay.h"
-#include "iec104.h"
+#include "iec104_station.h"
 #include "iec104_application.h"
 #include "iec104_event_log.h"
 #include "fault_log.h"
@@ -81,11 +81,11 @@ PROCESS_THREAD(iec104_replay_process, ev, data)
 	/* Daima "en yeni gonderilmemis" okunur: mark_sent araligin ust ucunu
 	 * cektikce ayni sorgu bir sonraki (daha eski) kaydi verir ->
 	 * en yeni->eski sirasi kendiliginden kurulur (sertname 2.2.4.2). */
-	while (iec104_is_link_active())
+	while (iec104_station_is_link_active())
 	{
 		bool sent_ok = false;
 
-        if (iec104_event_ack_pending())
+        if (iec104_station_is_replay_blocked())
         {
             /* t1/connection handling belongs to the protocol layer. */
             PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&timer));
@@ -105,12 +105,12 @@ PROCESS_THREAD(iec104_replay_process, ev, data)
         else if (din_replayed)
         {
             /* Eski kayitlardan sonra SCADA'ya guncel DIN durumu verilir. */
-            sent_ok = iec104_send_din_states(COT_SPONTANEOUS);
+            sent_ok = iec104_station_send_din_states();
             din_replayed = !sent_ok;
         }
         else
         {
-            if (iec104_send_rf_communication_states(COT_SPONTANEOUS))
+            if (iec104_station_send_rf_communication_states())
             {
                 break;
             }
@@ -187,7 +187,7 @@ static void iec104_replay_start_if_pending(void)
 	{
 		return;
 	}
-	if (!iec104_is_link_active())
+	if (!iec104_station_is_link_active())
 	{
 		return;
 	}
@@ -214,9 +214,9 @@ static void wake_replay(void)
 bool iec104_replay_send_record(const iec104_event_record_t *record,
                                uint16_t seq)
 {
-    const bool accepted = iec104_emit_event_record_tracked(
+    const bool accepted = iec104_station_send_event_record(
         record, seq, record_acknowledged);
-    if (iec104_is_link_active() &&
+    if (iec104_station_is_link_active() &&
         !process_is_running(&iec104_replay_process))
     {
         /* Defer startup to the scheduler: no recursive replay submission
@@ -236,7 +236,7 @@ void iec104_report_din_change(uint8_t channel, bool active, cp56time2a_t time)
         CSLOG_ERR("DIN%u: IEC104 olay kaydi yazilamadi\r\n", (unsigned)(channel + 1U));
         return;
     }
-    if (iec104_is_link_active())
+    if (iec104_station_is_link_active())
     {
         (void)iec104_replay_send_record(&record, seq);
     }
@@ -279,7 +279,7 @@ void iec104_report_fault_event(float fault_current, uint32_t fault_duration_ms,
 	}
 
 	/* 3) Hat aciksa olay aninda spontane gonder; ACK gelene kadar sakla. */
-	if (iec104_is_link_active())
+	if (iec104_station_is_link_active())
 	{
         const iec104_event_record_t event =
             {.kind = IEC104_EVENT_FAULT, .payload.fault = record};

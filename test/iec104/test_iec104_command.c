@@ -1,17 +1,17 @@
 /*
- * test_iec104_1_command.c
+ * test_iec104_command.c
  *
  *  Created on: Dec 10, 2026
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Kutuphane girisinden (iec104_1.c) komut islemeyi sinar: ret sirasi, tek komut ve SBO, saat, reset, test
- * komutu ve sorgu. Baytlar iec104_data_received_1() ile verilir, sonuc hattaki cercevelerden okunur.
+ * Kutuphane girisinden (iec104.c) komut islemeyi sinar: ret sirasi, tek komut ve SBO, saat, reset, test
+ * komutu ve sorgu. Baytlar iec104_receive() ile verilir, sonuc hattaki cercevelerden okunur.
  */
 
 #include "unity.h"
 #include "mock_iec104_port.h"
-#include "iec104_1.h"
+#include "iec104.h"
 #include "iec104_frame.h"
 
 #include <string.h>
@@ -304,7 +304,7 @@ static void receive_s_ack(void)
         IEC104_FRAME_START_BYTE, IEC104_CONTROL_LEN, 0x01U, 0U, (uint8_t)(last_ack << 1U), (uint8_t)(last_ack >> 7U)
     };
 
-    iec104_data_received_1(s_frame, sizeof(s_frame));
+    iec104_receive(s_frame, sizeof(s_frame));
 }
 
 /* Olay: M_SP_NA_1, COT=3, IOA=16. Pencereyi doldurmak icin kullanilir. */
@@ -325,7 +325,7 @@ static bool is_interrogation_active(void)
  * N(S)=0) onaylanir; testler bos pencereyle ve N(S)=1'den baslar. */
 static void start(uint16_t k, bool is_sbo_active)
 {
-    const iec104_config_1_t config = {
+    const iec104_protocol_config_t config = {
         .common_address    = STATION_ADDRESS,
         .k                 = k,
         .w                 = 8U,
@@ -338,10 +338,10 @@ static void start(uint16_t k, bool is_sbo_active)
 
     scada_send_sequence = 0U;
     sent_i_frame_count  = 0U;
-    TEST_ASSERT_TRUE(iec104_init_1(&config));
+    TEST_ASSERT_TRUE(iec104_init(&config));
     TEST_ASSERT_TRUE(iec104_open());
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    iec104_receive(startdt_act, sizeof(startdt_act));
+    TEST_ASSERT_TRUE(iec104_is_link_active());
     receive_s_ack();
     transport.frame_count = 0U;
 }
@@ -376,7 +376,7 @@ static void receive_asdu(const uint8_t *asdu, size_t asdu_len)
     memcpy(&frame[IEC104_APCI_LEN], asdu, asdu_len);
     scada_send_sequence++;
 
-    iec104_data_received_1(frame, asdu_len + IEC104_APCI_LEN);
+    iec104_receive(frame, asdu_len + IEC104_APCI_LEN);
 }
 
 /* Tek komutu gonderir; uygulama portu bu komutla cagrilip kabul ettiyse true doner. */
@@ -550,7 +550,7 @@ void test_set_sbo_change_clears_selections(void)
  */
 void test_set_sbo_rejects_invalid_setting_and_keeps_state(void)
 {
-    TEST_ASSERT_FALSE(iec104_init_1(NULL));
+    TEST_ASSERT_FALSE(iec104_init(NULL));
     TEST_ASSERT_FALSE(iec104_set_sbo(false, 0U));
 
     start(12U, true);
@@ -668,7 +668,7 @@ void test_rejected_execute_sends_negative_con_and_consumes_selection(void)
  * On kosul: SBO acik; IOA=100 ve IOA=200 secildi.
  * Yontem:   IOA=250 icin select, ardindan IOA=100 ve IOA=200 icin execute gonder.
  * Beklenen: Ucuncu select olumsuz ACT_CON alir; ilk iki execute ayri ayri uygulanir.
- * Kaynak:   Eski iec104.c iki bagimsiz role secimi; iec104_1.c select tablosu (SELECT_COUNT).
+ * Kaynak:   Eski iec104.c iki bagimsiz role secimi; iec104.c select tablosu (SELECT_COUNT).
  */
 void test_third_select_is_rejected_and_keeps_existing_selections(void)
 {
@@ -697,7 +697,7 @@ void test_third_select_is_rejected_and_keeps_existing_selections(void)
  * On kosul: SBO acik; IOA=100 ve IOA=200 secildi.
  * Yontem:   Sureyi doldur, IOA=250 icin select ve execute gonder; sonra IOA=100 icin execute gonder.
  * Beklenen: IOA=250 secilir ve uygulanir; suresi dolan IOA=100 execute'u reddedilir.
- * Kaynak:   iec104_1.c select tablosu: suresi dolan kaydin yeri yeniden kullanilir.
+ * Kaynak:   iec104.c select tablosu: suresi dolan kaydin yeri yeniden kullanilir.
  */
 void test_expired_selection_slot_is_reused(void)
 {
@@ -737,7 +737,7 @@ void test_expired_selection_does_not_revive_after_counter_wrap(void)
 
     /* Oturumun t1 suresi sayac turundan etkilenmesin diye gonderilen yanit yalniz alim akisinda onaylanir. */
     const uint8_t s_frame[] = {0x68U, 4U, 0x01U, 0U, (uint8_t)(sent_i_frame_count << 1U), 0U};
-    iec104_data_received_1(s_frame, sizeof(s_frame));
+    iec104_receive(s_frame, sizeof(s_frame));
     now_ms = 100U;
     (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
 
@@ -759,7 +759,7 @@ void test_any_apdu_clears_expired_selection(void)
 
     now_ms = SELECT_TIMEOUT_MS;
     const uint8_t s_frame[] = {0x68U, 4U, 0x01U, 0U, (uint8_t)(sent_i_frame_count << 1U), 0U};
-    iec104_data_received_1(s_frame, sizeof(s_frame));
+    iec104_receive(s_frame, sizeof(s_frame));
 
     now_ms = 100U;
     (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
@@ -820,14 +820,14 @@ void test_stopdt_act_clears_selection_before_stopdt_con(void)
     (void)receive_single_command(FIRST_IOA, SCO_SELECT_ON);
 
     transport.frame_count = 0U;
-    iec104_data_received_1(stopdt_act, sizeof(stopdt_act));
+    iec104_receive(stopdt_act, sizeof(stopdt_act));
 
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
-    TEST_ASSERT_FALSE(iec104_is_link_active_1());
+    TEST_ASSERT_FALSE(iec104_is_link_active());
 
     receive_s_ack();
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    iec104_receive(startdt_act, sizeof(startdt_act));
+    TEST_ASSERT_TRUE(iec104_is_link_active());
 
     (void)receive_single_command(FIRST_IOA, SCO_EXECUTE_ON);
     assert_command_reply(0U, FIRST_IOA, SCO_EXECUTE_ON, COT_NEGATIVE_CON);
@@ -993,7 +993,7 @@ void test_test_command_reply_waits_in_slot(void)
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     transport.is_writable = true;
-    iec104_poll_1();
+    iec104_poll();
 
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_reply(0U, test_command, sizeof(test_command), COT_ACT_CON);
@@ -1326,9 +1326,9 @@ void test_reset_request_is_dropped_when_session_closes_before_confirmation(void)
     receive_asdu(reset_request, sizeof(reset_request));
 
     now_ms = T1_MS;
-    iec104_poll_1();
+    iec104_poll();
 
-    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_ACK_TIMEOUT, iec104_get_close_reason_1());
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_ACK_TIMEOUT, iec104_get_close_reason());
     TEST_ASSERT_EQUAL_UINT32(1U, close_event_count);
     TEST_ASSERT_EQUAL_UINT32(0U, reset_event_count);
 }
@@ -1351,7 +1351,7 @@ void test_type_id_zero_is_rejected_with_unknown_type(void)
 
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_reply(0U, request, sizeof(request), COT_UNKNOWN_TYPE);
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    TEST_ASSERT_TRUE(iec104_is_link_active());
     TEST_ASSERT_EQUAL_HEX8((uint8_t)(scada_send_sequence << 1U), transport.frames[0][4]);
 }
 
@@ -1571,15 +1571,15 @@ void test_interrogation_waits_on_tx_and_window_without_skipping(void)
     TEST_ASSERT_TRUE(is_interrogation_active());
 
     transport.is_writable = true;
-    iec104_poll_1();
+    iec104_poll();
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     assert_interrogation_frame(0U, COT_ACT_CON, 21U, 0U);
     assert_data_frame(1U, 0U, 21U, 0U);
 
     receive_s_ack();
-    iec104_poll_1();
+    iec104_poll();
     receive_s_ack();
-    iec104_poll_1();
+    iec104_poll();
 
     TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
     assert_data_frame(2U, 1U, 21U, 0U);
@@ -1619,15 +1619,15 @@ void test_second_interrogation_is_rejected_while_first_waits(void)
     receive_asdu(first, sizeof(first));
 
     receive_asdu(second, sizeof(second));
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    TEST_ASSERT_TRUE(iec104_is_link_active());
 
     transport.is_writable = true;
-    iec104_poll_1();
-    iec104_poll_1();
+    iec104_poll();
+    iec104_poll();
 
     assert_reply(0U, second, sizeof(second), COT_NEGATIVE_CON);
     assert_interrogation_frame(1U, COT_ACT_CON, 20U, 7U);
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    TEST_ASSERT_TRUE(iec104_is_link_active());
 }
 
 /**
@@ -1653,7 +1653,7 @@ void test_interrogation_data_error_sends_negative_term_until_accepted(void)
     uint32_t port_calls = data_port.call_count;
 
     transport.is_writable = true;
-    iec104_poll_1();
+    iec104_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     assert_interrogation_frame(2U, 0x4AU, 20U, 0U);
@@ -1705,17 +1705,17 @@ void test_interrogation_pauses_during_stopdt_and_resumes(void)
     receive_asdu(request, sizeof(request));
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
 
-    iec104_data_received_1(stopdt_act, sizeof(stopdt_act));
+    iec104_receive(stopdt_act, sizeof(stopdt_act));
     receive_s_ack();
-    TEST_ASSERT_FALSE(iec104_is_link_active_1());
+    TEST_ASSERT_FALSE(iec104_is_link_active());
 
     uint32_t port_calls = data_port.call_count;
-    iec104_poll_1();
+    iec104_poll();
     TEST_ASSERT_EQUAL_UINT32(port_calls, data_port.call_count);
 
     transport.frame_count = 0U;
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    iec104_receive(startdt_act, sizeof(startdt_act));
+    TEST_ASSERT_TRUE(iec104_is_link_active());
     receive_s_ack();
 
     TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
@@ -1749,18 +1749,18 @@ void test_interrogation_survives_sbo_change_and_is_cleared_on_reset_or_close(voi
     /* Yeni baglanti: onceki sorgu silinir, veri kapisi aciktir. */
     transport.is_writable = true;
     start(12U, false);
-    iec104_poll_1();
+    iec104_poll();
     TEST_ASSERT_FALSE(is_interrogation_active());
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     /* Kapanan oturum: bekleyen sorgunun cercevesi TX acilinca da gitmez. */
     transport.is_writable = false;
     receive_asdu(request, sizeof(request));
-    iec104_data_received_1(garbage, sizeof(garbage));
-    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INVALID_FRAME, iec104_get_close_reason_1());
+    iec104_receive(garbage, sizeof(garbage));
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INVALID_FRAME, iec104_get_close_reason());
 
     transport.is_writable = true;
-    iec104_poll_1();
+    iec104_poll();
     TEST_ASSERT_EQUAL_UINT32(0U, data_port.call_count);
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 }
@@ -1801,8 +1801,8 @@ void test_reply_overload_does_not_execute_command(void)
 
     TEST_ASSERT_FALSE(receive_single_command(SECOND_IOA, SCO_EXECUTE_ON));
 
-    TEST_ASSERT_FALSE(iec104_is_link_active_1());
-    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_REPLY_OVERLOAD, iec104_get_close_reason_1());
+    TEST_ASSERT_FALSE(iec104_is_link_active());
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_REPLY_OVERLOAD, iec104_get_close_reason());
     TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
 }
 
@@ -1824,12 +1824,12 @@ void test_t1_expiring_within_turn_lets_reply_complete(void)
 
     TEST_ASSERT_EQUAL_UINT32(1U, command_port.call_count);
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    TEST_ASSERT_TRUE(iec104_is_link_active());
 
-    iec104_poll_1();
+    iec104_poll();
 
-    TEST_ASSERT_FALSE(iec104_is_link_active_1());
-    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_ACK_TIMEOUT, iec104_get_close_reason_1());
+    TEST_ASSERT_FALSE(iec104_is_link_active());
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_ACK_TIMEOUT, iec104_get_close_reason());
 }
 
 /**
@@ -1838,31 +1838,31 @@ void test_t1_expiring_within_turn_lets_reply_complete(void)
  * Yontem:   CA=0, CA=65535, SBO acik ve sure 0 ayarlarini ver; sonra komut gonder.
  * Beklenen: Hepsi false; SBO kapaliyken sure 0 kabul edilir; basarisiz init sonrasi
  *           iec104_open() false doner, komut islenmez ve yanit gitmez.
- * Kaynak:   iec104_init_1() ayar denetimi.
+ * Kaynak:   iec104_init() ayar denetimi.
  */
 void test_init_rejects_invalid_config(void)
 {
-    iec104_config_1_t config = {
+    iec104_protocol_config_t config = {
         .common_address = STATION_ADDRESS, .k = 12U, .w = 8U, .t1_ms = T1_MS, .t2_ms = 500U
     };
     uint8_t asdu[COMMAND_ASDU_LEN];
 
-    TEST_ASSERT_TRUE(iec104_init_1(&config));
+    TEST_ASSERT_TRUE(iec104_init(&config));
 
     config.common_address = 0U;
-    TEST_ASSERT_FALSE(iec104_init_1(&config));
+    TEST_ASSERT_FALSE(iec104_init(&config));
     config.common_address = 0xFFFFU;
-    TEST_ASSERT_FALSE(iec104_init_1(&config));
+    TEST_ASSERT_FALSE(iec104_init(&config));
     config.common_address = STATION_ADDRESS;
 
     config.is_sbo_active = true;
-    TEST_ASSERT_FALSE(iec104_init_1(&config));
+    TEST_ASSERT_FALSE(iec104_init(&config));
     config.is_sbo_active = false;
 
-    TEST_ASSERT_FALSE(iec104_init_1(NULL));
+    TEST_ASSERT_FALSE(iec104_init(NULL));
     TEST_ASSERT_FALSE(iec104_open());
 
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
+    iec104_receive(startdt_act, sizeof(startdt_act));
     make_single_command(asdu, FIRST_IOA, SCO_EXECUTE_ON);
     receive_asdu(asdu, sizeof(asdu));
 
@@ -1933,14 +1933,14 @@ void test_interrogation_resumes_data_set_after_window_fills(void)
     assert_data_objects(1U, 60U, 0U);
 
     receive_s_ack();
-    iec104_poll_1();
+    iec104_poll();
     TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
     assert_data_objects(2U, 60U, 60U);
     assert_data_objects(3U, 10U, 120U);
     TEST_ASSERT_TRUE(is_interrogation_active());
 
     receive_s_ack();
-    iec104_poll_1();
+    iec104_poll();
     TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
     assert_interrogation_frame(4U, COT_ACT_TERM, 20U, 0U);
     TEST_ASSERT_FALSE(is_interrogation_active());
@@ -2034,18 +2034,18 @@ void test_interrogation_skips_empty_data_set(void)
 /**
  * @brief NULL veri islenmez.
  * On kosul: Aktarim basladi.
- * Yontem:   iec104_data_received_1(NULL, 4) cagir.
+ * Yontem:   iec104_receive(NULL, 4) cagir.
  * Beklenen: Cerceve gitmez, oturum acik kalir.
- * Kaynak:   iec104_data_received_1() arguman denetimi.
+ * Kaynak:   iec104_receive() arguman denetimi.
  */
 void test_null_data_is_ignored(void)
 {
     start(12U, false);
 
-    iec104_data_received_1(NULL, 4U);
+    iec104_receive(NULL, 4U);
 
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    TEST_ASSERT_TRUE(iec104_is_link_active());
 }
 
 /*** end of file ***/

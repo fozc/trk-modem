@@ -1,17 +1,17 @@
 /*
- * test_iec104_1.c
+ * test_iec104.c
  *
  *  Created on: Dec 11, 2026
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Kutuphane giris dosyasinin (iec104_1.c) host testleri: akis sirasi, olaylar ve dizi alan gonderim islevleri.
+ * Kutuphane giris dosyasinin (iec104.c) host testleri: akis sirasi, olaylar ve dizi alan gonderim islevleri.
  * Gercek oturum, alim, kontrol ve kodlayicilar derlenir; yalniz uygulama portlari taklit edilir.
  */
 
 #include "unity.h"
 #include "mock_iec104_port.h"
-#include "iec104_1.h"
+#include "iec104.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -126,9 +126,9 @@ static iec104_interrogation_data_status_t get_interrogation_data(uint8_t qoi, si
     return IEC104_INTERROGATION_DATA_OK;
 }
 
-static iec104_config_1_t make_config(uint16_t k)
+static iec104_protocol_config_t make_config(uint16_t k)
 {
-    return (iec104_config_1_t){
+    return (iec104_protocol_config_t){
         .common_address     = STATION_ADDRESS,
         .originator_address = ORIGINATOR_ADDRESS,
         .k                  = k,
@@ -142,12 +142,12 @@ static iec104_config_1_t make_config(uint16_t k)
 /* Ayarlari verir, oturumu acar ve STARTDT ile aktarimi baslatir. Kayitli cerceveler ve olaylar silinir. */
 static void start(uint16_t k)
 {
-    const iec104_config_1_t config = make_config(k);
+    const iec104_protocol_config_t config = make_config(k);
 
-    TEST_ASSERT_TRUE(iec104_init_1(&config));
+    TEST_ASSERT_TRUE(iec104_init(&config));
     TEST_ASSERT_TRUE(iec104_open());
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    iec104_receive(startdt_act, sizeof(startdt_act));
+    TEST_ASSERT_TRUE(iec104_is_link_active());
     transport.frame_count = 0U;
     event_count           = 0U;
 }
@@ -158,7 +158,7 @@ static void receive_s_ack(uint16_t receive_sequence)
     const uint16_t control   = (uint16_t)(receive_sequence << 1U);
     const uint8_t  s_frame[] = {0x68U, 0x04U, 0x01U, 0x00U, (uint8_t)control, (uint8_t)(control >> 8U)};
 
-    iec104_data_received_1(s_frame, sizeof(s_frame));
+    iec104_receive(s_frame, sizeof(s_frame));
 }
 
 static uint32_t read_first_ioa(size_t frame_index)
@@ -192,17 +192,17 @@ void tearDown(void)
  * On kosul: Ayarlar gecerli, oturum acik.
  * Yontem:   STARTDT_ACT ver.
  * Beklenen: Iki cerceve: STARTDT_CON, sonra M_EI (COT=4, OA ve CA ayarlardan); tek LINK_STARTED olayi.
- * Kaynak:   iec104_data_received_1() Adim 1 ve handle_session_changes() Adim 2.
+ * Kaynak:   iec104_receive() Adim 1 ve handle_session_changes() Adim 2.
  */
 void test_startdt_sends_confirmation_then_end_of_initialization(void)
 {
-    const iec104_config_1_t config = make_config(12U);
+    const iec104_protocol_config_t config = make_config(12U);
 
-    TEST_ASSERT_TRUE(iec104_init_1(&config));
+    TEST_ASSERT_TRUE(iec104_init(&config));
     TEST_ASSERT_TRUE(iec104_open());
     TEST_ASSERT_FALSE(iec104_can_send_data());
 
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
+    iec104_receive(startdt_act, sizeof(startdt_act));
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8(0x0BU, transport.frames[0][2]);
@@ -218,24 +218,24 @@ void test_startdt_sends_confirmation_then_end_of_initialization(void)
 /**
  * @brief Gecersiz ayar baglanti acmaz.
  * On kosul: t2 >= t1 veya CA=0.
- * Yontem:   iec104_init_1() ve iec104_open() cagir.
+ * Yontem:   iec104_init() ve iec104_open() cagir.
  * Beklenen: Ikisi de false; gelen STARTDT yanitlanmaz.
- * Kaynak:   iec104_init_1(): oturum ve kontrol ayar denetimi.
+ * Kaynak:   iec104_init(): oturum ve kontrol ayar denetimi.
  */
 void test_invalid_config_does_not_open(void)
 {
-    iec104_config_1_t config = make_config(12U);
+    iec104_protocol_config_t config = make_config(12U);
 
     config.t2_ms = T1_MS;
-    TEST_ASSERT_FALSE(iec104_init_1(&config));
+    TEST_ASSERT_FALSE(iec104_init(&config));
     TEST_ASSERT_FALSE(iec104_open());
 
     config                = make_config(12U);
     config.common_address = 0U;
-    TEST_ASSERT_FALSE(iec104_init_1(&config));
+    TEST_ASSERT_FALSE(iec104_init(&config));
     TEST_ASSERT_FALSE(iec104_open());
 
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
+    iec104_receive(startdt_act, sizeof(startdt_act));
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 }
 
@@ -252,15 +252,15 @@ void test_invalid_frame_closes_and_notifies_once(void)
 
     start(12U);
 
-    iec104_data_received_1(garbage, sizeof(garbage));
-    iec104_poll_1();
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
+    iec104_receive(garbage, sizeof(garbage));
+    iec104_poll();
+    iec104_receive(startdt_act, sizeof(startdt_act));
 
-    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INVALID_FRAME, iec104_get_close_reason_1());
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INVALID_FRAME, iec104_get_close_reason());
     TEST_ASSERT_EQUAL_UINT(1U, event_count);
     TEST_ASSERT_EQUAL(IEC104_PORT_EVENT_CLOSED, events[0]);
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
-    TEST_ASSERT_FALSE(iec104_is_link_active_1());
+    TEST_ASSERT_FALSE(iec104_is_link_active());
 }
 
 /**
@@ -268,25 +268,25 @@ void test_invalid_frame_closes_and_notifies_once(void)
  * On kosul: TX M_EI cercevelerini reddediyor; STARTDT kabul edildi.
  * Yontem:   t1 dolmadan ve dolduktan sonra poll cagir.
  * Beklenen: t1 oncesinde oturum acik ve veri kapisi kapali; t1 sonunda neden INIT_TIMEOUT ve CLOSED olayi.
- * Kaynak:   iec104_poll_1() Adim 2; eski urun IEC104_CLOSE_INIT_TIMEOUT.
+ * Kaynak:   iec104_poll() Adim 2; eski urun IEC104_CLOSE_INIT_TIMEOUT.
  */
 void test_end_of_initialization_timeout_closes_session(void)
 {
-    const iec104_config_1_t config = make_config(12U);
+    const iec104_protocol_config_t config = make_config(12U);
 
     transport.rejected_type_id = TYPE_M_EI_NA_1;
-    TEST_ASSERT_TRUE(iec104_init_1(&config));
+    TEST_ASSERT_TRUE(iec104_init(&config));
     TEST_ASSERT_TRUE(iec104_open());
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
+    iec104_receive(startdt_act, sizeof(startdt_act));
 
     now_ms = T1_MS - 1U;
-    iec104_poll_1();
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    iec104_poll();
+    TEST_ASSERT_TRUE(iec104_is_link_active());
     TEST_ASSERT_FALSE(iec104_can_send_data());
 
     now_ms = T1_MS;
-    iec104_poll_1();
-    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INIT_TIMEOUT, iec104_get_close_reason_1());
+    iec104_poll();
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INIT_TIMEOUT, iec104_get_close_reason());
     TEST_ASSERT_EQUAL(IEC104_PORT_EVENT_CLOSED, events[event_count - 1U]);
 }
 
@@ -295,25 +295,25 @@ void test_end_of_initialization_timeout_closes_session(void)
  * On kosul: TX M_EI cercevelerini reddediyor; STARTDT kabul edildi; veri portu iki ASDU uretir.
  * Yontem:   C_IC_NA_1 (QOI=20) ver ve poll cagir; sonra TX'i ac ve poll cagir.
  * Beklenen: TX kapaliyken I cercevesi yok. Acilinca sira: M_EI, ACT_CON, iki veri, ACT_TERM.
- * Kaynak:   iec104_data_received_1() Adim 4 ve iec104_poll_1() Adim 3: M_EI kapisi.
+ * Kaynak:   iec104_receive() Adim 4 ve iec104_poll() Adim 3: M_EI kapisi.
  */
 void test_interrogation_waits_for_end_of_initialization(void)
 {
-    const iec104_config_1_t config = make_config(12U);
+    const iec104_protocol_config_t config = make_config(12U);
 
     transport.rejected_type_id = TYPE_M_EI_NA_1;
     data_asdu_count            = 2U;
-    TEST_ASSERT_TRUE(iec104_init_1(&config));
+    TEST_ASSERT_TRUE(iec104_init(&config));
     TEST_ASSERT_TRUE(iec104_open());
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
+    iec104_receive(startdt_act, sizeof(startdt_act));
     transport.frame_count = 0U;
 
-    iec104_data_received_1(interrogation, sizeof(interrogation));
-    iec104_poll_1();
+    iec104_receive(interrogation, sizeof(interrogation));
+    iec104_poll();
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     transport.rejected_type_id = 0U;
-    iec104_poll_1();
+    iec104_poll();
 
     TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT8(TYPE_M_EI_NA_1, transport.frames[0][TYPE_OFFSET]);
@@ -437,18 +437,18 @@ void test_send_reports_accepted_count_when_window_fills(void)
  */
 void test_send_is_gated_before_start_and_during_interrogation(void)
 {
-    const iec104_config_1_t     config = make_config(2U);
+    const iec104_protocol_config_t     config = make_config(2U);
     const iec104_m_sp_na_1_t point  = { .ioa = 100U, .value = true };
 
-    TEST_ASSERT_TRUE(iec104_init_1(&config));
+    TEST_ASSERT_TRUE(iec104_init(&config));
     TEST_ASSERT_TRUE(iec104_open());
     TEST_ASSERT_EQUAL_UINT(0U, iec104_send_m_sp_na_1(COT_SPONTANEOUS, &point, 1U));
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     /* k=2: M_EI ve ACT_CON pencereyi doldurur, sorgu veri asamasinda bekler. */
     data_asdu_count = 2U;
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
-    iec104_data_received_1(interrogation, sizeof(interrogation));
+    iec104_receive(startdt_act, sizeof(startdt_act));
+    iec104_receive(interrogation, sizeof(interrogation));
     transport.frame_count = 0U;
 
     TEST_ASSERT_FALSE(iec104_can_send_data());

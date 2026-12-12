@@ -16,6 +16,9 @@
 #include "iec104_replay.h"
 #include "iec104_event_log.h"
 #include "iec104_application.h"
+#include "iec104_data_types.h"
+#include "iec104_types.h"
+#include "iec104_util.h"
 #include "spi_flash_log.h"
 #include "spi_flash_organization.h"
 #include "contiki.h"
@@ -46,7 +49,7 @@ TEST_SOURCE_FILE("spi_flash_log.c")
 TEST_SOURCE_FILE("crc32.c")
 TEST_SOURCE_FILE("cp56time2a.c")
 TEST_SOURCE_FILE("xprintf.c")
-TEST_SOURCE_FILE("iec104_1.c")
+TEST_SOURCE_FILE("iec104.c")
 TEST_SOURCE_FILE("iec104_session.c")
 TEST_SOURCE_FILE("iec104_frame.c")
 TEST_SOURCE_FILE("iec104_asdu_builder.c")
@@ -160,8 +163,9 @@ static void advance(clock_time_t ticks)
     {
         if (0 == process_run())
         {
-            /* Urunde iec104_process 100 tick'te bir libiec104_poll() cagirir; bekleyen kayit ve sorgu orada ilerler. */
-            libiec104_poll();
+            /* Urunde iec104_process 100 tick'te bir iec104_station_poll() cagirir; bekleyen kayit ve sorgu
+             * orada ilerler. */
+            iec104_station_poll();
             drain_tx();
             return;
         }
@@ -176,8 +180,8 @@ static void acknowledge(uint16_t nr)
         0x68U, 4U, 1U, 0U, (uint8_t)((nr << 1U) & 0xFEU),
         (uint8_t)(nr >> 7U)
     };
-    iec104_data_received(frame, sizeof(frame));
-    libiec104_poll();
+    iec104_station_receive(frame, sizeof(frame));
+    iec104_station_poll();
 }
 
 static void query_group(uint8_t qoi)
@@ -189,17 +193,17 @@ static void query_group(uint8_t qoi)
         (uint8_t)(nr << 1U), (uint8_t)(nr >> 7U),
         100U, 1U, 6U, 0U, 1U, 0U, 0U, 0U, 0U, qoi};
     received_i_frame_count++;
-    iec104_data_received(frame, sizeof(frame));
-    libiec104_poll();
+    iec104_station_receive(frame, sizeof(frame));
+    iec104_station_poll();
 }
 
 static void start_link(void)
 {
     const uint8_t frame[6] = {0x68U, 4U, 7U, 0U, 0U, 0U};
-    iec104_data_received(frame, sizeof(frame));
-    libiec104_poll();
+    iec104_station_receive(frame, sizeof(frame));
+    iec104_station_poll();
     drain_tx();
-    libiec104_poll();
+    iec104_station_poll();
     drain_tx();
     acknowledge(sent_i_frame_count);
     gsm_length = 0U;
@@ -215,7 +219,7 @@ static void connect(uint8_t k_max)
     process_start(&etimer_process, NULL);
     iec104_application_init();
     tx_reset();
-    iec104_init(&(iec104_io_t){.send = iec104_send,
+    iec104_station_init(&(iec104_station_io_t){.send = iec104_send,
                                .on_event = iec104_application_event_handler}, &config);
     start_link();
 }
@@ -225,7 +229,7 @@ void setUp(void)
     static iec104_local_io_config_t local_io = IEC104_LOCAL_IO_DEFAULTS;
     nvram_get_ioa_io_IgnoreAndReturn(&local_io);
     power_board_get_snapshot_IgnoreAndReturn(false);
-    /* Replay, DIN kaydindan sonra anlik giris durumlarini da gonderir (iec104_send_din_states()). */
+    /* Replay, DIN kaydindan sonra anlik giris durumlarini da gonderir (iec104_station_send_din_states()). */
     digital_input_get_all_IgnoreAndReturn(0U);
     config_apply_pending = false;
     reset_fixture();
@@ -252,8 +256,8 @@ void setUp(void)
 
 void tearDown(void)
 {
-    iec104_application_event_handler(IEC104_EVT_SOCKET_CLOSED);
-    iec104_reset();
+    iec104_application_event_handler(IEC104_STATION_EVT_SOCKET_CLOSED);
+    iec104_station_reset();
 }
 
 /* Replay DIN kaydindayken gelen sorgu DIN gonderimini bekletir; replay bu surede hata saymaz ve sorgu bitince
@@ -335,7 +339,7 @@ void test_pending_din_record_is_sent_after_group4_query(void)
 }
 
 /* k=1: sorgu her cercevede onay bekler ve replay 150'den fazla kez reddedilir; replay hata saymadan beklemeli ve
- * sorgu bitince DIN kaydini gondermelidir (iec104_event_ack_pending(): gonderim kapisi kapaliyken true). */
+ * sorgu bitince DIN kaydini gondermelidir (iec104_station_is_replay_blocked(): gonderim kapisi kapaliyken true). */
 void test_pending_din_record_is_sent_after_query_with_window_one(void)
 {
     tearDown();

@@ -25,7 +25,7 @@
 #include "gpio.h"
 #include "gsm_process_contiki.h"
 #include "hardfault_handler.h"
-#include "iec104.h"
+#include "iec104_station.h"
 #include "iec104_elog.h"
 #include "iec104_event_log.h"
 #include "iec104_process.h"
@@ -99,7 +99,7 @@ PROCESS_THREAD(heart_beat_process, ev, data)
         {
             timer_reset(&life_time_timer);
             // nvram_lifetime_increment(1);
-            runtime_stats_tick(iec104_is_link_active());
+            runtime_stats_tick(iec104_station_is_link_active());
         }
 
         if (timer_expired(&stack_timer))

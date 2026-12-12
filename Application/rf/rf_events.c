@@ -21,7 +21,8 @@
 #include "fault_log.h"
 /* HAL types must precede the legacy IEC104 Init macro. */
 #include "stm32u3xx_hal.h"
-#include "iec104.h"
+#include "iec104_station.h"
+#include "cp56time2a.h"
 #include "iec104_replay.h"
 #include "iec104_event_log.h"
 #include "scp_endian.h"
@@ -536,7 +537,7 @@ static bool save_fault(void)
         {
             return false;
         }
-        if (iec104_is_link_active())
+        if (iec104_station_is_link_active())
         {
             const iec104_event_record_t event =
                 {.kind = IEC104_EVENT_FAULT, .payload.fault = fault_record};

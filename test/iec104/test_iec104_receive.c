@@ -1,17 +1,17 @@
 /*
- * test_iec104_1_receive.c
+ * test_iec104_receive.c
  *
  *  Created on: Dec 11, 2026
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Kutuphane girisinden (iec104_1.c) bayt alimini sinar: parcali ve birlesik APDU'lar, hatali baslangic ve boy,
+ * Kutuphane girisinden (iec104.c) bayt alimini sinar: parcali ve birlesik APDU'lar, hatali baslangic ve boy,
  * oturumdan once yapilan komut basligi denetimi. Sonuc hattaki cercevelerden ve kapanma nedeninden okunur.
  */
 
 #include "unity.h"
 #include "mock_iec104_port.h"
-#include "iec104_1.h"
+#include "iec104.h"
 #include "iec104_frame.h"
 
 #include <string.h>
@@ -110,29 +110,29 @@ static void handle_event(iec104_port_event_t event, int call_count)
 /* Ayarlari verir ve baglantiyi acar; aktarim baslamaz. */
 static void open_connection(void)
 {
-    const iec104_config_1_t config = {
+    const iec104_protocol_config_t config = {
         .common_address = STATION_ADDRESS, .k = 12U, .w = 8U, .t1_ms = 15000U, .t2_ms = 10000U
     };
 
     frame_count       = 0U;
     executed_count    = 0U;
     close_event_count = 0U;
-    TEST_ASSERT_TRUE(iec104_init_1(&config));
+    TEST_ASSERT_TRUE(iec104_init(&config));
     TEST_ASSERT_TRUE(iec104_open());
 }
 
 static void start_transfer(void)
 {
     open_connection();
-    iec104_data_received_1(startdt_act, sizeof(startdt_act));
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    iec104_receive(startdt_act, sizeof(startdt_act));
+    TEST_ASSERT_TRUE(iec104_is_link_active());
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT, frame_count);
 }
 
 static void assert_closed_with_invalid_frame(void)
 {
-    TEST_ASSERT_FALSE(iec104_is_link_active_1());
-    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INVALID_FRAME, iec104_get_close_reason_1());
+    TEST_ASSERT_FALSE(iec104_is_link_active());
+    TEST_ASSERT_EQUAL(IEC104_SESSION_CLOSE_INVALID_FRAME, iec104_get_close_reason());
     TEST_ASSERT_EQUAL_UINT32(1U, close_event_count);
 }
 
@@ -164,12 +164,12 @@ void test_split_header_and_body_complete_one_frame(void)
 {
     open_connection();
 
-    iec104_data_received_1(startdt_act, 1U);
-    iec104_data_received_1(&startdt_act[1], 1U);
-    iec104_data_received_1(&startdt_act[2], 2U);
+    iec104_receive(startdt_act, 1U);
+    iec104_receive(&startdt_act[1], 1U);
+    iec104_receive(&startdt_act[2], 2U);
     TEST_ASSERT_EQUAL_UINT(0U, frame_count);
 
-    iec104_data_received_1(&startdt_act[4], 2U);
+    iec104_receive(&startdt_act[4], 2U);
 
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT, frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, frames[0], sizeof(startdt_con));
@@ -180,16 +180,16 @@ void test_split_header_and_body_complete_one_frame(void)
  * On kosul: STARTDT_ACT'in ilk iki bayti onceki parcada geldi.
  * Yontem:   STARTDT_ACT'in kalanini ve tam bir TESTFR_ACT'i tek parcada ver.
  * Beklenen: STARTDT_CON, baslatma sonu ve TESTFR_CON gider.
- * Kaynak:   iec104_data_received_1(): girdideki butun APDU'lar sirayla islenir.
+ * Kaynak:   iec104_receive(): girdideki butun APDU'lar sirayla islenir.
  */
 void test_coalesced_frames_are_processed_in_one_call(void)
 {
     const uint8_t data[] = {0x07U, 0U, 0U, 0U, 0x68U, 4U, 0x43U, 0U, 0U, 0U};
 
     open_connection();
-    iec104_data_received_1(startdt_act, 2U);
+    iec104_receive(startdt_act, 2U);
 
-    iec104_data_received_1(data, sizeof(data));
+    iec104_receive(data, sizeof(data));
 
     TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, frames[0], sizeof(startdt_con));
 
@@ -203,7 +203,7 @@ void test_coalesced_frames_are_processed_in_one_call(void)
     }
 
     TEST_ASSERT_TRUE(is_test_confirmed);
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    TEST_ASSERT_TRUE(iec104_is_link_active());
 }
 
 /**
@@ -223,10 +223,10 @@ void test_maximum_frame_with_any_split(void)
     {
         start_transfer();
 
-        iec104_data_received_1(frame, split);
+        iec104_receive(frame, split);
         TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT, frame_count);
 
-        iec104_data_received_1(&frame[split], sizeof(frame) - split);
+        iec104_receive(&frame[split], sizeof(frame) - split);
 
         TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT + 1U, frame_count);
         TEST_ASSERT_EQUAL_UINT(sizeof(frame), frame_lens[START_FRAME_COUNT]);
@@ -240,7 +240,7 @@ void test_maximum_frame_with_any_split(void)
  * On kosul: Aktarim basladi.
  * Yontem:   Hatali bir bayt ve ardindan tam bir TESTFR_ACT ver.
  * Beklenen: Oturum INVALID_FRAME ile kapanir, kapanma bir kez bildirilir ve TESTFR_CON gitmez.
- * Kaynak:   iec104_data_received_1(): hatali baytta baglanti kapanir, kalan baytlar atilir.
+ * Kaynak:   iec104_receive(): hatali baytta baglanti kapanir, kalan baytlar atilir.
  */
 void test_invalid_start_closes_and_discards_following_frame(void)
 {
@@ -248,12 +248,12 @@ void test_invalid_start_closes_and_discards_following_frame(void)
 
     start_transfer();
 
-    iec104_data_received_1(data, sizeof(data));
+    iec104_receive(data, sizeof(data));
 
     assert_closed_with_invalid_frame();
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT, frame_count);
 
-    iec104_data_received_1(testfr_act, sizeof(testfr_act));
+    iec104_receive(testfr_act, sizeof(testfr_act));
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT, frame_count);
     TEST_ASSERT_EQUAL_UINT32(1U, close_event_count);
 }
@@ -275,7 +275,7 @@ void test_invalid_lengths_are_rejected_at_both_bounds(void)
 
         start_transfer();
 
-        iec104_data_received_1(data, sizeof(data));
+        iec104_receive(data, sizeof(data));
 
         assert_closed_with_invalid_frame();
     }
@@ -286,19 +286,19 @@ void test_invalid_lengths_are_rejected_at_both_bounds(void)
  * On kosul: Aktarim basladi; TESTFR_ACT'in ilk iki bayti geldi.
  * Yontem:   (NULL, 0) ve (NULL, 1) ile cagir; sonra kalan dort bayti ver.
  * Beklenen: Ara cagrilarda cerceve gitmez ve oturum acik kalir; son cagrida TESTFR_CON gider.
- * Kaynak:   iec104_data_received_1() arguman denetimi.
+ * Kaynak:   iec104_receive() arguman denetimi.
  */
 void test_empty_and_null_input_preserve_a_partial_frame(void)
 {
     start_transfer();
-    iec104_data_received_1(testfr_act, 2U);
+    iec104_receive(testfr_act, 2U);
 
-    iec104_data_received_1(NULL, 0U);
-    iec104_data_received_1(NULL, 1U);
+    iec104_receive(NULL, 0U);
+    iec104_receive(NULL, 1U);
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT, frame_count);
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    TEST_ASSERT_TRUE(iec104_is_link_active());
 
-    iec104_data_received_1(&testfr_act[2], 4U);
+    iec104_receive(&testfr_act[2], 4U);
 
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT + 1U, frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(testfr_con, frames[START_FRAME_COUNT], sizeof(testfr_con));
@@ -309,7 +309,7 @@ void test_empty_and_null_input_preserve_a_partial_frame(void)
  * On kosul: Aktarim basladi, SBO kapali; ilk komutun ilk yedi bayti onceki parcada geldi.
  * Yontem:   Ilk komutun kalanini ve ikinci komutun tamamini tek parcada ver.
  * Beklenen: Uygulama IOA=100 ve IOA=200 icin sirayla cagrilir; dort yanit (iki ACT_CON, iki ACT_TERM) gider.
- * Kaynak:   iec104_data_received_1() dongusu; her APDU kendi yaniti gonderildikten sonra siradaki islenir.
+ * Kaynak:   iec104_receive() dongusu; her APDU kendi yaniti gonderildikten sonra siradaki islenir.
  */
 void test_fragment_and_two_commands_from_same_tcp_chunk(void)
 {
@@ -322,10 +322,10 @@ void test_fragment_and_two_commands_from_same_tcp_chunk(void)
 
     start_transfer();
 
-    iec104_data_received_1(first_part, sizeof(first_part));
+    iec104_receive(first_part, sizeof(first_part));
     TEST_ASSERT_EQUAL_UINT(0U, executed_count);
 
-    iec104_data_received_1(rest, sizeof(rest));
+    iec104_receive(rest, sizeof(rest));
 
     TEST_ASSERT_EQUAL_UINT(2U, executed_count);
     TEST_ASSERT_EQUAL_UINT32(FIRST_IOA, executed_ioas[0]);
@@ -352,7 +352,7 @@ void test_command_with_two_objects_closes_before_following_frame(void)
 
     start_transfer();
 
-    iec104_data_received_1(data, sizeof(data));
+    iec104_receive(data, sizeof(data));
 
     assert_closed_with_invalid_frame();
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT, frame_count);
@@ -378,12 +378,12 @@ void test_bad_test_command_length_or_sq_closes_session(void)
     };
 
     start_transfer();
-    iec104_data_received_1(short_body, sizeof(short_body));
+    iec104_receive(short_body, sizeof(short_body));
     assert_closed_with_invalid_frame();
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT, frame_count);
 
     start_transfer();
-    iec104_data_received_1(sequence, sizeof(sequence));
+    iec104_receive(sequence, sizeof(sequence));
     assert_closed_with_invalid_frame();
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT, frame_count);
 }
@@ -401,7 +401,7 @@ void test_reserved_apci_byte_closes_session(void)
 
     open_connection();
 
-    iec104_data_received_1(bad_apci, sizeof(bad_apci));
+    iec104_receive(bad_apci, sizeof(bad_apci));
 
     assert_closed_with_invalid_frame();
     TEST_ASSERT_EQUAL_UINT(0U, frame_count);
@@ -422,7 +422,7 @@ void test_interrogation_accepts_sequence_flag_for_one_object(void)
 
     start_transfer();
 
-    iec104_data_received_1(interrogation, sizeof(interrogation));
+    iec104_receive(interrogation, sizeof(interrogation));
 
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT + 2U, frame_count);
     TEST_ASSERT_EQUAL_HEX8(IEC104_ASDU_TYPE_C_IC_NA_1, frames[START_FRAME_COUNT][IEC104_APCI_LEN]);
@@ -447,14 +447,14 @@ void test_interrogation_rejects_extra_body_and_high_ioa_byte(void)
 
     start_transfer();
 
-    iec104_data_received_1(extra_body, sizeof(extra_body));
+    iec104_receive(extra_body, sizeof(extra_body));
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT + 1U, frame_count);
     TEST_ASSERT_EQUAL_HEX8(COT_UNKNOWN_TYPE, frames[START_FRAME_COUNT][COT_OFFSET]);
 
-    iec104_data_received_1(high_ioa, sizeof(high_ioa));
+    iec104_receive(high_ioa, sizeof(high_ioa));
     TEST_ASSERT_EQUAL_UINT(START_FRAME_COUNT + 2U, frame_count);
     TEST_ASSERT_EQUAL_HEX8(COT_UNKNOWN_IOA, frames[START_FRAME_COUNT + 1U][COT_OFFSET]);
-    TEST_ASSERT_TRUE(iec104_is_link_active_1());
+    TEST_ASSERT_TRUE(iec104_is_link_active());
 }
 
 /*** end of file ***/

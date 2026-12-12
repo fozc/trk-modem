@@ -1,5 +1,5 @@
 /*
- * iec104_1.c
+ * iec104.c
  *
  *  Created on: Dec 11, 2026
  *      Author: Fatih Ozcan
@@ -11,7 +11,7 @@
  * Akis haritasi (static islevler kullanimdan once tanimlandigi icin girisler dosyanin sonundadir; bolum numaralari
  * dosyadaki basliklardir):
  *
- *   iec104_data_received_1()            [8] Uygulama TCP baytlarini verir. Her APDU icin:
+ *   iec104_receive()            [8] Uygulama TCP baytlarini verir. Her APDU icin:
  *     assemble_apdu()                   [1] Baytlardan tam APDU toplanir.
  *     process_apdu()                    [7] Bir APDU'nun yolu:
  *       iec104_frame_parse_apci()           Kontrol alani ve ASDU basligi cozulur.
@@ -27,7 +27,7 @@
  *       send_interrogation_data()       [6] Kume, tipinin gonderim isleviyle gonderilir.
  *     handle_session_changes()          [4] Aktarim basladi (M_EI), reset onaylandi, oturum kapandi.
  *
- *   iec104_poll_1()                     [8] Uygulama her turda cagirir:
+ *   iec104_poll()                     [8] Uygulama her turda cagirir:
  *     iec104_session_poll()                 t1, t2, t3, bekleyen onaylar ve komut yaniti.
  *     send_end_of_initialization()      [4] M_EI gonderilene kadar yeniden denenir.
  *     run_interrogation()               [6] Pencere acildikca sorgu surer.
@@ -41,7 +41,7 @@
 
 #define CSLOG_MODULE LOG_MOD_IEC104
 
-#include "iec104_1.h"
+#include "iec104.h"
 
 #include "iec104_port.h"
 #include "console_logger_config.h"
@@ -146,7 +146,7 @@ typedef struct
 /* Tek TCP baglantisinin butun durumu. Yalniz uygulamanin IEC 104 surecinden erisilir; ISR erisimi yoktur. */
 typedef struct
 {
-    iec104_config_1_t   config;
+    iec104_protocol_config_t   config;
     bool                is_ready;               /* Ayarlar kabul edildi; degilse baglanti acilmaz. */
     iec104_session_t    session;
     uint32_t            send_times_ms[IEC104_MAX_K];
@@ -1140,7 +1140,7 @@ static void process_apdu(size_t apdu_len)
 
 /* ---- 8. Uygulamanin cagirdigi islevler ---- */
 
-static iec104_session_config_t make_session_config(const iec104_config_1_t *config)
+static iec104_session_config_t make_session_config(const iec104_protocol_config_t *config)
 {
     return (iec104_session_config_t){
         .k                  = config->k,
@@ -1153,7 +1153,7 @@ static iec104_session_config_t make_session_config(const iec104_config_1_t *conf
     };
 }
 
-bool iec104_init_1(const iec104_config_1_t *config)
+bool iec104_init(const iec104_protocol_config_t *config)
 {
     context = (context_t){0};
     if (config == NULL) {
@@ -1243,7 +1243,7 @@ bool iec104_open(void)
     return true;
 }
 
-void iec104_data_received_1(const uint8_t *data, size_t length)
+void iec104_receive(const uint8_t *data, size_t length)
 {
     size_t offset = 0U;
 
@@ -1279,7 +1279,7 @@ void iec104_data_received_1(const uint8_t *data, size_t length)
     }
 }
 
-void iec104_poll_1(void)
+void iec104_poll(void)
 {
     if (context.session.state == IEC104_SESSION_CLOSED) {
         return;
@@ -1310,12 +1310,12 @@ void iec104_poll_1(void)
     handle_session_changes();
 }
 
-bool iec104_is_link_active_1(void)
+bool iec104_is_link_active(void)
 {
     return context.session.state == IEC104_SESSION_STARTED;
 }
 
-iec104_session_close_reason_t iec104_get_close_reason_1(void)
+iec104_session_close_reason_t iec104_get_close_reason(void)
 {
     return context.session.close_reason;
 }

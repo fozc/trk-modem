@@ -1,5 +1,5 @@
 /*
- * iec104_1.h
+ * iec104.h
  *
  *  Created on: Dec 11, 2026
  *      Author: Fatih Ozcan
@@ -8,8 +8,8 @@
  * IEC 104 kutuphanesinin uygulamaya acilan tek arayuzu: baglanti, alim, periyodik tur ve veri gonderimi.
  */
 
-#ifndef IEC104_1_H
-#define IEC104_1_H
+#ifndef IEC104_H
+#define IEC104_H
 
 #include "iec104_asdu_builder.h"
 #include "iec104_frame.h"
@@ -20,12 +20,12 @@
 #include <stdint.h>
 
 /*
- * Adlandirma: eski libiec104 ile ayni ada sahip islev ve tipler gecici olarak _1 ile biter (iec104_init_1,
- * iec104_data_received_1 ...). Eski API adlarini iec104_station gercekledigi icin ek simdilik kalir; kaldirilmasi
+ * Adlandirma: eski libiec104 ile ayni ada sahip islev ve tipler gecici olarak _1 ile biter (iec104_init,
+ * iec104_receive ...). Eski API adlarini iec104_station gercekledigi icin ek simdilik kalir; kaldirilmasi
  * ayri bir adlandirma kararidir.
  *
  * Uygulama yalniz bu basligi ve iec104_port.h icindeki portlari kullanir. Alim, komut isleme, sorgu ve
- * baslatma sonu iec104_1.c icindedir; uygulama cagri sirasini bilmek zorunda degildir.
+ * baslatma sonu iec104.c icindedir; uygulama cagri sirasini bilmek zorunda degildir.
  *
  * Kutuphane tek TCP baglantisini yonetir ve durumu dosya kapsamindadir. Butun islevler ayni baglamdan (uygulamanin
  * IEC 104 sureci) cagrilir; ISR icinden cagrilmaz.
@@ -34,7 +34,7 @@
 /* Onaysiz gonderilebilecek I cercevesi sayisinin (k) ust siniri; gonderim zamani dizisinin boyu. */
 #define IEC104_MAX_K    255U
 
-/** @brief Istasyonun protokol ayarlari. iec104_init_1() ile kopyalanir. */
+/** @brief Istasyonun protokol ayarlari. iec104_init() ile kopyalanir. */
 typedef struct
 {
     uint16_t    common_address;     /* CA; 1..65534. */
@@ -46,14 +46,14 @@ typedef struct
     uint32_t    t3_ms;              /* 0 baglanti testini kapatir. */
     bool        is_sbo_active;      /* true: execute oncesi select zorunlu. */
     uint32_t    select_timeout_ms;  /* SBO aciksa sifir olamaz. */
-} iec104_config_1_t;
+} iec104_protocol_config_t;
 
 /**
  * @brief Ayarlari dogrular ve saklar; acik baglanti varsa durumunu siler.
  * @param[in] config Istasyon ayarlari.
  * @return true ayarlar kabul edildi. false ise iec104_open() baglanti acmaz.
  */
-bool iec104_init_1(const iec104_config_1_t *config);
+bool iec104_init(const iec104_protocol_config_t *config);
 
 /**
  * @brief Yeni TCP baglantisi icin oturumu acar (STOPPED) ve onceki baglantinin durumunu siler.
@@ -71,7 +71,7 @@ void iec104_close(void);
  * @brief Calisma aninda SBO'yu acar veya kapatir ve select suresini degistirir.
  * @param[in] is_sbo_active true: execute oncesi select zorunlu.
  * @param[in] select_timeout_ms Select ile execute arasindaki en uzun sure; SBO aciksa sifir olamaz.
- * @return true ayar uygulandi. false ise ayarlar gecerli degil (iec104_init_1 basarisiz) veya sure gecersiz;
+ * @return true ayar uygulandi. false ise ayarlar gecerli degil (iec104_init basarisiz) veya sure gecersiz;
  *         onceki ayar ve select kayitlari korunur.
  * @note Ayar degisirse bekleyen select kayitlari silinir. Ayni degerlerle cagri kayitlari korur.
  */
@@ -83,22 +83,22 @@ bool iec104_set_sbo(bool is_sbo_active, uint32_t select_timeout_ms);
  * @param[in] length Bayt sayisi. Yarim kalan APDU sonraki cagrida tamamlanir.
  * @note Oturum kapaliysa veya bu cagrida kapanirsa kalan baytlar atilir.
  */
-void iec104_data_received_1(const uint8_t *data, size_t length);
+void iec104_receive(const uint8_t *data, size_t length);
 
 /**
  * @brief Periyodik tur: zamanlayicilar (t1, t2, t3), bekleyen onaylar, baslatma sonu (M_EI_NA_1) ve suren sorgu.
- * @note Uygulama dongusunde once iec104_data_received_1(), sonra bu islev, en son veri gonderimleri cagrilir.
+ * @note Uygulama dongusunde once iec104_receive(), sonra bu islev, en son veri gonderimleri cagrilir.
  */
-void iec104_poll_1(void);
+void iec104_poll(void);
 
 /** @brief Veri aktarimi acik mi (STARTDT kabul edildi, STOPDT gelmedi). */
-bool iec104_is_link_active_1(void);
+bool iec104_is_link_active(void);
 
 /**
  * @brief Oturumun ilk kapanis nedeni.
  * @return Acik oturumda ve baglanti yokken NONE.
  */
-iec104_session_close_reason_t iec104_get_close_reason_1(void);
+iec104_session_close_reason_t iec104_get_close_reason(void);
 
 /**
  * @brief Su ana kadar gonderilen son I cercevesinin SCADA onayini izlemeye baslar.
@@ -151,6 +151,6 @@ size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, si
  */
 size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count);
 
-#endif /* IEC104_1_H */
+#endif /* IEC104_H */
 
 /*** end of file ***/

@@ -5,27 +5,26 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Kontrollu istasyonun (RTU) urun tarafi: eski libiec104 API'sini yeni iec104 kutuphanesine baglar ve kutuphane
+ * Kontrollu istasyonun (RTU) IEC 104 uygulamasi: urun surecine iec104_station.h arayuzunu verir ve kutuphane
  * portlarini urun servisleriyle (RF, guc karti, role, dijital giris, RTC, tick, IOA haritasi) gercekler. Urun
- * verisi servislerden dogrudan okunur; eski iec104_io_t yapisindan yalniz send ve on_event kullanilir. Protokol
- * akisi kutuphanededir (iec104_1.c).
+ * verisi servislerden dogrudan okunur. Protokol akisi kutuphanededir (iec104.c).
  *
  * Akis haritasi (urun sureci bu uc girisi cagirir):
  *
- *   iec104_data_received()   GSM baytlari rx_buffer'a eklenir; islenmez.
- *   iec104_tick()            1 s: periyodik yayin araligini sayar.
- *   libiec104_poll()         Her turda:
+ *   iec104_station_receive()   GSM baytlari rx_buffer'a eklenir; islenmez.
+ *   iec104_station_tick()            1 s: periyodik yayin araligini sayar.
+ *   iec104_station_poll()         Her turda:
  *     1. iec104_open()                  Soketin ilk verisinde oturum acilir.
- *     2. iec104_data_received_1()       Baytlar kutuphaneye verilir: komut, yanit, sorgu.
- *     3. iec104_poll_1()                Zamanlayicilar, M_EI, suren sorgu.
- *     4. poll_tracked_record()          Onay beklenen kalici kayit: kalan ASDU, sonra on_ack.
+ *     2. iec104_receive()       Baytlar kutuphaneye verilir: komut, yanit, sorgu.
+ *     3. iec104_poll()                Zamanlayicilar, M_EI, suren sorgu.
+ *     4. poll_tracked_record()          Onay beklenen kalici kayit: kalan ASDU, sonra on_done.
  *     5. send_battery_warning()         Kapi aciksa: batarya uyarisi degistiyse gonderilir.
  *     6. send_periodic_update()         Kapi aciksa: aralik dolduysa akim, enerji, yuk, RF.
  *
- *   iec104_emit_event_record_tracked()  Replay sureci kalici bir kaydi (ariza, alarm, alarm onayi, DIN) verir:
+ *   iec104_station_send_event_record()  Replay sureci kalici bir kaydi (ariza, alarm, alarm onayi, DIN) verir:
  *     build_record_objects()            Kaydin nesneleri kurulur; gecersiz kayit atlanir.
  *     iec104_send_m_me_tf_1(), _m_sp_tb_1()   ASDU'lar gonderilir.
- *     iec104_track_ack()                Son cercevenin SCADA onayi izlenir; on_ack poll_tracked_record()'dan gelir.
+ *     iec104_track_ack()                Son cercevenin SCADA onayi izlenir; on_done poll_tracked_record()'dan gelir.
  *
  * Kutuphanenin istasyon modulunu cagirdigi yerler (iec104_port.h):
  *
@@ -45,7 +44,7 @@
 
 #include "iec104_station.h"
 
-#include "iec104_1.h"
+#include "iec104.h"
 #include "iec104_frame.h"
 #include "iec104_port.h"
 #include "breaker.h"
@@ -89,7 +88,7 @@
 #define DEFAULT_K            64U
 #define DEFAULT_W            32U
 
-/* Sorgu veri kumeleri, gonderim sirasiyla. Eski motor: poll_interrogation() ve send_live_line(). */
+/* Sorgu veri kumeleri, gonderim sirasiyla. */
 typedef enum
 {
     DATA_SET_CURRENT = 0,   /* Anlik akim; kullanilan her hat icin uc faz. */
@@ -154,9 +153,9 @@ typedef struct
 /* SCADA onayi beklenen kalici kayit. Ayni anda tek kayit izlenir (eski motorla ayni). */
 typedef struct
 {
-    bool                    is_pending;     /* on_ack henuz cagrilmadi. */
+    bool                    is_pending;     /* on_done henuz cagrilmadi. */
     uint16_t                record_id;
-    iec104_event_ack_fn_t   on_ack;
+    iec104_station_record_done_handler_t   on_done;
     iec104_m_sp_tb_1_t      rest_points[RECORD_OBJECT_COUNT]; /* Ilk ASDU gitti; pencereye sigmayan noktalar. */
     size_t                  rest_point_count;
 } tracked_record_t;
@@ -171,14 +170,13 @@ typedef union
 } data_objects_t;
 
 /*
- * Eski API baglam parametresi tasimadigi icin istasyon modulunun durumu dosya kapsamli tek nesnededir. Eski
- * motorla ayni cagri yollarindan (GSM verisi ve IEC 104 sureci) erisilir; ISR erisimi yoktur, erisim sozlesmesi
- * degismez.
+ * Istasyon arayuzu baglam parametresi tasimadigi icin modulun durumu dosya kapsamli tek nesnededir. Yalniz
+ * kooperatif surec baglamindan (GSM verisi ve IEC 104 sureci) erisilir; ISR erisimi yoktur.
  */
 typedef struct
 {
-    int                       (*send)(const uint8_t *data, uint16_t length);   /* Eski io.send: 0 basari. */
-    void                      (*on_event)(iec104_event_t evt);
+    int                       (*send)(const uint8_t *data, uint16_t length);   /* 0 basari. */
+    void                      (*on_event)(iec104_station_event_t evt);
     iec104_config_t             config;
     iec104_local_io_config_t    local_io;
     uint8_t                     rx_buffer[RX_BUFFER_SIZE];
@@ -186,7 +184,7 @@ typedef struct
     bool                        is_config_ready;    /* Saklanan ayar gecerli; degilse baglanti kabul edilmez. */
     bool                        has_session;        /* Bu soket icin oturum acildi; soket reseti temizler. */
     bool                        is_close_requested; /* REQUEST_SOCKET_CLOSE bu baglantida bildirildi. */
-    iec104_close_reason_t       close_reason;       /* Ilk kapanis nedeni; soket reseti temizler. */
+    iec104_station_close_reason_t       close_reason;       /* Ilk kapanis nedeni; soket reseti temizler. */
     bool                        has_battery_sent;   /* Bu baglantida batarya uyarisi TX'e kabul edildi. */
     uint8_t                     last_battery_siq;   /* Son kabul edilen batarya SIQ'su (hattaki bayt). */
     data_objects_t              data_objects;       /* Son okunan veri kumesi (sorgu, periyodik, kendiliginden). */
@@ -199,7 +197,7 @@ typedef struct
 
 static station_t station;
 
-static void notify_event(iec104_event_t event)
+static void notify_event(iec104_station_event_t event)
 {
     if (station.on_event != NULL) {
         station.on_event(event);
@@ -207,46 +205,46 @@ static void notify_event(iec104_event_t event)
 }
 
 /* Anlamlar karsilikli, sayisal degerler farkli; dogrudan cast yanlis elog nedeni uretir. */
-static iec104_close_reason_t map_close_reason(iec104_session_close_reason_t reason)
+static iec104_station_close_reason_t map_close_reason(iec104_session_close_reason_t reason)
 {
-    iec104_close_reason_t close_reason = IEC104_CLOSE_NONE;
+    iec104_station_close_reason_t close_reason = IEC104_STATION_CLOSE_NONE;
 
     switch (reason)
     {
         case IEC104_SESSION_CLOSE_ACK_TIMEOUT:
-            close_reason = IEC104_CLOSE_ACK_TIMEOUT;
+            close_reason = IEC104_STATION_CLOSE_ACK_TIMEOUT;
         break;
 
         case IEC104_SESSION_CLOSE_TESTFR_TIMEOUT:
-            close_reason = IEC104_CLOSE_TESTFR_TIMEOUT;
+            close_reason = IEC104_STATION_CLOSE_TESTFR_TIMEOUT;
         break;
 
         case IEC104_SESSION_CLOSE_REPLY_TIMEOUT:
-            close_reason = IEC104_CLOSE_REPLY_TIMEOUT;
+            close_reason = IEC104_STATION_CLOSE_REPLY_TIMEOUT;
         break;
 
         case IEC104_SESSION_CLOSE_INVALID_ACK:
-            close_reason = IEC104_CLOSE_INVALID_ACK;
+            close_reason = IEC104_STATION_CLOSE_INVALID_ACK;
         break;
 
         case IEC104_SESSION_CLOSE_SEQUENCE_ERROR:
-            close_reason = IEC104_CLOSE_SEQUENCE_ERROR;
+            close_reason = IEC104_STATION_CLOSE_SEQUENCE_ERROR;
         break;
 
         case IEC104_SESSION_CLOSE_INVALID_FRAME:
-            close_reason = IEC104_CLOSE_INVALID_FRAME;
+            close_reason = IEC104_STATION_CLOSE_INVALID_FRAME;
         break;
 
         case IEC104_SESSION_CLOSE_NOT_STARTED:
-            close_reason = IEC104_CLOSE_NOT_STARTED;
+            close_reason = IEC104_STATION_CLOSE_NOT_STARTED;
         break;
 
         case IEC104_SESSION_CLOSE_REPLY_OVERLOAD:
-            close_reason = IEC104_CLOSE_REPLY_OVERLOAD;
+            close_reason = IEC104_STATION_CLOSE_REPLY_OVERLOAD;
         break;
 
         case IEC104_SESSION_CLOSE_INIT_TIMEOUT:
-            close_reason = IEC104_CLOSE_INIT_TIMEOUT;
+            close_reason = IEC104_STATION_CLOSE_INIT_TIMEOUT;
         break;
 
         default:
@@ -258,9 +256,9 @@ static iec104_close_reason_t map_close_reason(iec104_session_close_reason_t reas
 }
 
 /* Ilk kapanis nedeni soket kapanana kadar korunur; sonraki hatalar onu ezmez. Kapatma istegi bir kez gider. */
-static void close_connection(iec104_close_reason_t reason)
+static void close_connection(iec104_station_close_reason_t reason)
 {
-    if (station.close_reason == IEC104_CLOSE_NONE) {
+    if (station.close_reason == IEC104_STATION_CLOSE_NONE) {
         station.close_reason = reason;
     }
 
@@ -268,18 +266,18 @@ static void close_connection(iec104_close_reason_t reason)
     {
         station.is_close_requested = true;
         CSLOG_WARN("IEC104 Istasyon: Baglanti kapatiliyor, neden=%u\r\n", (unsigned int)station.close_reason);
-        notify_event(IEC104_EVT_REQUEST_SOCKET_CLOSE);
+        notify_event(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE);
     }
 }
 
-/* Eski ayarlari kutuphane ayarlarina cevirir: sureler saniyeden milisaniyeye; SBO suresi 0 ise SBO_SELECT_TIMEOUT
- * kullanilir (eski motorla ayni). Reset IOA'si modem reset IOA'sidir. */
-static iec104_config_1_t make_library_config(const iec104_config_t *config)
+/* Kalici ayarlari kutuphane ayarlarina cevirir: sureler saniyeden milisaniyeye; SBO suresi 0 ise
+ * IEC104_STATION_SBO_SELECT_TIMEOUT_S kullanilir. */
+static iec104_protocol_config_t make_library_config(const iec104_config_t *config)
 {
     uint32_t select_timeout_s = (config->sbo_execute_timeout != 0U) ? config->sbo_execute_timeout
-                                                                     : (uint32_t)SBO_SELECT_TIMEOUT;
+                                                                     : (uint32_t)IEC104_STATION_SBO_SELECT_TIMEOUT_S;
 
-    return (iec104_config_1_t){
+    return (iec104_protocol_config_t){
         .common_address     = config->common_address,
         .originator_address = config->originator_address,
         .k                  = config->k_max,
@@ -304,9 +302,9 @@ static bool is_config_valid(const iec104_config_t *config)
 /* Saklanan ayari kutuphaneye verir. Gecersiz ayarda baglanti kabul edilmez, role surulmez. */
 static void apply_config(void)
 {
-    const iec104_config_1_t library_config = make_library_config(&station.config);
+    const iec104_protocol_config_t library_config = make_library_config(&station.config);
 
-    station.is_config_ready = is_config_valid(&station.config) && iec104_init_1(&library_config);
+    station.is_config_ready = is_config_valid(&station.config) && iec104_init(&library_config);
     if (!station.is_config_ready)
     {
         CSLOG_ERR("IEC104 Istasyon: Zamanlayici, pencere veya CA gecersiz (CA=%u); baglanti kabul edilmeyecek\r\n",
@@ -314,11 +312,10 @@ static void apply_config(void)
     }
 }
 
-void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config)
+void iec104_station_init(const iec104_station_io_t *io, const iec104_config_t *config)
 {
-    /* Eski yapidan yalniz tasima ve olay islevleri kullanilir; urun verisi servislerden dogrudan okunur. */
-    station.send     = (io_cfg != NULL) ? io_cfg->send : NULL;
-    station.on_event = (io_cfg != NULL) ? io_cfg->on_event : NULL;
+    station.send     = (io != NULL) ? io->send : NULL;
+    station.on_event = (io != NULL) ? io->on_event : NULL;
     station.local_io = (iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS;
     station.config   = (iec104_config_t){
         .t1_max              = DEFAULT_T1_SECONDS,
@@ -326,16 +323,16 @@ void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config
         .t3_max              = IEC104_T3_DEFAULT_SECONDS,
         .k_max               = DEFAULT_K,
         .w_max               = DEFAULT_W,
-        .sbo_execute_timeout = SBO_SELECT_TIMEOUT,
+        .sbo_execute_timeout = IEC104_STATION_SBO_SELECT_TIMEOUT_S,
         .originator_address  = 1U,
         .common_address      = 1U
     };
 
     /* Eski motorla ayni: verilen ayar oldugu gibi saklanir; port, SBO ve adresler korunur. */
-    if (iec104_config == NULL) {
+    if (config == NULL) {
         CSLOG_WARN("IEC104 Istasyon: Yapilandirma yok, varsayilanlar kullaniliyor\r\n");
     } else {
-        station.config = *iec104_config;
+        station.config = *config;
     }
 
     /* Eski motorla ayni: aralik disindaki t3 saklanan ayara varsayilan olarak yazilir. */
@@ -344,20 +341,20 @@ void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config
     }
 
     /* Gecersiz kurulum varsayilanlarla degistirilmez, reddedilir. Web'den duzeltilen ayar soket kapanisinda
-     * iec104_set_config() ile gelir. */
+     * iec104_station_set_config() ile gelir. */
     apply_config();
-    iec104_reset();
+    iec104_station_reset();
 }
 
-bool iec104_set_config(const iec104_config_t *new_config)
+bool iec104_station_set_config(const iec104_config_t *config)
 {
-    if (station.has_session || (new_config == NULL) || !is_config_valid(new_config) ||
-        (new_config->t3_max < IEC104_T3_MIN_SECONDS) || (new_config->t3_max > IEC104_T3_MAX_SECONDS))
+    if (station.has_session || (config == NULL) || !is_config_valid(config) ||
+        (config->t3_max < IEC104_T3_MIN_SECONDS) || (config->t3_max > IEC104_T3_MAX_SECONDS))
     {
         return false;
     }
 
-    station.config             = *new_config;
+    station.config             = *config;
     station.periodic_elapsed_s = 0U;
     station.periodic           = (send_cursor_t){0};
     apply_config();
@@ -365,7 +362,7 @@ bool iec104_set_config(const iec104_config_t *new_config)
     return station.is_config_ready;
 }
 
-bool iec104_set_io_map(const iec104_local_io_config_t *settings)
+bool iec104_station_set_io_map(const iec104_local_io_config_t *settings)
 {
     if (station.has_session || (settings == NULL)) {
         return false;
@@ -376,7 +373,7 @@ bool iec104_set_io_map(const iec104_local_io_config_t *settings)
     return true;
 }
 
-void iec104_data_received(const uint8_t *data, uint16_t length)
+void iec104_station_receive(const uint8_t *data, uint16_t length)
 {
     if ((data == NULL) || (length == 0U))
     {
@@ -392,7 +389,7 @@ void iec104_data_received(const uint8_t *data, uint16_t length)
 
     if ((station.rx_buffer_len + length) > sizeof(station.rx_buffer))
     {
-        close_connection(IEC104_CLOSE_RX_OVERFLOW);
+        close_connection(IEC104_STATION_CLOSE_RX_OVERFLOW);
 
         return;
     }
@@ -429,7 +426,7 @@ static bool read_battery_point(iec104_m_sp_na_1_t *point)
 
 /*
  * Batarya uyarisi (M_SP_NA_1, COT 3). Baglantida bir kez, sonra yalniz hattaki SIQ degisince gonderilir; son deger
- * TX kabul edince guncellenir, reddedilirse sonraki turda yeniden denenir. Eski motor: send_battery_warning().
+ * TX kabul edince guncellenir, reddedilirse sonraki turda yeniden denenir.
  */
 static void send_battery_warning(void)
 {
@@ -514,7 +511,7 @@ static bool is_ioa_used(uint32_t ioa, bool is_active_lines_only)
 
 /*
  * Role veya DIN IOA'larindan biri baska bir alanda da kullaniliyorsa iki role de reddedilir ve DIN gonderilmez
- * (eski configured_ioa_overlaps()). Web kaydi butun IOA'lari birlikte dogrular, ancak hat IOA'lari kayitta hemen,
+ * Web kaydi butun IOA'lari birlikte dogrular, ancak hat IOA'lari kayitta hemen,
  * role/DIN/batarya IOA'lari soket kapaninca devreye girer; acik baglantida gecici cakisma olabilecegi icin
  * denetim calisma aninda yapilir.
  */
@@ -564,7 +561,7 @@ static iec104_cp56time2a_t convert_timestamp(const cp56time2a_t *timestamp)
  * hatlari tek veri kumesinde tasir ve kutuphane ASDU sinirina gore boler. IOA'lar, degerler ve COT aynidir; yalniz
  * cerceve sayisi ve sinirlari degisir. Gercek GSM/SCADA testlerinde sorun cikarsa eski duzene donulecektir:
  * fill_currents() ve fill_states() hat basina cagrilacak sekilde degistirilir. Sorgu, periyodik yayin ve
- * iec104_send_rf_communication_states() bu iki islevi kullanir.
+ * iec104_station_send_rf_communication_states() bu iki islevi kullanir.
  */
 
 /*
@@ -815,7 +812,7 @@ static bool send_states(data_set_t data_set, uint8_t cause, size_t *offset)
 
 /*
  * Periyodik yayin (COT 3): akim, enerji, yuk akimi ve RF haberlesme aileleri bu sirayla gider. Aralik 0 ise yayin
- * kapalidir. Eski motor: iec104_send_periodic_update().
+ * kapalidir.
  */
 static void send_periodic_update(void)
 {
@@ -854,8 +851,8 @@ static void send_periodic_update(void)
     }
 }
 
-/* Eski API: dijital giris durumlarini gonderir. Gonderilecek veri yoksa true, kapi kapali veya TX dolu ise false. */
-bool iec104_send_din_states(cause_of_transmission_t cause)
+/* dijital giris durumlarini gonderir. Gonderilecek veri yoksa true, kapi kapali veya TX dolu ise false. */
+bool iec104_station_send_din_states(void)
 {
     if (!iec104_can_send_data()) {
         return false;
@@ -866,21 +863,19 @@ bool iec104_send_din_states(cause_of_transmission_t cause)
         return true;
     }
 
-    /* Guvenli: COT alti bitlik alandir; eski enum degerleri 0..63 araligindadir. */
-    return iec104_send_m_sp_na_1((uint8_t)cause, station.data_objects.m_sp_na_1, count) == count;
+    return iec104_send_m_sp_na_1(IEC104_FRAME_COT_SPONTANEOUS, station.data_objects.m_sp_na_1, count) == count;
 }
 
 /*
- * Eski API: kullanilan hatlarin RF haberlesme ve acma basarisiz durumlarini M_SP_TB_1 ile gonderir. Hepsi gidince
+ * kullanilan hatlarin RF haberlesme ve acma basarisiz durumlarini M_SP_TB_1 ile gonderir. Hepsi gidince
  * true doner; pencere dolarsa false doner ve sonraki cagri kaldigi nesneden surer.
  */
-bool iec104_send_rf_communication_states(cause_of_transmission_t cause)
+bool iec104_station_send_rf_communication_states(void)
 {
     /* NOTE: Sira eski motordan farklidir (kullanici karari 2026-12-12, gecici): once butun RF, sonra butun acma
      * basarisiz noktalari gider. Eski motor faz basina RF ve acma basarisiz noktalarini art arda yazardi. Gercek
      * GSM/SCADA testlerinde sorun cikarsa eski siraya donulecektir; bkz. fill_currents() ustundeki not. */
-    /* Guvenli: COT alti bitlik alandir; eski enum degerleri 0..63 araligindadir. */
-    const uint8_t  cot    = (uint8_t)cause;
+    const uint8_t  cot    = IEC104_FRAME_COT_SPONTANEOUS;
     send_cursor_t *cursor = &station.rf_states;
 
     if (!cursor->is_active) {
@@ -903,8 +898,8 @@ bool iec104_send_rf_communication_states(cause_of_transmission_t cause)
 
 /* ---- Kalici kayitlar: SCADA onayina bagli teslim ---- */
 
-/* Eski API: alarm onayi IOA araligi (300000-300023) baska bir alanla cakismiyorsa true. Butun hatlara bakilir. */
-bool iec104_alarm_ack_range_available(void)
+/* alarm onayi IOA araligi (300000-300023) baska bir alanla cakismiyorsa true. Butun hatlara bakilir. */
+bool iec104_station_is_alarm_ack_range_available(void)
 {
     for (uint32_t ioa = IEC104_ALARM_ACK_IOA_FIRST; ioa <= IEC104_ALARM_ACK_IOA_LAST; ioa++)
     {
@@ -919,7 +914,7 @@ bool iec104_alarm_ack_range_available(void)
 /*
  * Ariza kaydi: akim ve sure M_ME_TF_1, enerji ve yuk akimi M_SP_TB_1 olarak, kaydin kendi zaman etiketiyle gider.
  * Gecici ve kalici ariza ayri IOA bloklarini kullanir. Hat kullanimda olmasa da kayit gonderilir: olay gercektir.
- * Eski motor: emit_fault_record(), fault_record_ioa().
+ *
  */
 static record_action_t build_fault_objects(const fault_log_t *fault, record_objects_t *objects)
 {
@@ -974,7 +969,7 @@ static record_action_t build_fault_objects(const fault_log_t *fault, record_obje
     return RECORD_SEND;
 }
 
-/* Acma basarisiz alarmi: hattin trip_failed IOA'sina tek M_SP_TB_1. Eski motor: emit_alarm_record(). */
+/* Acma basarisiz alarmi: hattin trip_failed IOA'sina tek M_SP_TB_1. */
 static record_action_t build_alarm_objects(const iec104_alarm_record_t *alarm, record_objects_t *objects)
 {
     if ((alarm->feeder >= MAX_POWER_LINE_COUNT) || (alarm->phase >= (uint8_t)PHASE_MAX) || (alarm->active > 1U))
@@ -1004,12 +999,11 @@ static record_action_t build_alarm_objects(const iec104_alarm_record_t *alarm, r
     return RECORD_SEND;
 }
 
-/* Alarm onayi: sabit araliktaki (300000 + fider * 3 + faz) IOA'ya tek M_SP_TB_1. Eski motor:
- * emit_alarm_ack_record(). */
+/* Alarm onayi: sabit araliktaki (300000 + fider * 3 + faz) IOA'ya tek M_SP_TB_1. */
 static record_action_t build_alarm_ack_objects(const iec104_alarm_ack_record_t *alarm_ack, record_objects_t *objects)
 {
     if ((alarm_ack->feeder >= MAX_POWER_LINE_COUNT) || (alarm_ack->phase >= (uint8_t)PHASE_MAX) ||
-        !iec104_alarm_ack_range_available())
+        !iec104_station_is_alarm_ack_range_available())
     {
         return RECORD_WAIT;
     }
@@ -1028,7 +1022,7 @@ static record_action_t build_alarm_ack_objects(const iec104_alarm_ack_record_t *
     return RECORD_SEND;
 }
 
-/* Dijital giris degisimi: kanalin IOA'sina tek M_SP_TB_1. Eski motor: emit_din_record(). */
+/* Dijital giris degisimi: kanalin IOA'sina tek M_SP_TB_1. */
 static record_action_t build_din_objects(const iec104_din_record_t *din, record_objects_t *objects)
 {
     if ((din->channel >= IEC104_DIN_COUNT) || is_relay_or_din_ioa_used()) {
@@ -1095,30 +1089,30 @@ static record_action_t build_record_objects(const iec104_event_record_t *record,
 }
 
 /*
- * Eski API: replay sureci bu islev true dondukce hata saymadan bekler. Onay beklenen kayit varken ve baglanti acik
+ * replay sureci bu islev true dondukce hata saymadan bekler. Onay beklenen kayit varken ve baglanti acik
  * ama gonderim kapisi gecici olarak kapaliyken (suren sorgu, bekleyen komut yaniti, gonderilmemis M_EI) true doner.
  * Eski motorda ariza sorgusu replay ile ayni semaforu tuttugu icin replay sorgu boyunca hata saymazdi; sorgu artik
  * kutuphanede yuruyor ve ayni bekleme buradan saglaniyor. Pencere dolulugu eski motordaki gibi hata sayilir.
  */
-bool iec104_event_ack_pending(void)
+bool iec104_station_is_replay_blocked(void)
 {
-    return station.tracked_record.is_pending || (iec104_is_link_active() && !iec104_can_send_data());
+    return station.tracked_record.is_pending || (iec104_station_is_link_active() && !iec104_can_send_data());
 }
 
 /*
- * Eski API: kalici bir kaydi gonderir ve SCADA onayini izler. true: kayit kabul edildi. on_ack iki durumda
+ * kalici bir kaydi gonderir ve SCADA onayini izler. true: kayit kabul edildi. on_done iki durumda
  * cagrilir ve ikisinde de "kalici gunluk ilerleyebilir" anlamina gelir: kaydin son cercevesini kapsayan SCADA
  * onayi geldiginde, veya kayit yapisal olarak gecersiz oldugu icin hicbir cerceve gonderilmeden atlandiginda
  * (RECORD_SKIP; hemen cagrilir). Atlanan kayit SCADA'ya ulasmamistir; fark yalniz uyari logunda gorunur.
  * false: simdi gonderilemedi, cagiran yeniden dener; hatta hicbir sey gitmemistir.
  */
-bool iec104_emit_event_record_tracked(const iec104_event_record_t *record, uint16_t record_id,
-                                      iec104_event_ack_fn_t on_ack)
+bool iec104_station_send_event_record(const iec104_event_record_t *record, uint16_t record_id,
+                                      iec104_station_record_done_handler_t on_done)
 {
     tracked_record_t *tracked = &station.tracked_record;
     record_objects_t  objects = {0};
 
-    if ((record == NULL) || (on_ack == NULL) || tracked->is_pending) {
+    if ((record == NULL) || (on_done == NULL) || tracked->is_pending) {
         return false;
     }
 
@@ -1134,7 +1128,7 @@ bool iec104_emit_event_record_tracked(const iec104_event_record_t *record, uint1
      * da tamamlanmis sayilir; aksi halde arkasindaki kayitlar hic gitmez. */
     if (action == RECORD_SKIP)
     {
-        on_ack(record_id);
+        on_done(record_id);
 
         return true;
     }
@@ -1172,12 +1166,12 @@ bool iec104_emit_event_record_tracked(const iec104_event_record_t *record, uint1
 
     tracked->is_pending = true;
     tracked->record_id  = record_id;
-    tracked->on_ack     = on_ack;
+    tracked->on_done     = on_done;
 
     return true;
 }
 
-/* Onay beklenen kaydi ilerletir: once kalan ASDU gonderilir, sonra SCADA onayi gelince on_ack cagrilir. */
+/* Onay beklenen kaydi ilerletir: once kalan ASDU gonderilir, sonra SCADA onayi gelince on_done cagrilir. */
 static void poll_tracked_record(void)
 {
     tracked_record_t *tracked = &station.tracked_record;
@@ -1200,22 +1194,22 @@ static void poll_tracked_record(void)
 
     if (iec104_is_tracked_ack_received())
     {
-        const iec104_event_ack_fn_t on_ack    = tracked->on_ack;
+        const iec104_station_record_done_handler_t on_done    = tracked->on_done;
         const uint16_t              record_id = tracked->record_id;
 
         /* Geri cagri yeni kayit gonderebilir; durum once temizlenir. */
         *tracked = (tracked_record_t){0};
-        on_ack(record_id);
+        on_done(record_id);
     }
 }
 
-void libiec104_poll(void)
+void iec104_station_poll(void)
 {
     /* Adim 1: Gecersiz kurulumda gelen veri islenmez; kapanis nedeni eski listede olmadigi icin NONE kalir. */
     if (!station.is_config_ready && (station.rx_buffer_len != 0U))
     {
         station.rx_buffer_len = 0U;
-        close_connection(IEC104_CLOSE_NONE);
+        close_connection(IEC104_STATION_CLOSE_NONE);
 
         return;
     }
@@ -1227,7 +1221,7 @@ void libiec104_poll(void)
         station.has_session = true;
         if (!iec104_open())
         {
-            close_connection(IEC104_CLOSE_INVALID_FRAME);
+            close_connection(IEC104_STATION_CLOSE_INVALID_FRAME);
 
             return;
         }
@@ -1239,11 +1233,11 @@ void libiec104_poll(void)
 
     /* Adim 3: GSM'den gelen baytlar eski motordaki gibi burada, IEC 104 surecinde islenir. Yarim APDU kutuphanede
      * tutulur. */
-    iec104_data_received_1(station.rx_buffer, station.rx_buffer_len);
+    iec104_receive(station.rx_buffer, station.rx_buffer_len);
     station.rx_buffer_len = 0U;
 
     /* Adim 4: Zamanlayicilar, bekleyen onaylar, baslatma sonu ve suren sorgu. */
-    iec104_poll_1();
+    iec104_poll();
 
     /* Adim 5: Onay beklenen kalici kayit. Onay ile kapanis ayni TCP parcasinda geldiyse de teslim bildirilir. */
     poll_tracked_record();
@@ -1256,7 +1250,7 @@ void libiec104_poll(void)
     }
 }
 
-void iec104_tick(void)
+void iec104_station_tick(void)
 {
     /* Kutuphane sureleri iec104_get_uptime_ms() ile milisaniye olarak olcer. Eski 1 s tick girisi yalniz periyodik
      * yayin araligini sayar; sayac araliga ulasinca durur ve yayin tamamlaninca sifirlanir. Eski motorla ayni:
@@ -1266,12 +1260,12 @@ void iec104_tick(void)
     }
 }
 
-void iec104_reset(void)
+void iec104_station_reset(void)
 {
     station.rx_buffer_len      = 0U;
     station.has_session        = false;
     station.is_close_requested = false;
-    station.close_reason       = IEC104_CLOSE_NONE;
+    station.close_reason       = IEC104_STATION_CLOSE_NONE;
     station.has_battery_sent   = false;
     station.last_battery_siq   = 0U;
     station.is_transfer_started = false;
@@ -1284,45 +1278,45 @@ void iec104_reset(void)
     iec104_close();
 }
 
-iec104_close_reason_t iec104_get_close_reason(void)
+iec104_station_close_reason_t iec104_station_get_close_reason(void)
 {
     return station.close_reason;
 }
 
-bool iec104_is_link_active(void)
+bool iec104_station_is_link_active(void)
 {
-    return station.has_session && !station.is_close_requested && iec104_is_link_active_1();
+    return station.has_session && !station.is_close_requested && iec104_is_link_active();
 }
 
-uint16_t iec104_get_t3_timeout(void)
+uint16_t iec104_station_get_t3_timeout(void)
 {
     return station.config.t3_max;
 }
 
-uint16_t iec104_get_listen_port(void)
+uint16_t iec104_station_get_listen_port(void)
 {
     return station.config.scada_port;
 }
 
 /* ---- iec104_port.h gerceklemesi ---- */
 
-/* Kutuphane olaylari eski io.on_event olaylarina cevrilir. */
+/* Kutuphane olaylari urun surecinin olaylarina cevrilir. */
 void iec104_handle_event(iec104_port_event_t event)
 {
     switch (event)
     {
         case IEC104_PORT_EVENT_LINK_STARTED:
             station.is_transfer_started = true;
-            notify_event(IEC104_EVT_LINK_ACTIVATED);
+            notify_event(IEC104_STATION_EVT_LINK_ACTIVATED);
         break;
 
         case IEC104_PORT_EVENT_RESET_CONFIRMED:
             CSLOG("IEC104 Istasyon: Reset onayi gonderildi, yeniden baslatma isteniyor\r\n");
-            notify_event(IEC104_EVT_REBOOT_REQUESTED);
+            notify_event(IEC104_STATION_EVT_REBOOT_REQUESTED);
         break;
 
         case IEC104_PORT_EVENT_CLOSED:
-            close_connection(map_close_reason(iec104_get_close_reason_1()));
+            close_connection(map_close_reason(iec104_get_close_reason()));
         break;
 
         default:
@@ -1334,7 +1328,7 @@ void iec104_handle_event(iec104_port_event_t event)
 bool iec104_send_frame(const uint8_t *frame, size_t frame_len)
 {
 
-    /* Eski io.send sozlesmesi: 0 basari, -1 ret. APDU en fazla 255 bayt oldugu icin uint16_t'ye sigar. */
+    /* io.send sozlesmesi: 0 basari, -1 ret. APDU en fazla 255 bayt oldugu icin uint16_t'ye sigar. */
     if ((station.send == NULL) || (frame == NULL) || (frame_len == 0U) || (frame_len > IEC104_APDU_MAX_LEN)) {
         return false;
     }
@@ -1422,7 +1416,7 @@ iec104_cp56time2a_t iec104_get_clock(void)
 }
 
 /* Kutuphane zamani cozmus ve takvim olarak dogrulamistir (status VALID). Alanlar dogrudan RTC'ye yazilir; urunun
- * tarih kabul kurali (2026 alt siniri) rtc_sync_with_source() icindedir. Eski motor: apply_clock_time(). */
+ * tarih kabul kurali (2026 alt siniri) rtc_sync_with_source() icindedir. */
 bool iec104_set_clock(const iec104_cp56time2a_t *time)
 {
     if ((time == NULL) || (time->status != IEC104_CP56TIME2A_VALID)) {
@@ -1558,7 +1552,7 @@ static size_t fill_fault_states(uint8_t feeder, uint8_t phase, fault_log_type_t 
  * Ariza sorgusu (QOI 23: gecici, QOI 24: kalici ariza kayitlari). Veri kumeleri hat, faz ve alan sirasiyla
  * numaralanir: data_index = (hat * faz sayisi + faz) * alan sayisi + alan. Her kume bir ASDU'dur: bir hattin bir
  * fazindaki kayitlarin tek alani, en yeni kayit once. Kullanilmayan hat ve kaydi olmayan faz bos kume doner.
- * Eski motor: iec104_application.c grup 3/4 surecleri ve emit_feeder_faults().
+ *
  */
 static iec104_interrogation_data_status_t get_fault_data(uint8_t qoi, size_t data_index,
                                                          iec104_interrogation_data_t *data)

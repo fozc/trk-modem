@@ -167,7 +167,7 @@ typedef enum
 {
     IEC104_PORT_EVENT_LINK_STARTED = 0,     /* STARTDT kabul edildi, veri aktarimi basladi. */
     IEC104_PORT_EVENT_RESET_CONFIRMED,      /* C_RP_NA_1 olumlu ACT_CON gonderildi; fiziksel reset uygulamanindir. */
-    IEC104_PORT_EVENT_CLOSED                /* Oturum kapandi; neden iec104_get_close_reason_1() ile okunur. */
+    IEC104_PORT_EVENT_CLOSED                /* Oturum kapandi; neden iec104_get_close_reason() ile okunur. */
 } iec104_port_event_t;
 
 /**

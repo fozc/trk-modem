@@ -42,7 +42,7 @@ static uint32_t get_tx_direction(int count)
     return tx_direction;
 }
 
-uint16_t iec104_get_t3_timeout(void)
+uint16_t iec104_station_get_t3_timeout(void)
 {
     return active_t3;
 }

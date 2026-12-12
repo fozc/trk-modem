@@ -9,7 +9,8 @@
 #include "iec104_process.h"
 /* HAL structs must be parsed before libiec104's legacy Init macro. */
 #include "stm32u3xx_hal.h"
-#include "iec104.h"
+#include "iec104_station.h"
+#include "cp56time2a.h"
 #include "iec104_config.h"
 #include "nvram.h"
 #include "bsp.h"
@@ -56,7 +57,7 @@ static iec104_tx_buffer_t tx = {0};
 
 void tick_timer()
 {
-	iec104_tick();
+	iec104_station_tick();
 }
 
 
@@ -76,19 +77,19 @@ static void tx_reset(void)
 static iec104_elog_disc_reason_t map_disc_reason(void)
 {
     /* Protokol nedeni GSM genel kapanma nedeninden once gelir. */
-    switch (iec104_get_close_reason())
+    switch (iec104_station_get_close_reason())
     {
-        case IEC104_CLOSE_ACK_TIMEOUT: return IEC104_ELOG_DISC_ACK_TIMEOUT;
-        case IEC104_CLOSE_TESTFR_TIMEOUT: return IEC104_ELOG_DISC_TESTFR_TIMEOUT;
-        case IEC104_CLOSE_REPLY_TIMEOUT: return IEC104_ELOG_DISC_REPLY_TIMEOUT;
-        case IEC104_CLOSE_INIT_TIMEOUT: return IEC104_ELOG_DISC_INIT_TIMEOUT;
-        case IEC104_CLOSE_INVALID_ACK: return IEC104_ELOG_DISC_INVALID_ACK;
-        case IEC104_CLOSE_SEQUENCE_ERROR: return IEC104_ELOG_DISC_SEQUENCE_ERROR;
-        case IEC104_CLOSE_INVALID_FRAME: return IEC104_ELOG_DISC_INVALID_FRAME;
-        case IEC104_CLOSE_RX_OVERFLOW: return IEC104_ELOG_DISC_RX_OVERFLOW;
-        case IEC104_CLOSE_NOT_STARTED: return IEC104_ELOG_DISC_NOT_STARTED;
-        case IEC104_CLOSE_REPLY_OVERLOAD: return IEC104_ELOG_DISC_REPLY_OVERLOAD;
-        case IEC104_CLOSE_NONE:
+        case IEC104_STATION_CLOSE_ACK_TIMEOUT: return IEC104_ELOG_DISC_ACK_TIMEOUT;
+        case IEC104_STATION_CLOSE_TESTFR_TIMEOUT: return IEC104_ELOG_DISC_TESTFR_TIMEOUT;
+        case IEC104_STATION_CLOSE_REPLY_TIMEOUT: return IEC104_ELOG_DISC_REPLY_TIMEOUT;
+        case IEC104_STATION_CLOSE_INIT_TIMEOUT: return IEC104_ELOG_DISC_INIT_TIMEOUT;
+        case IEC104_STATION_CLOSE_INVALID_ACK: return IEC104_ELOG_DISC_INVALID_ACK;
+        case IEC104_STATION_CLOSE_SEQUENCE_ERROR: return IEC104_ELOG_DISC_SEQUENCE_ERROR;
+        case IEC104_STATION_CLOSE_INVALID_FRAME: return IEC104_ELOG_DISC_INVALID_FRAME;
+        case IEC104_STATION_CLOSE_RX_OVERFLOW: return IEC104_ELOG_DISC_RX_OVERFLOW;
+        case IEC104_STATION_CLOSE_NOT_STARTED: return IEC104_ELOG_DISC_NOT_STARTED;
+        case IEC104_STATION_CLOSE_REPLY_OVERLOAD: return IEC104_ELOG_DISC_REPLY_OVERLOAD;
+        case IEC104_STATION_CLOSE_NONE:
         default:
             break;
     }
@@ -119,18 +120,18 @@ void iec104_process_socket_closed_cb(void)
 
 	/* Uygulama katmanindan once: olay isleyici ariza sureclerini oldururken
 	 * exithandler'lari ACT_TERM gondermeye calisir, hat kapali gorunmeli. */
-	iec104_reset();
+	iec104_station_reset();
 
-	iec104_application_event_handler(IEC104_EVT_SOCKET_CLOSED);
+	iec104_application_event_handler(IEC104_STATION_EVT_SOCKET_CLOSED);
 	tx_reset();
     iec104_process_apply_pending_config();
 }
 
 void iec104_process_apply_pending_config(void)
 {
-    if (config_apply_pending && iec104_set_config(&iec104_config))
+    if (config_apply_pending && iec104_station_set_config(&iec104_config))
     {
-        (void)iec104_set_io_map(&local_io_config);
+        (void)iec104_station_set_io_map(&local_io_config);
         config_apply_pending = false;
     }
 }
@@ -152,7 +153,7 @@ void iec104_process_config_changed(void)
     if ((SOCKET_CONNECTED != socket_state) &&
         (SOCKET_DATA_MODE != socket_state))
     {
-        iec104_application_event_handler(IEC104_EVT_REQUEST_SOCKET_CLOSE);
+        iec104_application_event_handler(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE);
     }
 }
 
@@ -278,7 +279,7 @@ void iec104_on_data(const uint8_t *data, uint16_t len, void *user)
     (void)user;
 
     //printf("Data Received (%d byte): %.*s\n", len, len, data);
-    iec104_data_received(data, len);
+    iec104_station_receive(data, len);
 }
 
 
@@ -294,12 +295,12 @@ PROCESS_THREAD(iec104_process, ev, data)
 	static struct timer  iec104_tick_timer;
 	PROCESS_BEGIN();
 
-	  iec104_init(&(iec104_io_t){
+	  iec104_station_init(&(iec104_station_io_t){
 	      .send = iec104_send,
 	    .on_event = iec104_application_event_handler
 	  },
 	  &iec104_config);
-    (void)iec104_set_io_map(&local_io_config);
+    (void)iec104_station_set_io_map(&local_io_config);
 
 	etimer_set(&timer, 100);
 	timer_set(&iec104_tick_timer, 1000);
@@ -314,7 +315,7 @@ PROCESS_THREAD(iec104_process, ev, data)
  			timer_reset(&iec104_tick_timer);
  		}
 
- 		libiec104_poll();
+		iec104_station_poll();
 
 
  		iec104_tx_process();

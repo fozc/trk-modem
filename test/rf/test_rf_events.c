@@ -119,14 +119,14 @@ uint32_t HAL_GetTick(void)
     return tick;
 }
 
-bool iec104_is_link_active(void);
-bool iec104_is_link_active(void)
+bool iec104_station_is_link_active(void);
+bool iec104_station_is_link_active(void)
 {
     return link_active;
 }
 
-bool iec104_alarm_ack_range_available(void);
-bool iec104_alarm_ack_range_available(void)
+bool iec104_station_is_alarm_ack_range_available(void);
+bool iec104_station_is_alarm_ack_range_available(void)
 {
     return ack_range_available;
 }

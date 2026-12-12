@@ -5,14 +5,20 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Real replay, IEC104 ACK parser, TX slots and persistent log integration.
+ * Gercek replay sureci, kalici olay gunlugu, urun TX yuvalari (iec104_process.c), istasyon (iec104_station.c) ve
+ * yeni IEC 104 kutuphanesi birlikte calisir. Kalici kaydin yalniz son cercevesini kapsayan SCADA onayindan sonra
+ * gonderildi sayildigini; onaysiz kopuste, yeniden baslatmada ve pencere dolulugunda kaydin korundugunu hattaki
+ * cerceveler ve kalici gunluk durumu uzerinden dogrular. Sureler host testinin sanal saatine aittir.
  */
 
 #include "unity.h"
 #include "stm32u3xx_hal.h"
-#include "iec104.h"
+#include "iec104_station.h"
 #include "iec104_replay.h"
 #include "iec104_event_log.h"
+#include "iec104_data_types.h"
+#include "iec104_types.h"
+#include "iec104_util.h"
 #include "spi_flash_log.h"
 #include "spi_flash_organization.h"
 #include "contiki.h"
@@ -32,6 +38,8 @@
 #include "mock_power_board_scp.h"
 #include "mock_rtc.h"
 #include "mock_time_service.h"
+#include "mock_relay.h"
+#include "mock_digital_input.h"
 #include <string.h>
 
 TEST_SOURCE_FILE("contiki_replay_scheduler.c")
@@ -40,6 +48,10 @@ TEST_SOURCE_FILE("crc32.c")
 TEST_SOURCE_FILE("cp56time2a.c")
 TEST_SOURCE_FILE("xprintf.c")
 TEST_SOURCE_FILE("iec104.c")
+TEST_SOURCE_FILE("iec104_session.c")
+TEST_SOURCE_FILE("iec104_frame.c")
+TEST_SOURCE_FILE("iec104_asdu_builder.c")
+TEST_SOURCE_FILE("iec104_station.c")
 TEST_SOURCE_FILE("iec104_config.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("iec104_replay.c")
@@ -48,32 +60,31 @@ TEST_SOURCE_FILE("iec104_event_log.c")
 #include "../support/iec104_event_log_fixture.h"
 #include "../../Application/iec104_process.c"
 
+/* Cercevedeki alanlar: APCI 6 bayt, ASDU basligi 6 bayt, ilk nesne 12. baytta baslar. */
+#define TYPE_OFFSET           6U
+#define COUNT_OFFSET          7U
+#define COT_OFFSET            8U
+#define SIQ_OFFSET            3U        /* M_SP_TB_1 nesnesinde IOA'dan sonraki bayt. */
+#define TIMESTAMP_OFFSET      4U        /* M_SP_TB_1 nesnesinde SIQ'dan sonraki bayt. */
+#define SIQ_SPI_MASK          0x01U
+#define SIQ_IV_MASK           0x80U
+#define SP_NA_OBJECT_LEN      4U        /* IOA ve SIQ. */
+#define ALARM_IOA             300001U
+#define REPLAY_START_TICKS    (15U * CLOCK_SECOND)
+#define STEP_TICKS            100U
+
+/* Replay sureci iec104_application.c'de olusturulur; uygulama katmani mock oldugu icin semafor burada tanimlanir. */
 struct pt_sem iec104_tx_sem;
-PROCESS(iec104_send_temporary_faults, "GI temporary boundary");
-PROCESS(iec104_send_permanent_faults, "GI permanent boundary");
 
-PROCESS_THREAD(iec104_send_temporary_faults, ev, data)
-{
-    (void)ev;
-    (void)data;
-    PROCESS_BEGIN();
-    PROCESS_END();
-}
-
-PROCESS_THREAD(iec104_send_permanent_faults, ev, data)
-{
-    (void)ev;
-    (void)data;
-    PROCESS_BEGIN();
-    PROCESS_END();
-}
-
-static clock_time_t now;
-static breaker_t breaker_state;
-static iec104_config_t config;
-static uint32_t gsm_submissions;
-static uint8_t gsm_payload[1024];
-static uint16_t gsm_length;
+static clock_time_t     now;
+static breaker_t        breaker_state;
+static iec104_config_t  config;
+static uint32_t         gsm_submissions;
+static uint8_t          gsm_payload[1024];
+static uint16_t         gsm_length;
+static uint16_t         sent_i_frame_count;     /* Hatta cikan I cerceveleri: sonraki N(S). */
+static uint16_t         received_i_frame_count; /* Istasyona verilen I cerceveleri. */
+static uint16_t         acked_count;            /* Son verilen N(R). */
 
 clock_time_t clock_time(void)
 {
@@ -86,6 +97,12 @@ uint32_t HAL_GetTick(void)
     return now;
 }
 
+static uint32_t get_tick(int call_count)
+{
+    (void)call_count;
+    return now;
+}
+
 static const power_line_t *get_line(uint32_t index, int call_count)
 {
     (void)call_count;
@@ -93,7 +110,7 @@ static const power_line_t *get_line(uint32_t index, int call_count)
 }
 
 static uint32_t submit_gsm(const void *data, uint16_t length, uint32_t socket,
-                            bool close_after, bool crypto, int call_count)
+                           bool close_after, bool crypto, int call_count)
 {
     (void)call_count;
     TEST_ASSERT_EQUAL_UINT32(GSM_TX_DIR_IEC104_SOCKET, socket);
@@ -103,9 +120,22 @@ static uint32_t submit_gsm(const void *data, uint16_t length, uint32_t socket,
     (void)memcpy(gsm_payload, data, length);
     gsm_length = length;
     gsm_submissions++;
+
+    /* Hatta cikan I cercevelerini sayar; SCADA onayi bu sayiya gore verilir. */
+    size_t offset = 0U;
+    while ((offset + 2U) <= gsm_length)
+    {
+        const size_t frame_len = (size_t)gsm_payload[offset + 1U] + 2U;
+        if ((frame_len >= DATA_START_IDX) && ((gsm_payload[offset + 2U] & 1U) == 0U)) {
+            sent_i_frame_count++;
+        }
+        offset += frame_len;
+    }
+
     return 0U;
 }
 
+/* Urunde iec104_process 100 tick'te bir iec104_station_poll() cagirir; burada TX yuvalari bosaltilmaz. */
 static void advance(clock_time_t ticks)
 {
     now += ticks;
@@ -114,6 +144,7 @@ static void advance(clock_time_t ticks)
     {
         if (0 == process_run())
         {
+            iec104_station_poll();
             return;
         }
     }
@@ -127,26 +158,40 @@ static void acknowledge(uint16_t nr)
         0x68U, 4U, 1U, 0U, (uint8_t)((nr << 1U) & 0xFEU),
         (uint8_t)(nr >> 7U)
     };
-    iec104_data_received(frame, sizeof(frame));
-    libiec104_poll();
+    acked_count = nr;
+    iec104_station_receive(frame, sizeof(frame));
+    iec104_station_poll();
 }
 
+/* STARTDT_ACT verir; STARTDT_CON ve M_EI_NA_1 hatta cikar ve onaylanir. Yeni baglantida sayaclar sifirdan baslar. */
 static void start_link(void)
 {
     const uint8_t frame[6] = {0x68U, 4U, 7U, 0U, 0U, 0U};
-    iec104_data_received(frame, sizeof(frame));
-    libiec104_poll();
+
+    sent_i_frame_count     = 0U;
+    received_i_frame_count = 0U;
+    acked_count            = 0U;
+    iec104_station_receive(frame, sizeof(frame));
+    iec104_station_poll();
     iec104_tx_process();
-    acknowledge(iec104_get_send_sn());
+    iec104_station_poll();
+    iec104_tx_process();
+    TEST_ASSERT_EQUAL_UINT16(1U, sent_i_frame_count);
+    acknowledge(sent_i_frame_count);
     gsm_submissions = 0U;
-    gsm_length = 0U;
+    gsm_length      = 0U;
+}
+
+static void init_station(void)
+{
+    iec104_station_init(&(iec104_station_io_t){.send = iec104_send}, &config);
 }
 
 static void close_link(void)
 {
     iec104_process_socket_closed_cb();
     process_exit(&iec104_replay_process);
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    TEST_ASSERT_FALSE(iec104_station_is_replay_blocked());
     TEST_ASSERT_EQUAL_UINT16(0U, tx.pending);
 }
 
@@ -162,7 +207,13 @@ static void add_records(bool alarm)
     }
     TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
     iec104_replay_link_established();
-    advance(15U * CLOCK_SECOND);
+    advance(REPLAY_START_TICKS);
+}
+
+static uint32_t read_first_ioa(void)
+{
+    return (uint32_t)gsm_payload[DATA_START_IDX] | ((uint32_t)gsm_payload[DATA_START_IDX + 1U] << 8U) |
+           ((uint32_t)gsm_payload[DATA_START_IDX + 2U] << 16U);
 }
 
 void setUp(void)
@@ -170,6 +221,7 @@ void setUp(void)
     static iec104_local_io_config_t local_io = IEC104_LOCAL_IO_DEFAULTS;
     nvram_get_ioa_io_IgnoreAndReturn(&local_io);
     power_board_get_snapshot_IgnoreAndReturn(false);
+    digital_input_get_all_IgnoreAndReturn(0U);
     config_apply_pending = false;
     reset_fixture();
     now = 0U;
@@ -179,11 +231,12 @@ void setUp(void)
     breaker_state.line[0].iec104.temporary_fault =
         iec104_make_ioa_3byte(100000U);
     breaker_state.line[2].iec104.trip_failed[1] =
-        iec104_make_ioa_3byte(300001U);
+        iec104_make_ioa_3byte(ALARM_IOA);
     nvram_get_breaker_rw_IgnoreAndReturn(&breaker_state);
     nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
     breaker_get_power_line_by_idx_StubWithCallback(get_line);
     breaker_get_active_powerline_count_IgnoreAndReturn(0U);
+    bsp_get_tick_StubWithCallback(get_tick);
     gsm_get_tx_state_IgnoreAndReturn(GSM_TX_READY);
     gsm_send_to_socket_StubWithCallback(submit_gsm);
     gsm_socket_get_stats_IgnoreAndReturn(NULL);
@@ -193,7 +246,7 @@ void setUp(void)
     process_start(&etimer_process, NULL);
     PT_SEM_INIT(&iec104_tx_sem, 1U);
     tx_reset();
-    iec104_init(&(iec104_io_t){.send = iec104_send}, &config);
+    init_station();
     start_link();
 }
 
@@ -201,7 +254,7 @@ void tearDown(void)
 {
     process_exit(&iec104_replay_process);
     process_exit(&iec104_replay_fallback_timer);
-    iec104_reset();
+    iec104_station_reset();
 }
 
 void test_operator_ack_replays_after_restart_and_waits_for_real_apci_ack(void)
@@ -217,41 +270,32 @@ void test_operator_ack_replays_after_restart_and_waits_for_real_apci_ack(void)
     PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
-    advance(15U * CLOCK_SECOND);
+    advance(REPLAY_START_TICKS);
     iec104_tx_process();
     TEST_ASSERT_EQUAL_UINT32(1U, gsm_submissions);
-    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[6]);
-    const m_sp_tb_1_t *point = (const m_sp_tb_1_t *)&gsm_payload[DATA_START_IDX];
-    TEST_ASSERT_EQUAL_UINT32(300007U, iec104_ioa_3byte_to_uint32(point->ioa));
-    TEST_ASSERT_EQUAL_UINT8(1U, point->siq.spi);
-    TEST_ASSERT_EQUAL_UINT8(1U, point->siq.invalid);
+    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[TYPE_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT32(300007U, read_first_ioa());
+    TEST_ASSERT_EQUAL_HEX8(SIQ_SPI_MASK | SIQ_IV_MASK, gsm_payload[DATA_START_IDX + SIQ_OFFSET]);
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
-    acknowledge(iec104_get_send_sn());
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
 }
 
-static uint8_t din_states_after_reconnect(void)
-{
-    return 0U;
-}
-
 static void check_last_din_event(bool active, const cp56time2a_t *time)
 {
     iec104_tx_process();
-    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[6]);
-    TEST_ASSERT_EQUAL_UINT8(COT_SPONTANEOUS, gsm_payload[8]);
-    const m_sp_tb_1_t *point = (const m_sp_tb_1_t *)&gsm_payload[DATA_START_IDX];
-    TEST_ASSERT_EQUAL_UINT32(IEC104_DIN_IOA_FIRST + 2U, iec104_ioa_3byte_to_uint32(point->ioa));
-    TEST_ASSERT_EQUAL_UINT8(active ? 1U : 0U, point->siq.spi);
-    TEST_ASSERT_EQUAL_MEMORY(time, &point->timestamp, sizeof(*time));
+    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[TYPE_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(COT_SPONTANEOUS, gsm_payload[COT_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT32(IEC104_DIN_IOA_FIRST + 2U, read_first_ioa());
+    TEST_ASSERT_EQUAL_UINT8(active ? 1U : 0U, gsm_payload[DATA_START_IDX + SIQ_OFFSET] & SIQ_SPI_MASK);
+    TEST_ASSERT_EQUAL_MEMORY(time, &gsm_payload[DATA_START_IDX + TIMESTAMP_OFFSET], sizeof(*time));
 }
 
 void test_offline_din_events_survive_restart_and_replay_with_current_state_after_ack(void)
 {
     close_link();
-    iec104_init(&(iec104_io_t){.send = iec104_send, .get_din_states = din_states_after_reconnect}, &config);
     const cp56time2a_t on_at = cp56time2a_make(1000U, 0U, 10U, 23U, 1U, 11U, 26U);
     const cp56time2a_t off_at = cp56time2a_make(2000U, 0U, 10U, 23U, 1U, 11U, 26U);
     iec104_report_din_change(2U, true, on_at);
@@ -263,7 +307,7 @@ void test_offline_din_events_survive_restart_and_replay_with_current_state_after
     PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
-    advance(15U * CLOCK_SECOND);
+    advance(REPLAY_START_TICKS);
     check_last_din_event(false, &off_at);
     TEST_ASSERT_EQUAL_UINT32(1U, gsm_submissions);
     close_link();
@@ -273,23 +317,23 @@ void test_offline_din_events_survive_restart_and_replay_with_current_state_after
     PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
-    advance(15U * CLOCK_SECOND);
+    advance(REPLAY_START_TICKS);
     check_last_din_event(false, &off_at);
     TEST_ASSERT_EQUAL_UINT32(1U, gsm_submissions);
-    acknowledge(iec104_get_send_sn());
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
-    advance(100U);
+    advance(STEP_TICKS);
     check_last_din_event(true, &on_at);
     TEST_ASSERT_EQUAL_UINT32(2U, gsm_submissions);
-    acknowledge(iec104_get_send_sn());
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
-    advance(100U);
+    advance(STEP_TICKS);
     iec104_tx_process();
     TEST_ASSERT_EQUAL_UINT32(3U, gsm_submissions);
-    TEST_ASSERT_EQUAL_UINT8(M_SP_NA_1, gsm_payload[6]);
-    TEST_ASSERT_EQUAL_UINT8(COT_SPONTANEOUS, gsm_payload[8]);
-    TEST_ASSERT_EQUAL_UINT8((uint8_t)IEC104_DIN_COUNT, gsm_payload[7]);
-    TEST_ASSERT_EQUAL_UINT8(0U, gsm_payload[DATA_START_IDX + 2U * sizeof(m_sp_na_1_t) + 3U]);
+    TEST_ASSERT_EQUAL_UINT8(M_SP_NA_1, gsm_payload[TYPE_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(COT_SPONTANEOUS, gsm_payload[COT_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)IEC104_DIN_COUNT, gsm_payload[COUNT_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(0U, gsm_payload[DATA_START_IDX + (2U * SP_NA_OBJECT_LEN) + SIQ_OFFSET]);
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
 }
@@ -307,18 +351,19 @@ void test_real_tx_queue_loss_keeps_records_durable_until_reconnected_ack(void)
     PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
-    advance(15U * CLOCK_SECOND);
+    advance(REPLAY_START_TICKS);
     iec104_tx_process();
     TEST_ASSERT_EQUAL_UINT32(1U, gsm_submissions);
-    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[6]);
+    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[TYPE_OFFSET]);
     TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
-    acknowledge(iec104_get_send_sn());
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
-    advance(100U);
+    advance(STEP_TICKS);
     iec104_tx_process();
     TEST_ASSERT_EQUAL_UINT32(2U, gsm_submissions);
-    TEST_ASSERT_EQUAL_UINT8(M_ME_TF_1, gsm_payload[6]);
-    const uint16_t end = iec104_get_send_sn();
+    TEST_ASSERT_EQUAL_UINT8(M_ME_TF_1, gsm_payload[TYPE_OFFSET]);
+    /* Ariza kaydi iki ASDU'dur (M_ME_TF_1 ve M_SP_TB_1); yalniz ilkini kapsayan onay kaydi tuketmez. */
+    const uint16_t end = sent_i_frame_count;
     acknowledge((uint16_t)(end - 1U));
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
     acknowledge(end);
@@ -331,9 +376,9 @@ void test_pending_reset_rejection_preserves_record_and_outstanding_ack(void)
 {
     add_records(false);
     iec104_tx_process();
-    const uint16_t record_end = iec104_get_send_sn();
-    const uint16_t ns = iec104_get_receive_sn();
-    const uint16_t nr = iec104_get_acksn();
+    const uint16_t record_end = sent_i_frame_count;
+    const uint16_t ns = received_i_frame_count;
+    const uint16_t nr = acked_count;
     const uint32_t writes_before = program_calls;
     const uint32_t erases_before = erase_calls;
     const uint32_t syncs_before = sync_calls;
@@ -343,14 +388,15 @@ void test_pending_reset_rejection_preserves_record_and_outstanding_ack(void)
         (uint8_t)(nr << 1U), (uint8_t)(nr >> 7U),
         105U, 1U, 6U, 0U, 1U, 0U, 0U, 0U, 0U, 2U
     };
-    iec104_data_received(request, sizeof(request));
-    libiec104_poll();
+    received_i_frame_count++;
+    iec104_station_receive(request, sizeof(request));
+    iec104_station_poll();
     iec104_tx_process();
-    TEST_ASSERT_EQUAL_UINT8(105U, gsm_payload[6]);
-    TEST_ASSERT_EQUAL_UINT8(0x47U, gsm_payload[8]);
+    TEST_ASSERT_EQUAL_UINT8(105U, gsm_payload[TYPE_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(0x47U, gsm_payload[COT_OFFSET]);
     TEST_ASSERT_EQUAL_UINT8(2U, gsm_payload[15]);
-    TEST_ASSERT_TRUE(iec104_is_link_active());
-    TEST_ASSERT_TRUE(iec104_event_ack_pending());
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
+    TEST_ASSERT_TRUE(iec104_station_is_replay_blocked());
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
     TEST_ASSERT_EQUAL_UINT32(writes_before, program_calls);
     TEST_ASSERT_EQUAL_UINT32(erases_before, erase_calls);
@@ -378,8 +424,8 @@ void test_partial_fault_ack_and_socket_loss_preserve_whole_record(void)
 {
     add_records(false);
     iec104_tx_process();
-    acknowledge((uint16_t)(iec104_get_send_sn() - 1U));
-    TEST_ASSERT_TRUE(iec104_event_ack_pending());
+    acknowledge((uint16_t)(sent_i_frame_count - 1U));
+    TEST_ASSERT_TRUE(iec104_station_is_replay_blocked());
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
     close_link();
     reboot_fixture();
@@ -390,22 +436,22 @@ void test_new_record_during_pending_ack_cannot_be_consumed_by_old_ack(void)
 {
     add_records(false);
     iec104_tx_process();
-    const uint16_t old_end = iec104_get_send_sn();
+    const uint16_t old_end = sent_i_frame_count;
     const iec104_alarm_record_t alarm = {.feeder = 2U, .phase = 1U,
                                          .active = 1U};
     TEST_ASSERT_TRUE(iec104_event_log_add_alarm(&alarm, NULL));
     TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
     acknowledge(old_end);
     TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
-    advance(100U);
+    advance(STEP_TICKS);
     iec104_tx_process();
-    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[6]);
-    acknowledge(iec104_get_send_sn());
+    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[TYPE_OFFSET]);
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
-    advance(100U);
+    advance(STEP_TICKS);
     iec104_tx_process();
-    TEST_ASSERT_EQUAL_UINT8(M_ME_TF_1, gsm_payload[6]);
-    acknowledge(iec104_get_send_sn());
+    TEST_ASSERT_EQUAL_UINT8(M_ME_TF_1, gsm_payload[TYPE_OFFSET]);
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
 }
 
@@ -414,7 +460,7 @@ void test_failed_ack_state_sync_replays_record_after_reboot(void)
     add_records(false);
     iec104_tx_process();
     sync_fails = true;
-    acknowledge(iec104_get_send_sn());
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
     close_link();
     reboot_fixture();
@@ -423,42 +469,40 @@ void test_failed_ack_state_sync_replays_record_after_reboot(void)
     PT_SEM_INIT(&iec104_tx_sem, 1U);
     start_link();
     iec104_replay_link_established();
-    advance(15U * CLOCK_SECOND);
+    advance(REPLAY_START_TICKS);
     iec104_tx_process();
-    acknowledge(iec104_get_send_sn());
+    acknowledge(sent_i_frame_count);
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
 }
 
+/* Ileri N(R) baglantiyi kapatir. Onay beklenen kayit soket kapanana kadar istasyonda kalir; soket reseti onu
+ * geri cagri yapmadan birakir ve kayit kalici gunlukte gonderilmemis kalir. */
 void test_invalid_future_ack_preserves_persistent_record(void)
 {
     add_records(false);
     iec104_tx_process();
-    acknowledge((uint16_t)(iec104_get_send_sn() + 1U));
-    TEST_ASSERT_FALSE(iec104_is_link_active());
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    acknowledge((uint16_t)(sent_i_frame_count + 1U));
+    TEST_ASSERT_FALSE(iec104_station_is_link_active());
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_INVALID_ACK, iec104_station_get_close_reason());
     close_link();
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
 }
 
+/* Kutuphane t1'i milisaniye saatiyle (bsp_get_tick) olcer; onaysiz cerceve t1 sonunda baglantiyi kapatir. */
 void test_existing_t1_timeout_preserves_unacknowledged_record(void)
 {
     add_records(false);
     iec104_tx_process();
-    for (uint8_t second = 0U; 46U > second; second++)
-    {
-        iec104_tick();
-    }
-    libiec104_poll();
-    TEST_ASSERT_FALSE(iec104_is_link_active());
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    now += ((clock_time_t)config.t1_max + 1U) * CLOCK_SECOND;
+    iec104_station_poll();
+    TEST_ASSERT_FALSE(iec104_station_is_link_active());
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_ACK_TIMEOUT, iec104_station_get_close_reason());
     close_link();
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
 }
-
-
 
 void test_runtime_config_waits_for_close_without_losing_unacknowledged_records(void)
 {
@@ -467,87 +511,117 @@ void test_runtime_config_waits_for_close_without_losing_unacknowledged_records(v
     TEST_ASSERT_TRUE(0U < tx.pending);
     const uint16_t pending = tx.pending;
     const uint16_t unsent = iec104_event_log_get_unsent_count();
-    const uint16_t send_sn_before = iec104_get_send_sn();
     config.t3_max = 120U;
     nvram_get_iec104_config_IgnoreAndReturn(&config);
     gsm_get_socket_state_ExpectAndReturn(IEC104_LISTENER_SOCKET,
         SOCKET_CONNECTED);
     iec104_application_event_handler_StopIgnore();
     iec104_process_config_changed();
-    TEST_ASSERT_TRUE(iec104_is_link_active());
-    TEST_ASSERT_EQUAL_UINT16(60U, iec104_get_t3_timeout());
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
+    TEST_ASSERT_EQUAL_UINT16(60U, iec104_station_get_t3_timeout());
     TEST_ASSERT_EQUAL_UINT16(pending, tx.pending);
-    TEST_ASSERT_EQUAL_UINT16(send_sn_before, iec104_get_send_sn());
     TEST_ASSERT_EQUAL_UINT16(unsent, iec104_event_log_get_unsent_count());
     iec104_process_apply_pending_config();
-    TEST_ASSERT_EQUAL_UINT16(60U, iec104_get_t3_timeout());
+    TEST_ASSERT_EQUAL_UINT16(60U, iec104_station_get_t3_timeout());
     TEST_ASSERT_TRUE(config_apply_pending);
     iec104_application_event_handler_Ignore();
     iec104_process_socket_closed_cb();
-    TEST_ASSERT_EQUAL_UINT16(120U, iec104_get_t3_timeout());
+    TEST_ASSERT_EQUAL_UINT16(120U, iec104_station_get_t3_timeout());
     TEST_ASSERT_FALSE(config_apply_pending);
     TEST_ASSERT_EQUAL_UINT16(0U, tx.pending);
     TEST_ASSERT_EQUAL_UINT16(unsent, iec104_event_log_get_unsent_count());
     start_link();
-    TEST_ASSERT_TRUE(iec104_is_link_active());
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
 }
 
 void test_runtime_config_without_connected_master_prepares_new_listener(void)
 {
-    iec104_reset();
+    iec104_station_reset();
     config.t3_max = 65525U;
     nvram_get_iec104_config_IgnoreAndReturn(&config);
     gsm_get_socket_state_ExpectAndReturn(IEC104_LISTENER_SOCKET,
         SOCKET_LISTENING);
     iec104_application_event_handler_StopIgnore();
-    iec104_application_event_handler_Expect(IEC104_EVT_REQUEST_SOCKET_CLOSE);
+    iec104_application_event_handler_Expect(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE);
     iec104_process_config_changed();
     iec104_process_apply_pending_config();
-    TEST_ASSERT_EQUAL_UINT16(65525U, iec104_get_t3_timeout());
+    TEST_ASSERT_EQUAL_UINT16(65525U, iec104_station_get_t3_timeout());
     TEST_ASSERT_FALSE(config_apply_pending);
 }
 
+/* k=1: ariza kaydinin ikinci ASDU'su pencere acilana kadar bekler; kayit yarim "gonderildi" sayilmaz. */
 void test_window_one_persists_record_until_second_frame_ack(void)
 {
     close_link();
     config.k_max = 1U;
-    iec104_init(&(iec104_io_t){.send = iec104_send}, &config);
+    init_station();
     start_link();
     add_records(false);
     iec104_tx_process();
-    TEST_ASSERT_EQUAL_UINT8(M_ME_TF_1, gsm_payload[6]);
+    TEST_ASSERT_EQUAL_UINT8(M_ME_TF_1, gsm_payload[TYPE_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT16(2U, sent_i_frame_count);    /* M_EI_NA_1 ve M_ME_TF_1. */
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
-    acknowledge(iec104_get_send_sn());
+    acknowledge(sent_i_frame_count);
     iec104_tx_process();
-    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[6]);
+    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[TYPE_OFFSET]);
+    /* Ikinci ASDU hatta; onay gelmeden sonraki poll kaydi tuketmemelidir. */
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
-    TEST_ASSERT_TRUE(iec104_event_ack_pending());
-    acknowledge(iec104_get_send_sn());
+    TEST_ASSERT_TRUE(iec104_station_is_replay_blocked());
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
 }
 
+/* Istasyonun gonderemeyecegi kayit (fider araligi disinda) atlanir; arkasindaki gecerli kayit gider ve yalniz
+ * kendi onayiyla tuketilir. */
+void test_invalid_record_is_skipped_and_older_record_is_sent(void)
+{
+    const iec104_alarm_record_t alarm = {.active = 1U, .feeder = 2U, .phase = 1U};
+    TEST_ASSERT_TRUE(iec104_event_log_add_alarm(&alarm, NULL));
+    fault_log_t fault = {.fault_duration_ms = 12345U};
+    fault.info.feeder = MAX_POWER_LINE_COUNT;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&fault, NULL));
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+    TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
 
+    iec104_replay_link_established();
+    advance(REPLAY_START_TICKS);
+    advance(STEP_TICKS);
+    iec104_tx_process();
+
+    TEST_ASSERT_EQUAL_UINT32(1U, gsm_submissions);
+    TEST_ASSERT_EQUAL_UINT16(2U, sent_i_frame_count);    /* M_EI_NA_1 ve alarm. */
+    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[TYPE_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT32(ALARM_IOA, read_first_ioa());
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    acknowledge(sent_i_frame_count);
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+}
 
 void test_protocol_timeout_reason_reaches_disconnect_log_before_reset(void)
 {
     iec104_elog_disconnected_StopIgnore();
     for (size_t tick = 0U; tick < config.t3_max + 2U; tick++)
     {
-        iec104_tick();
-        libiec104_poll();
+        now += CLOCK_SECOND;
+        iec104_station_tick();
+        iec104_station_poll();
     }
     for (size_t tick = 0U; tick < config.t1_max; tick++)
     {
-        iec104_tick();
-        libiec104_poll();
+        now += CLOCK_SECOND;
+        iec104_station_tick();
+        iec104_station_poll();
     }
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_TESTFR_TIMEOUT, iec104_get_close_reason());
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_TESTFR_TIMEOUT, iec104_station_get_close_reason());
     iec104_elog_disconnected_Expect(IEC104_ELOG_DISC_TESTFR_TIMEOUT);
     iec104_process_socket_closed_cb();
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_NONE, iec104_get_close_reason());
-    /* A later transport failure must not inherit the old protocol cause. */
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_NONE, iec104_station_get_close_reason());
+    /* Sonraki tasiyici kopusu eski protokol nedenini devralmamalidir. */
     iec104_elog_disconnected_Expect(IEC104_ELOG_DISC_UNKNOWN);
     iec104_process_socket_closed_cb();
 }
@@ -557,7 +631,7 @@ void test_protocol_reason_takes_priority_over_generic_gsm_close(void)
     iec104_elog_disconnected_StopIgnore();
     const gsm_socket_stats_t stats = {.last_disconnect_reason = SOCK_DISC_MANUAL};
     acknowledge(2U);
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_INVALID_ACK, iec104_get_close_reason());
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_INVALID_ACK, iec104_station_get_close_reason());
     iec104_elog_disconnected_Expect(IEC104_ELOG_DISC_INVALID_ACK);
     iec104_process_socket_closed_cb();
     gsm_socket_get_stats_StopIgnore();

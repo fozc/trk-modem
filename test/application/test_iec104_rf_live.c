@@ -28,7 +28,7 @@
 #include <string.h>
 
 TEST_SOURCE_FILE("rf.c")
-TEST_SOURCE_FILE("iec104_1.c")
+TEST_SOURCE_FILE("iec104.c")
 TEST_SOURCE_FILE("iec104_session.c")
 TEST_SOURCE_FILE("iec104_frame.c")
 TEST_SOURCE_FILE("iec104_asdu_builder.c")
@@ -164,12 +164,12 @@ static const uint8_t *interrogate(uint8_t qoi, uint8_t type_id, uint32_t first_i
         0x00U, 0x00U, 0x00U, qoi
     };
 
-    iec104_reset();
-    iec104_data_received(startdt_act, (uint16_t)sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_reset();
+    iec104_station_receive(startdt_act, (uint16_t)sizeof(startdt_act));
+    iec104_station_poll();
     transport.frame_count = 0U;
-    iec104_data_received(interrogation, (uint16_t)sizeof(interrogation));
-    libiec104_poll();
+    iec104_station_receive(interrogation, (uint16_t)sizeof(interrogation));
+    iec104_station_poll();
 
     for (size_t i = 0U; i < transport.frame_count; i++)
     {
@@ -240,7 +240,7 @@ void setUp(void)
         .originator_address  = 1U,
         .common_address      = STATION_ADDRESS
     };
-    const iec104_io_t io = { .send = send_frame };
+    const iec104_station_io_t io = { .send = send_frame };
 
     mock_platform_reset();
     mock_platform_set_tick(START_TICK_MS);
@@ -256,7 +256,7 @@ void setUp(void)
     rf_inventory_get_binding_StubWithCallback(binding);
 
     use_line_0();
-    iec104_init(&io, &config);
+    iec104_station_init(&io, &config);
 }
 
 void tearDown(void)

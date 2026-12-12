@@ -166,7 +166,7 @@ sonrası durumunu koruma seçeneği Cihaz yönetimi sayfasında ayrı Röleler k
 
 **Örnek:** `disconnected (local: TESTFR_CON T1 timeout)`.
 
-**Doğrulama:** `test_iec104_protocol_scenario` gerçek protokol girişlerini;
+**Doğrulama:** `test_iec104_station` istasyonun kapanış nedenlerini ve eşlemesini;
 `test_iec104_ack_delivery_scenario` gerçek process/soket kapanışını;
 `test_iec104_elog` kayıt içeriğini, metin çözümünü, 0/4999/5000 ms sınırlarını,
 tick sayacı sarmasını ve yazma hata yolunu sınar. Son testte Flash log servisi mock'tur;
@@ -407,7 +407,7 @@ Modbus yollarında korunmasını doğrulamak.
 **Kullanım yeri:** `test/` içinde aşağıdaki Ceedling komutu çalıştırılmalıdır:
 
 ```text
-ruby -S ceedling "test:pattern[(rf_events|rf_alarm_log|elog_uart_recovery|iec104_rf_live|modbus_map|iec104_protocol_scenario)]"
+ruby -S ceedling "test:pattern[(rf_events|rf_alarm_log|elog_uart_recovery|iec104_rf_live|modbus_map|iec104_station)]"
 ```
 
 Mevcut `trip_failed` alanları kullanılmalıdır. İlk mantıksal fider satırının
@@ -458,7 +458,7 @@ Host testleri fiziksel RF gecikmesi veya Flash enerji kesintisi ölçümü deği
 **Kullanım yeri:** `test/` içinde aşağıdaki merkezi Ceedling komutu çalıştırılmalıdır:
 
 ```text
-ruby -S ceedling "test:pattern[(rf_events|rf_error_retry_scenario|iec104_event_log|iec104_protocol_scenario|iec104_ack_delivery_scenario|http_rf_group_routes|json_config_bounds|elog_uart_recovery)]"
+ruby -S ceedling "test:pattern[(rf_events|rf_error_retry_scenario|iec104_event_log|iec104_station|iec104_ack_delivery_scenario|http_rf_group_routes|json_config_bounds|elog_uart_recovery)]"
 ```
 
 Web ekranı ve gerçek HTTP handler kontrolleri depo kökünden çalıştırılmalıdır:
@@ -626,59 +626,18 @@ Host testleri fiziksel SPI hata algılama kapsamını genişletmiş sayılmamal�
 
 ## Mevcut IEC104 protokol regresyonları
 
-**Amaç:** Application/libiec104 üretim girişinden komut yan etkilerini,
-K/TX doluluğunda yanıtın korunmasını ve paket başına T1 süresini sınamak.
+**Amaç:** Firmware'in kullandığı IEC104 yığınını (`iec104/` kütüphanesi ve
+`iec104_station/` ürün katmanı) host üzerinde sınamak.
 
-**Kullanım yeri:** test/ içinde ceedling test:pattern[iec104].
-Test/P-N işaretli saat/reset/GI, tam-frame golden yanıtlar, kısmi ACK,
-timestamp slotlarının yeniden kullanımı, STOPDT sırasında TESTFR,
-başlangıç bildirimi retry ve bozuk akışın kapanması doğrulanmalıdır.
-Eski stack için geriye giden ACK, STOPPED S-frame reddi ve yerel TX'in T3'ü
-ertelememesi de sınanmalıdır. T1 sınırında gelen ACK kalıcı kaydı teslim edildi
-saymamalı; geç TESTFR_CON süresi dolmuş oturumu kurtarmamalıdır. Timeout,
-paket işlenmeden önce ve tam T1 sınırında uygulanmalıdır.
-Type 107 (C_TS_TA_1) test komutunda TSC/CP56 aynen ACT_CON ile dönmelidir;
-RTC ve reset yan etkisi olmamalıdır. Tam frame golden vektör, CA/COT/IOA,
-VSQ/uzunluk, K=1 ve TX reddi testleri mevcut protocol_scenario içindedir.
+**Kullanım yeri:** `test/` içinde `ruby -S ceedling "test:pattern[iec104]"`.
+Kütüphane testleri `iec104/test_iec104*.c` (oturum, çerçeve, ASDU, alım ve
+komut) dosyalarındadır; ürün verisi, komutlar ve kalıcı kayıt teslimi
+`iec104/test_iec104_station.c` içinde sınanır.
 
-`test_iec104_fuzz_scenario`, sabit tohumlu (seed) rastgele akışları parça parça
-`iec104_data_received()` girişine verir. Her gönderilen frame 0x68 ile başlamalı,
-uzunluk alanı tutmalı ve N(S) atlamamalıdır. Kapanan oturum `iec104_reset()`
-sonrası STARTDT ve GI ile yeniden kullanılabilmelidir. K=1/W=1 ve 1281 baytlık
-taşma girdisi ayrıca sınanır. Hata veren akış numarası `failed_stream`
-değişkeninde görülür; aynı tohumla tekrar üretilebilir.
-
-## Eski IEC104 stack'inin bağımsız master ile birlikte çalışması
-
-**Amaç:** Üretimdeki `Application/libiec104/iec104.c` kodunu gerçek TCP
-üzerinden c104 (lib60870) master'ı ve ham soket istemcisiyle sınamak.
-
-**Kullanım yeri:** Repo kökünde `make -C test/integration/iec104_legacy run`
-veya `ruby test/run_all.rb all`. Python ve c104 için
-`test/system/iec104_master/.venv` kullanılır; derleyici
-`IEC104_LEGACY_CC`, yoksa `CC`, yoksa `gcc` ile seçilir ve Python ile aynı
-mimaride (64 bit) olmalıdır.
-
-Paket, üretim kaynaklarını `test/support_sources/iec104_legacy_fixture.c` ile
-paylaşılan kütüphane olarak derler. Fixture, `iec104_process.c` döngüsünü
-taklit eder: 100 ms'de `libiec104_poll()`, 1 s'de `iec104_tick()`, kapanışta
-`iec104_reset()`. Sanal saat ileri alınarak T1/T3 süreleri beklemeden sınanır.
-
-**Kapsam:** STARTDT ve başlatma bitişi, istasyon/grup GI kümeleri ve değerleri,
-saat senkronu, test komutu, röle SBO, DIN olayı ve onayı, K=1/W=1, T3 TESTFR,
-T1 kapanışı, olumsuz onaylar, parçalı/birleşik frame, sıra hatası, ileri ACK,
-STARTDT öncesi I-frame, STOPDT'nin bekleyen ACK'i beklemesi, yeniden bağlantı ve
-reset süreci (QRP=1/2).
-
-**Röle komutu:** C_SC_NA_1 select yalnız ACT_CON ile, kabul edilen execute
-ACT_CON ve ardından ACT_TERM (COT 10) ile yanıtlanmalıdır. Reddedilen komutta
-ACT_TERM gönderilmemelidir. K penceresi doluysa ACT_TERM, ACT_CON'dan sonra
-gönderilir.
-
-Host koşusu fiziksel GSM zamanlamasını kanıtlamaz; cihaz kabulü aşağıdaki
-master süitiyle yapılmalıdır.
-
-Python SCADA ve cihaz koşusu
+Eski motor (`Application/libiec104/iec104.c`) firmware'den kaldırıldı. Onu
+sınayan `test_iec104_protocol_scenario.c`, `test_iec104_fuzz_scenario.c`,
+`iec104_legacy_fixture` ve `test/integration/iec104_legacy` paketi de
+kaldırıldı. Python SCADA ve cihaz koşusu
 [master süitinin kullanımına](system/iec104_master/README.md) göre yapılmalıdır.
 
 ## Bağımsız IEC104 kütüphanesi
@@ -1734,7 +1693,6 @@ yapılır.
 | [gsm/test_gsm_wtd_liveness_scenario.c](gsm/test_gsm_wtd_liveness_scenario.c) | 4 | Geçti |
 | [gsm/test_ring_buff.c](gsm/test_ring_buff.c) | 16 | Geçti |
 | [iec104/test_cp56time2a.c](iec104/test_cp56time2a.c) | 14 | Geçti |
-| [iec104/test_iec104_protocol_scenario.c](iec104/test_iec104_protocol_scenario.c) | 59 | Geçti |
 | [iec104/test_iec104_util.c](iec104/test_iec104_util.c) | 5 | Geçti |
 | [libs/test_bms_full_map.c](libs/test_bms_full_map.c) | 8 | Geçti |
 | [libs/test_bms_reader_scenario.c](libs/test_bms_reader_scenario.c) | 11 | Geçti |
@@ -1885,8 +1843,10 @@ kanıtlamaz. Bu sınırlar ve ertelenen işler
 **Amaç:** SCADA tarafından gelen baytların doğru işlenmesini ve cihazın
 ürettiği APDU (uygulama protokol veri birimi) yanıtlarını doğrular.
 
-**Kullanım yeri:** Senaryolar `iec104/test_iec104_protocol_scenario.c`
-dosyasındadır. Her senaryo bağımsız başlangıç durumuyla çalışır.
+**Kullanım yeri:** Aşağıdaki tablo eski motorun
+`test_iec104_protocol_scenario.c` dosyasına aitti; dosya eski motorla birlikte
+kaldırıldı. Yeni yığında bu alanlar `iec104/test_iec104*.c` kütüphane
+testlerinde ve `iec104/test_iec104_station.c` içinde sınanır.
 
 | Alan | Kontrol edilen durumlar |
 |---|---|
@@ -1912,15 +1872,19 @@ sınırlarını (Type 1/13/30/34/36/45) ve sonraki Type 36 nesnesinin
 QOI 23/24 arıza sorgularını artık yeni kütüphane yürütür; ürün süreçleri
 ve onları sınayan `test_iec104_fault_query_scenario.c` kaldırılmıştır.
 Sorgu sırası, eşzamanlı sorgu reddi ve STOPDT sonrası devam
-`iec104/test_iec104_1_command.c` içinde, arıza verisi
+`iec104/test_iec104_command.c` içinde, arıza verisi
 `iec104/test_iec104_station.c` içinde sınanır.
 `iec104/test_iec104_replay_after_group_query.c` gerçek replay sürecini,
 kalıcı olay günlüğünü ve `iec104_process.c` dosyasını yeni yığınla birlikte
 çalıştırır; K=1 ile süren sorgu boyunca replay'in bırakmadığını ve bekleyen
 kaydı sorgudan sonra gönderdiğini doğrular.
-ACK/delivery paketi K=1 altında arıza kaydını iki frame ile gönderir;
-yalnız ikinci frame onaylandıktan sonra kalıcı unsent sayısının düştüğünü
-ve yeniden başlangıçta bu durumun korunduğunu doğrular. Taşıma ikinci
+`iec104/test_iec104_ack_delivery_scenario.c` gerçek istasyonu, yeni
+kütüphaneyi, replay sürecini, kalıcı olay günlüğünü ve `iec104_process.c`
+TX yuvalarını birlikte çalıştırır. Kayıt yalnız son frame'ini kapsayan
+SCADA onayından sonra gönderildi sayılır; kısmi onay, onaysız kopuş, t1 ve
+geçersiz N(R) kaydı gönderilmemiş bırakır. K=1 altında arıza kaydının ikinci
+frame'i pencere açılınca gider ve kalıcı unsent sayısı yalnız onun onayıyla
+düşer. Geçersiz kayıt atlanır, arkasındaki kayıt gider. Taşıma ikinci
 frame'i reddettiğinde ilk frame tekrarlanmamalı; çağıranın kayıt tamponu
 değişse de saklanan ikinci frame korunmalıdır.
 Akü uyarısı testleri PowerBoard alarm kümesini, geçersiz kaynağın IV
@@ -1931,39 +1895,40 @@ bu kontroller Type 34 desteğini etkinleştirmez.
 #### Tam frame golden vektörleri
 
 **Amaç:** `iec104/test_iec104_golden_vectors.c` içindeki sabit byte
-dizileriyle gerçek üretim girişlerinin tüm APDU yanıtını karşılaştırmak.
-Beklenen diziler üretim serializer'ı veya packed C yapılarıyla
-üretilmemelidir. Uzunluk ve her byte, `0x68` başlangıcından son nesnenin
-son byte'ına kadar karşılaştırılır. Mevcut platform fake'i yalnız RTC,
-veri kaynağı ve taşıma sınırında kullanılır.
+dizileriyle gerçek istasyon ve yeni kütüphane girişlerinin tüm APDU
+yanıtını karşılaştırmak. Beklenen diziler üretim serializer'ı veya packed
+C yapılarıyla üretilmemelidir. Uzunluk ve her byte, `0x68` başlangıcından
+son nesnenin son byte'ına kadar karşılaştırılır. Platform fake'i RTC ve hat
+ayarı, CMock taklitleri RF, güç kartı, röle ve dijital giriş sınırında
+kullanılır.
 
 | Type / yol | Tam frame kapsamı |
 |---|---|
-| 1 / 13 | GI20 içinde üç nesneli durum ve float frame'leri; ACT_CON/veri/ACT_TERM dizisinin tamamı |
-| 30 | Tek nesneli spontane, üç nesneli GI22 ve iki nesneli arıza replay frame'i |
-| 31 | Mevcut tek nesneli double-point göndericisi |
-| 36 | Tek nesneli spontane, üç nesneli GI21, iki nesneli arıza replay; float işareti, kesir, kalite ve zaman |
+| 1 / 13 | GI20 içinde üç nesneli akım ve durum frame'leri, açma başarısız ve DIN kümeleri; ACT_CON/veri/ACT_TERM dizisinin tamamı |
+| 30 | Üç nesneli GI22 ve iki nesneli arıza kaydı frame'i |
+| 36 | Üç nesneli GI21 ve iki nesneli arıza kaydı; float işareti, kesir, kalite ve zaman |
 | 70 / 100 | Başlangıç bildirimi ve GI20/21/22 onay/bitiş frame'leri |
 | 103 / 105 | Saat ve reset komutlarının olumlu/olumsuz yanıtları; yanlış CA/COT; RTC ve reboot olayı yan etkileri |
-| 45 / 46 | Desteklenmeyen komutların tam negatif yanıtları; handler etkinleştirilmez |
-| APCI / TCP | I/S/U kontrol alanları, 15-bit sıra sarma, aynı TCP verisindeki iki komut ve saat komutunun bütün bölünme noktaları |
+| 45 / 46 | Röle olmayan IOA'ya C_SC_NA_1 için COT 47, desteklenmeyen C_DC_NA_1 için COT 44 |
+| APCI / TCP | U kontrol alanları, aynı TCP verisindeki iki komut ve saat komutunun bütün bölünme noktaları |
 
-Type 1/13 için aktif üretim yolu üç fazı birlikte gönderir. Type 31
-göndericisi tek nesnelidir. Sırf test için yeni tekli/çoklu gönderim API'si
-eklenmez; mevcut girişler sınanır. Golden vektörler sıfır olmayan CA/OA ve
-üç byte IOA, `1.0`, `-2.5`, `0.15625` float değerleri, IV/NT/SB/BL/OV
-kaliteleri ve SU içeren CP56Time2a ile alan/byte yer değiştirmelerini yakalar.
+Eski motorun iç API'sini çağıran vektörler kaldırıldı: S-frame göndericisi,
+tek nesneli Type 30/31/36 spontane göndericileri ve 15-bit sıra sarması
+(sıra sayaçlarının ayarı). Yeni yığında sıra sarması kütüphanenin oturum
+testlerinde sınanır.
 
-Başarılı gönderimlerin tamamında başlangıç baytı, en küçük çerçeve boyutu ve
-uzunluk alanının gerçek bayt sayısıyla eşleşmesi kontrol edilir. İlgili
-senaryolarda yanıtın sıra numarası, COT, P/N (olumlu/olumsuz onay), adres,
-veri alanları ve sayaçların son değeri de kontrol edilir.
+Eski vektörlerdeki OV/BL/SB kaliteleri ve 0x81 akü SIQ'su eski motorun test
+geri çağrısından geliyordu. İstasyon kaliteyi RF ve güç kartı verisinden
+türetir; bu baytlar vektörün yanında "GIRDI MODELI" notuyla güncellendi.
+Golden vektörler sıfır olmayan CA/OA ve üç byte IOA, `1.0`, `-2.5`,
+`0.15625` float değerleri, IV/NT kaliteleri ve SU içeren CP56Time2a ile
+alan/byte yer değiştirmelerini yakalar.
 
 Protokol ve golden paketleri `test/` dizininden şu komutlarla
 çalıştırılmalıdır:
 
 ```text
-ceedling test:test_iec104_protocol_scenario
+ceedling test:test_iec104_ack_delivery_scenario
 ceedling test:test_iec104_replay_after_group_query
 ceedling test:test_iec104_golden_vectors
 ```

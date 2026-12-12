@@ -7,7 +7,8 @@
  */
 #include "nvram.h"
 #include "iec104_config.h"
-#include "iec104.h"
+#include "iec104_util.h"
+#include "iec104_data_types.h"
 #include <stdio.h>
 #include <string.h>
 #include "crc32.h"

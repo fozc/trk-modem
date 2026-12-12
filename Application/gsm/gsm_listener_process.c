@@ -16,7 +16,7 @@
 #include "bsp.h"
 #include "modem_config.h"
 #include "iec104_process.h"
-#include "iec104.h"
+#include "iec104_station.h"
 #include "iec104_config.h"
 #include "web_server.h"
 #include "led_driver.h"
@@ -727,7 +727,7 @@ static void handle_close_socket(const gsm_listener_cfg_t *p_cfg,
 
 static uint16_t get_iec104_idle_timeout(void)
 {
-    return (uint16_t)((uint32_t)iec104_get_t3_timeout() +
+    return (uint16_t)((uint32_t)iec104_station_get_t3_timeout() +
         IEC104_MODEM_IDLE_MARGIN_SECONDS);
 }
 

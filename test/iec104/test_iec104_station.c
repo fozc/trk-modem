@@ -25,7 +25,7 @@
 #include <stdint.h>
 #include <string.h>
 
-TEST_SOURCE_FILE("iec104_1.c")
+TEST_SOURCE_FILE("iec104.c")
 TEST_SOURCE_FILE("iec104_session.c")
 TEST_SOURCE_FILE("iec104_frame.c")
 TEST_SOURCE_FILE("iec104_asdu_builder.c")
@@ -61,7 +61,7 @@ typedef struct
 
 typedef struct
 {
-    iec104_event_t  events[MAX_EVENTS];
+    iec104_station_event_t  events[MAX_EVENTS];
     size_t          event_count;
     size_t          frames_at_link_event;   /* LINK_ACTIVATED aninda gonderilmis cerceve sayisi. */
     uint32_t        call_count;             /* relay_set() cagri sayisi. */
@@ -108,11 +108,11 @@ static int send_frame(const uint8_t *data, uint16_t length)
     return 0;
 }
 
-static void on_event(iec104_event_t event)
+static void on_event(iec104_station_event_t event)
 {
     TEST_ASSERT_LESS_THAN_UINT(MAX_EVENTS, product.event_count);
     product.events[product.event_count] = event;
-    if (event == IEC104_EVT_LINK_ACTIVATED) {
+    if (event == IEC104_STATION_EVT_LINK_ACTIVATED) {
         product.frames_at_link_event = transport.frame_count;
     }
     product.event_count++;
@@ -176,7 +176,7 @@ static void set_battery_alarms(uint32_t active_alarms)
     };
 }
 
-static size_t count_events(iec104_event_t event)
+static size_t count_events(iec104_station_event_t event)
 {
     size_t count = 0U;
 
@@ -208,12 +208,12 @@ static iec104_config_t make_config(void)
 
 static void init_station(const iec104_config_t *config)
 {
-    const iec104_io_t io = {
+    const iec104_station_io_t io = {
         .send     = send_frame,
         .on_event = on_event
     };
 
-    iec104_init(&io, config);
+    iec104_station_init(&io, config);
 }
 
 /* Batarya IOA'si tanimli istasyon; guc karti ozeti gecerli ve verilen alarmlari tasiyor. */
@@ -228,7 +228,7 @@ static void init_station_with_battery(uint32_t active_alarms)
 
 static void receive(const uint8_t *data, size_t length)
 {
-    iec104_data_received(data, (uint16_t)length);
+    iec104_station_receive(data, (uint16_t)length);
 }
 
 /* I cercevesi: verilen N(S), N(R)=0, CA=1, COT=6 ve verilen tip, IOA ve son bayt. */
@@ -264,7 +264,7 @@ static void acknowledge(uint16_t receive_sequence)
     };
 
     receive(s_frame, sizeof(s_frame));
-    libiec104_poll();
+    iec104_station_poll();
 }
 
 /* Veri aktarimini baslatir: STARTDT_ACT alinir, STARTDT_CON ve M_EI gonderilir, kayitlar temizlenir. M_EI
@@ -272,7 +272,7 @@ static void acknowledge(uint16_t receive_sequence)
 static void start_transfer(void)
 {
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[0], sizeof(startdt_con));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
@@ -304,7 +304,7 @@ void tearDown(void)
 /**
  * @brief GSM'den bolunmus gelen execute yalniz poll icinde islenir; role bir kez surulur.
  * On kosul: SBO kapali, aktarim basladi.
- * Yontem:   C_SC_NA_1 execute (IOA=10002, deger 1) iki iec104_data_received cagrisiyla verilir, sonra poll.
+ * Yontem:   C_SC_NA_1 execute (IOA=10002, deger 1) iki iec104_station_receive cagrisiyla verilir, sonra poll.
  * Beklenen: poll oncesi role cagrisi ve TX kaydi sifir; poll sonrasi role kanal 0 acik bir kez,
  *           TX'te sirasiyla ACT_CON (COT 7) ve ACT_TERM (COT 10).
  * Kaynak:   Eski iec104.c: iec104_data_received yalniz tamponlar, libiec104_poll isler.
@@ -321,7 +321,7 @@ void test_split_execute_is_processed_only_in_poll(void)
     TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT32(1U, product.call_count);
     TEST_ASSERT_EQUAL(RELAY_CH_1, product.channel);
@@ -329,7 +329,7 @@ void test_split_execute_is_processed_only_in_poll(void)
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     assert_i_frame(0U, 1U, 1U, 45U, 0x07U);
     assert_i_frame(1U, 2U, 1U, 45U, 0x0AU);
-    TEST_ASSERT_TRUE(iec104_is_link_active());
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
 }
 
 /**
@@ -349,7 +349,7 @@ void test_second_relay_drives_channel_2_and_reports_failure(void)
     product.is_relay_failing = true;
     make_i_frame(command, 0U, 45U, RELAY_2_IOA, 0x00U);
     receive(command, sizeof(command));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT32(1U, product.call_count);
     TEST_ASSERT_EQUAL(RELAY_CH_2, product.channel);
@@ -361,7 +361,7 @@ void test_second_relay_drives_channel_2_and_reports_failure(void)
     transport.frame_count    = 0U;
     make_i_frame(command, 1U, 45U, RELAY_2_IOA, 0x00U);
     receive(command, sizeof(command));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT32(2U, product.call_count);
     TEST_ASSERT_EQUAL(RELAY_CH_2, product.channel);
@@ -381,26 +381,26 @@ void test_link_activated_once_per_started_transition(void)
 {
     start_transfer();
     acknowledge(1U);
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_LINK_ACTIVATED));
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_LINK_ACTIVATED));
 
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_LINK_ACTIVATED));
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_LINK_ACTIVATED));
 
     receive(stopdt_act, sizeof(stopdt_act));
-    libiec104_poll();
-    TEST_ASSERT_FALSE(iec104_is_link_active());
+    iec104_station_poll();
+    TEST_ASSERT_FALSE(iec104_station_is_link_active());
 
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
-    TEST_ASSERT_EQUAL_UINT(2U, count_events(IEC104_EVT_LINK_ACTIVATED));
-    TEST_ASSERT_TRUE(iec104_is_link_active());
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(2U, count_events(IEC104_STATION_EVT_LINK_ACTIVATED));
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
 }
 
 /**
  * @brief Giris tamponu tasarsa baglanti RX_OVERFLOW ile bir kez kapatilir; soket reseti nedeni temizler.
  * On kosul: Oturum henuz acilmadi.
- * Yontem:   Poll cagirmadan 1280 bayti asan veri ver; poll; sonra iec104_reset.
+ * Yontem:   Poll cagirmadan 1280 bayti asan veri ver; poll; sonra iec104_station_reset.
  * Beklenen: REQUEST_SOCKET_CLOSE bir kez; neden RX_OVERFLOW; oturum acilmaz, TX bos; reset sonrasi neden NONE.
  * Kaynak:   Eski iec104_data_received() IEC104_RX_BUFFER_SIZE denetimi.
  */
@@ -413,21 +413,21 @@ void test_rx_overflow_requests_close_once_and_keeps_reason(void)
         receive(chunk, sizeof(chunk));
     }
 
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REQUEST_SOCKET_CLOSE));
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_RX_OVERFLOW, iec104_get_close_reason());
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE));
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_RX_OVERFLOW, iec104_station_get_close_reason());
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
-    iec104_reset();
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_NONE, iec104_get_close_reason());
+    iec104_station_reset();
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_NONE, iec104_station_get_close_reason());
 }
 
 /**
  * @brief Protokol kapanisindan sonra soket reseti gelmeden yeni veri oturumu yeniden acmaz.
  * On kosul: Aktarim basladi.
- * Yontem:   Hatali baslangic baytli cerceve; ardindan STARTDT_ACT ve poll; sonra iec104_reset ve STARTDT_ACT.
+ * Yontem:   Hatali baslangic baytli cerceve; ardindan STARTDT_ACT ve poll; sonra iec104_station_reset ve STARTDT_ACT.
  * Beklenen: Kapanis istegi bir kez, neden INVALID_FRAME; resetten once STARTDT_CON gitmez;
  *           resetten sonra yeni oturum acilir ve STARTDT_CON gider.
  * Kaynak:   Eski close_protocol_session(): ilk neden soket kapanana kadar korunur.
@@ -438,19 +438,19 @@ void test_protocol_close_does_not_reopen_before_socket_reset(void)
 
     start_transfer();
     receive(invalid_frame, sizeof(invalid_frame));
-    libiec104_poll();
+    iec104_station_poll();
 
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REQUEST_SOCKET_CLOSE));
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_INVALID_FRAME, iec104_get_close_reason());
-    TEST_ASSERT_FALSE(iec104_is_link_active());
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE));
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_INVALID_FRAME, iec104_station_get_close_reason());
+    TEST_ASSERT_FALSE(iec104_station_is_link_active());
 
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REQUEST_SOCKET_CLOSE));
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_INVALID_FRAME, iec104_get_close_reason());
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE));
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_INVALID_FRAME, iec104_station_get_close_reason());
 
-    iec104_reset();
+    iec104_station_reset();
     start_transfer();
 }
 
@@ -458,7 +458,7 @@ void test_protocol_close_does_not_reopen_before_socket_reset(void)
  * @brief Onaylanmayan I cercevesinde t1 dolunca neden ACK_TIMEOUT olarak eslenir.
  * On kosul: Execute yanitlari (ACT_CON, ACT_TERM) gonderildi, SCADA onaylamiyor.
  * Yontem:   Saati t1 kadar ilerlet, poll.
- * Beklenen: Kapanis istegi bir kez; neden IEC104_CLOSE_ACK_TIMEOUT.
+ * Beklenen: Kapanis istegi bir kez; neden IEC104_STATION_CLOSE_ACK_TIMEOUT.
  * Kaynak:   Eski iec104_close_reason_t; yeni oturum nedenleri acik switch ile eslenir.
  */
 void test_t1_timeout_is_mapped_to_legacy_close_reason(void)
@@ -468,14 +468,14 @@ void test_t1_timeout_is_mapped_to_legacy_close_reason(void)
     start_transfer();
     make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);
     receive(command, sizeof(command));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
 
     mock_platform_set_tick(1000U + (T1_SECONDS * 1000U));
-    libiec104_poll();
+    iec104_station_poll();
 
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REQUEST_SOCKET_CLOSE));
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_ACK_TIMEOUT, iec104_get_close_reason());
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE));
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_ACK_TIMEOUT, iec104_station_get_close_reason());
 }
 
 /**
@@ -493,16 +493,16 @@ void test_reset_request_is_notified_after_act_con_is_sent(void)
     transport.is_writable = false;
     make_i_frame(reset, 0U, 105U, 0U, 0x01U);
     receive(reset, sizeof(reset));
-    libiec104_poll();
-    TEST_ASSERT_EQUAL_UINT(0U, count_events(IEC104_EVT_REBOOT_REQUESTED));
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(0U, count_events(IEC104_STATION_EVT_REBOOT_REQUESTED));
 
     transport.is_writable = true;
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_i_frame(0U, 1U, 1U, 105U, 0x07U);
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REBOOT_REQUESTED));
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_REBOOT_REQUESTED));
 }
 
 /**
@@ -525,25 +525,25 @@ void test_configured_three_byte_reset_ioa_is_accepted_and_others_rejected(void)
 
     make_i_frame(reset, 0U, 105U, 0x133456U, 0x01U);
     receive(reset, sizeof(reset));
-    libiec104_poll();
+    iec104_station_poll();
     make_i_frame(reset, 1U, 105U, 0x563412U, 0x01U);
     receive(reset, sizeof(reset));
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     assert_i_frame(0U, 1U, 1U, 105U, 0x47U);
     assert_i_frame(1U, 2U, 2U, 105U, 0x47U);
-    TEST_ASSERT_EQUAL_UINT(0U, count_events(IEC104_EVT_REBOOT_REQUESTED));
+    TEST_ASSERT_EQUAL_UINT(0U, count_events(IEC104_STATION_EVT_REBOOT_REQUESTED));
 
     make_i_frame(reset, 2U, 105U, 0x123456U, 0x01U);
     receive(reset, sizeof(reset));
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     assert_i_frame(2U, 3U, 3U, 105U, 0x07U);
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REBOOT_REQUESTED));
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_REBOOT_REQUESTED));
 }
 
 /* C_CS_NA_1 (IOA=0, COT=6) I cercevesi; time CP56Time2a'nin teldeki yedi baytidir. */
@@ -576,7 +576,7 @@ void test_clock_sync_writes_calendar_fields_to_rtc(void)
     start_transfer();
     make_clock_sync_frame(request, 0U, time);
     receive(request, sizeof(request));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT32(1U, mock_rtc_sync_count());
     const rtc_t written = mock_rtc_last_sync();
@@ -607,7 +607,7 @@ void test_clock_sync_is_rejected_when_rtc_write_fails(void)
     mock_rtc_sync_failure(true);
     make_clock_sync_frame(request, 0U, time);
     receive(request, sizeof(request));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT32(0U, mock_rtc_sync_count());
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
@@ -630,10 +630,10 @@ void test_clock_sync_with_invalid_time_does_not_touch_rtc(void)
     start_transfer();
     make_clock_sync_frame(request, 0U, bad_month);
     receive(request, sizeof(request));
-    libiec104_poll();
+    iec104_station_poll();
     make_clock_sync_frame(request, 1U, invalid);
     receive(request, sizeof(request));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT32(0U, mock_rtc_sync_count());
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
@@ -658,13 +658,13 @@ void test_relay_overlap_rejects_both_relays(void)
 
     /* Batarya IOA'si tanimli oldugu icin STARTDT_CON ve M_EI'den sonra batarya (N(S)=1) da gider. */
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     transport.frame_count = 0U;
 
     make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);
     receive(command, sizeof(command));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
@@ -683,11 +683,11 @@ void test_unconfigured_relay_is_not_driven_by_ioa_zero(void)
     uint8_t                        command[16];
     const iec104_local_io_config_t local_io = { .relay = {0U, RELAY_2_IOA} };
 
-    TEST_ASSERT_TRUE(iec104_set_io_map(&local_io));
+    TEST_ASSERT_TRUE(iec104_station_set_io_map(&local_io));
     start_transfer();
     make_i_frame(command, 0U, 45U, 0U, 0x01U);
     receive(command, sizeof(command));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
@@ -716,7 +716,7 @@ static void send_relay_1_execute(void)
     start_transfer();
     make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);
     receive(command, sizeof(command));
-    libiec104_poll();
+    iec104_station_poll();
 }
 
 /**
@@ -786,9 +786,9 @@ void test_relay_inside_fault_block_rejects_relay(void)
 /**
  * @brief Gecersiz istasyon adresli ayar reddedilir ve onceki ayar calismaya devam eder.
  * On kosul: CA=1 ile baslatildi, oturum yok.
- * Yontem:   CA=0 ve CA=65535 ile iec104_set_config; sonra CA=1'e execute.
+ * Yontem:   CA=0 ve CA=65535 ile iec104_station_set_config; sonra CA=1'e execute.
  * Beklenen: Iki cagri da false; execute islenir, role bir kez surulur, ACT_CON gider.
- * Kaynak:   iec104_init_1(): CA 0 ve 65535 gecersiz; istasyon modulu basari sozlesmesini korur.
+ * Kaynak:   iec104_init(): CA 0 ve 65535 gecersiz; istasyon modulu basari sozlesmesini korur.
  */
 void test_rejected_config_keeps_previous_station_address(void)
 {
@@ -796,14 +796,14 @@ void test_rejected_config_keeps_previous_station_address(void)
     iec104_config_t config = make_config();
 
     config.common_address = 0U;
-    TEST_ASSERT_FALSE(iec104_set_config(&config));
+    TEST_ASSERT_FALSE(iec104_station_set_config(&config));
     config.common_address = UINT16_MAX;
-    TEST_ASSERT_FALSE(iec104_set_config(&config));
+    TEST_ASSERT_FALSE(iec104_station_set_config(&config));
 
     start_transfer();
     make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);
     receive(command, sizeof(command));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT32(1U, product.call_count);
     assert_i_frame(0U, 1U, 1U, 45U, 0x07U);
@@ -812,7 +812,7 @@ void test_rejected_config_keeps_previous_station_address(void)
 /**
  * @brief Aralik disindaki t3 bir kez sinirlanir; oturum ve getter ayni degeri kullanir.
  * On kosul: t3_max=5 s (alt sinirin altinda) ile baslatildi.
- * Yontem:   iec104_get_t3_timeout() oku; aktarimi baslat; saati 5 s ve 60 s ilerlet.
+ * Yontem:   iec104_station_get_t3_timeout() oku; aktarimi baslat; saati 5 s ve 60 s ilerlet.
  * Beklenen: Getter 60 doner; 5 s'de TESTFR_ACT gitmez, 60 s'de gider.
  * Kaynak:   Eski iec104_init(): aralik disi t3 saklanan ayara varsayilan olarak yazilir.
  */
@@ -823,16 +823,16 @@ void test_out_of_range_t3_is_clamped_for_session_and_getter(void)
 
     config.t3_max = 5U;
     init_station(&config);
-    TEST_ASSERT_EQUAL_UINT16(IEC104_T3_DEFAULT_SECONDS, iec104_get_t3_timeout());
+    TEST_ASSERT_EQUAL_UINT16(IEC104_T3_DEFAULT_SECONDS, iec104_station_get_t3_timeout());
 
     start_transfer();
     acknowledge(1U);
     mock_platform_set_tick(1000U + 5000U);
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     mock_platform_set_tick(1000U + (IEC104_T3_DEFAULT_SECONDS * 1000U));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(testfr_act, transport.frames[0], sizeof(testfr_act));
 }
@@ -855,23 +855,23 @@ void test_invalid_initial_config_is_kept_and_connection_refused(void)
     config.scada_port     = 2404U;
     config.is_sbo_active  = 1U;
     init_station(&config);
-    TEST_ASSERT_EQUAL_UINT16(2404U, iec104_get_listen_port());
+    TEST_ASSERT_EQUAL_UINT16(2404U, iec104_station_get_listen_port());
 
     make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);
     receive(startdt_act, sizeof(startdt_act));
     receive(command, sizeof(command));
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REQUEST_SOCKET_CLOSE));
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_NONE, iec104_get_close_reason());
-    TEST_ASSERT_FALSE(iec104_is_link_active());
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE));
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_NONE, iec104_station_get_close_reason());
+    TEST_ASSERT_FALSE(iec104_station_is_link_active());
 
-    iec104_reset();
+    iec104_station_reset();
     config.common_address = STATION_ADDRESS;
-    TEST_ASSERT_TRUE(iec104_set_config(&config));
+    TEST_ASSERT_TRUE(iec104_station_set_config(&config));
     start_transfer();
 }
 
@@ -885,12 +885,12 @@ void test_invalid_initial_config_is_kept_and_connection_refused(void)
 void test_end_of_initialization_follows_startdt_con(void)
 {
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[0], sizeof(startdt_con));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_LINK_ACTIVATED));
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_LINK_ACTIVATED));
     TEST_ASSERT_EQUAL_UINT(2U, product.frames_at_link_event);
 }
 
@@ -908,14 +908,14 @@ void test_end_of_initialization_is_sent_once_per_tcp_session(void)
     start_transfer();
     acknowledge(1U);
     receive(stopdt_act, sizeof(stopdt_act));
-    libiec104_poll();
+    iec104_station_poll();
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(stopdt_con, transport.frames[0], sizeof(stopdt_con));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[1], sizeof(startdt_con));
-    TEST_ASSERT_EQUAL_UINT(2U, count_events(IEC104_EVT_LINK_ACTIVATED));
+    TEST_ASSERT_EQUAL_UINT(2U, count_events(IEC104_STATION_EVT_LINK_ACTIVATED));
 }
 
 /**
@@ -929,17 +929,17 @@ void test_end_of_initialization_is_retried_with_same_sequence(void)
 {
     transport.should_reject_end_of_init = true;
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_LINK_ACTIVATED));
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_LINK_ACTIVATED));
 
     transport.should_reject_end_of_init = false;
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_LINK_ACTIVATED));
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_LINK_ACTIVATED));
 }
 
 /**
@@ -953,25 +953,25 @@ void test_init_timeout_closes_when_end_of_initialization_is_not_sent(void)
 {
     transport.should_reject_end_of_init = true;
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     mock_platform_set_tick(1000U + (T1_SECONDS * 1000U) - 1U);
-    libiec104_poll();
-    TEST_ASSERT_EQUAL_UINT(0U, count_events(IEC104_EVT_REQUEST_SOCKET_CLOSE));
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(0U, count_events(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE));
 
     transport.should_reject_end_of_init = false;
     mock_platform_set_tick(1000U + (T1_SECONDS * 1000U));
-    libiec104_poll();
+    iec104_station_poll();
 
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REQUEST_SOCKET_CLOSE));
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_INIT_TIMEOUT, iec104_get_close_reason());
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE));
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_INIT_TIMEOUT, iec104_station_get_close_reason());
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
 }
 
 /**
  * @brief STARTDT ve execute ayni TCP parcasinda gelirse M_EI komut yanitlarindan once gider.
  * On kosul: Yeni TCP oturumu, SBO kapali.
- * Yontem:   STARTDT_ACT ve C_SC_NA_1 execute tek iec104_data_received ile, sonra poll.
+ * Yontem:   STARTDT_ACT ve C_SC_NA_1 execute tek iec104_station_receive ile, sonra poll.
  * Beklenen: Sira STARTDT_CON, M_EI (N(S)=0), ACT_CON (N(S)=1), ACT_TERM (N(S)=2); role bir kez surulur.
  * Kaynak:   Eski motor M_EI'yi STARTDT isleyicisinde, sonraki APDU'dan once gonderir.
  */
@@ -982,7 +982,7 @@ void test_end_of_initialization_precedes_command_in_same_chunk(void)
     (void)memcpy(chunk, startdt_act, sizeof(startdt_act));
     make_i_frame(&chunk[sizeof(startdt_act)], 0U, 45U, RELAY_1_IOA, 0x01U);
     receive(chunk, sizeof(chunk));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[0], sizeof(startdt_con));
@@ -1007,14 +1007,14 @@ void test_ack_timeout_takes_precedence_over_init_timeout(void)
     (void)memcpy(chunk, startdt_act, sizeof(startdt_act));
     make_i_frame(&chunk[sizeof(startdt_act)], 0U, 45U, RELAY_1_IOA, 0x01U);
     receive(chunk, sizeof(chunk));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
 
     mock_platform_set_tick(1000U + (T1_SECONDS * 1000U));
-    libiec104_poll();
+    iec104_station_poll();
 
-    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_EVT_REQUEST_SOCKET_CLOSE));
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_ACK_TIMEOUT, iec104_get_close_reason());
+    TEST_ASSERT_EQUAL_UINT(1U, count_events(IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE));
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_ACK_TIMEOUT, iec104_station_get_close_reason());
 }
 
 /* Batarya uyarisi M_SP_NA_1: verilen N(S), N(R)=0, COT 3, OA 1, CA 1, IOA 20001 ve SIQ. */
@@ -1034,7 +1034,7 @@ static void assert_battery_frame(size_t index, uint16_t send_sequence, uint8_t s
 static void start_with_battery(void)
 {
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     acknowledge(2U);
     transport.frame_count = 0U;
@@ -1051,15 +1051,15 @@ void test_battery_warning_sent_once_after_end_of_init(void)
 {
     init_station_with_battery(BATTERY_ALARM);
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[0], sizeof(startdt_con));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
     assert_battery_frame(2U, 1U, 0x01U);
 
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
 }
@@ -1077,12 +1077,12 @@ void test_battery_waits_for_end_of_init_when_startdt_con_is_delayed(void)
     init_station_with_battery(BATTERY_ALARM);
     transport.is_writable = false;
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     transport.is_writable = true;
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[0], sizeof(startdt_con));
@@ -1102,18 +1102,18 @@ void test_battery_resent_only_when_line_siq_changes(void)
 {
     init_station_with_battery(BATTERY_ALARM);
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
 
     set_battery_alarms(UINT32_C(1) << 2U);
-    libiec104_poll();
+    iec104_station_poll();
     set_battery_alarms((UINT32_C(1) << 8U) | ~BATTERY_ALARM_MASK);
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
 
     product.power.valid_fields = 0U;
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
     assert_battery_frame(3U, 2U, 0x80U);
@@ -1126,7 +1126,7 @@ static uint8_t poll_battery_siq(uint16_t send_sequence)
     uint8_t siq = 0xFFU;
 
     transport.frame_count = 0U;
-    libiec104_poll();
+    iec104_station_poll();
 
     if (transport.frame_count == 1U)
     {
@@ -1205,13 +1205,13 @@ void test_battery_retried_after_tx_reject(void)
     init_station_with_battery(BATTERY_ALARM);
     transport.rejected_type_id = 0x01U;
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
 
     transport.rejected_type_id = 0U;
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     assert_battery_frame(2U, 1U, 0x01U);
@@ -1229,13 +1229,13 @@ void test_battery_waits_while_end_of_init_pending(void)
     init_station_with_battery(BATTERY_ALARM);
     transport.should_reject_end_of_init = true;
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
 
     transport.should_reject_end_of_init = false;
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
@@ -1256,7 +1256,7 @@ void test_battery_not_sent_during_stopdt(void)
 
     init_station_with_battery(BATTERY_ALARM);
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     transport.frame_count = 0U;
 
@@ -1264,8 +1264,8 @@ void test_battery_not_sent_during_stopdt(void)
 
     set_battery_alarms(0U);
     receive(stopdt_act, sizeof(stopdt_act));
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT32(reads_before_stop, product.battery_read_count);
@@ -1277,7 +1277,7 @@ void test_battery_not_sent_during_stopdt(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(stopdt_con, transport.frames[0], sizeof(stopdt_con));
 
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(startdt_con, transport.frames[1], sizeof(startdt_con));
@@ -1298,8 +1298,8 @@ void test_battery_skipped_without_ioa(void)
     set_battery_alarms(BATTERY_ALARM);
     init_station(&config);
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT32(0U, product.battery_read_count);
@@ -1309,7 +1309,7 @@ void test_battery_skipped_without_ioa(void)
  * @brief Soket resetinden sonraki yeni baglantida ayni batarya degeri bir kez daha gider.
  * On kosul: Batarya SIQ=0x00 ile gonderildi (uyari yok). Deger sifir oldugu icin yalniz gonderildi bayragi
  *           sinanir.
- * Yontem:   iec104_reset(); yeni baglantida STARTDT_ACT al ve poll.
+ * Yontem:   iec104_station_reset(); yeni baglantida STARTDT_ACT al ve poll.
  * Beklenen: STARTDT_CON, M_EI (N(S)=0) ve batarya (N(S)=1, SIQ 0x00).
  * Kaynak:   Eski motor soket resetinde battery_sent bayragini temizler.
  */
@@ -1317,13 +1317,13 @@ void test_battery_resent_on_new_connection(void)
 {
     init_station_with_battery(0U);
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
 
-    iec104_reset();
+    iec104_station_reset();
     transport.frame_count = 0U;
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(end_of_init, transport.frames[1], sizeof(end_of_init));
@@ -1427,7 +1427,7 @@ static uint16_t interrogate(uint8_t qoi)
     uint8_t interrogation[16];
 
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     /* Ilk cerceve STARTDT_CON'dur; kalanlar I cercevesidir. */
     const uint16_t first_sequence = (uint16_t)(transport.frame_count - 1U);
@@ -1435,7 +1435,7 @@ static uint16_t interrogate(uint8_t qoi)
     transport.frame_count = 0U;
     make_i_frame(interrogation, 0U, 100U, 0U, qoi);
     receive(interrogation, sizeof(interrogation));
-    libiec104_poll();
+    iec104_station_poll();
 
     return first_sequence;
 }
@@ -1776,7 +1776,7 @@ void test_station_interrogation_skips_din_on_ioa_overlap(void)
 static void start_with_data(void)
 {
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
     transport.frame_count = 0U;
 }
 
@@ -1794,24 +1794,24 @@ void test_periodic_update_sends_line_data_after_interval(void)
     init_station_with_data(2U);
     start_with_data();
 
-    iec104_tick();
-    libiec104_poll();
+    iec104_station_tick();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
-    iec104_tick();
-    libiec104_poll();
+    iec104_station_tick();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
     assert_data_frame(0U, 36U, 3U, 3U, CURRENT_IOA);
     assert_data_frame(1U, 30U, 3U, 3U, ENERGY_IOA);
     assert_data_frame(2U, 30U, 3U, 3U, LOAD_IOA);
     assert_data_frame(3U, 30U, 3U, 3U, RF_IOA);
 
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
 
-    iec104_tick();
-    iec104_tick();
-    libiec104_poll();
+    iec104_station_tick();
+    iec104_station_tick();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(8U, transport.frame_count);
     assert_data_frame(4U, 36U, 3U, 3U, CURRENT_IOA);
 }
@@ -1827,13 +1827,13 @@ void test_periodic_interval_starts_at_first_startdt(void)
 {
     init_station_with_data(2U);
     for (uint8_t i = 0U; i < 5U; i++) {
-        iec104_tick();
+        iec104_station_tick();
     }
 
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
-    iec104_tick();
-    libiec104_poll();
+    iec104_station_poll();
+    iec104_station_tick();
+    iec104_station_poll();
 
     /* STARTDT_CON, M_EI ve batarya uyarisi; periyodik veri yok. */
     const size_t start_frame_count = transport.frame_count;
@@ -1841,8 +1841,8 @@ void test_periodic_interval_starts_at_first_startdt(void)
     TEST_ASSERT_EQUAL_UINT(3U, start_frame_count);
     TEST_ASSERT_EQUAL_UINT8(1U, transport.frames[2][6]);
 
-    iec104_tick();
-    libiec104_poll();
+    iec104_station_tick();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(start_frame_count + 4U, transport.frame_count);
     assert_data_frame(start_frame_count, 36U, 3U, 3U, CURRENT_IOA);
 }
@@ -1864,18 +1864,18 @@ void test_periodic_interval_keeps_counting_during_stopdt(void)
     acknowledge(2U);
 
     receive(stopdt_act, sizeof(stopdt_act));
-    libiec104_poll();
-    TEST_ASSERT_FALSE(iec104_is_link_active());
+    iec104_station_poll();
+    TEST_ASSERT_FALSE(iec104_station_is_link_active());
 
-    iec104_tick();
-    iec104_tick();
-    libiec104_poll();
+    iec104_station_tick();
+    iec104_station_tick();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(stopdt_con, transport.frames[0], sizeof(stopdt_con));
 
     transport.frame_count = 0U;
     receive(startdt_act, sizeof(startdt_act));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
     assert_data_frame(1U, 36U, 3U, 3U, CURRENT_IOA);
@@ -1898,8 +1898,8 @@ void test_periodic_update_packs_lines_in_order(void)
     use_line_2_with_data();
 
     start_with_data();
-    iec104_tick();
-    libiec104_poll();
+    iec104_station_tick();
+    iec104_station_poll();
     nvram_get_breaker_rw()->line[2].iec104.in_use = 0U;
 
     assert_data_frame(0U, 36U, 3U, 6U, CURRENT_IOA);
@@ -1912,7 +1912,7 @@ void test_periodic_update_packs_lines_in_order(void)
 /**
  * @brief Iki hat kullanimdayken RF durumu gonderimi once butun RF, sonra butun acma basarisiz noktalarini yazar.
  * On kosul: Hat 1 ve hat 2 kullanimda ve RF verisi var; aktarim basladi.
- * Yontem:   iec104_send_rf_communication_states(COT_SPONTANEOUS) cagir.
+ * Yontem:   iec104_station_send_rf_communication_states() cagir.
  * Beklenen: true; iki M_SP_TB_1, altisar nokta. Ilki RF (hat 1, hat 2), ikincisi acma basarisiz (hat 1, hat 2);
  *           her noktanin SIQ'su kendi hat ve fazinin verisinden gelir.
  * Kaynak:   Istasyon modulu karari: aile basina tek veri kumesi. Eski motor faz basina RF ve acma basarisiz
@@ -1924,7 +1924,7 @@ void test_send_rf_communication_states_packs_lines_in_order(void)
     use_line_2_with_data();
 
     start_with_data();
-    const bool is_sent = iec104_send_rf_communication_states(COT_SPONTANEOUS);
+    const bool is_sent = iec104_station_send_rf_communication_states();
 
     nvram_get_breaker_rw()->line[2].iec104.in_use = 0U;
 
@@ -1956,13 +1956,13 @@ void test_periodic_update_resumes_after_tx_reject(void)
     start_with_data();
     transport.rejected_type_id = 30U;
 
-    iec104_tick();
-    libiec104_poll();
+    iec104_station_tick();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_data_frame(0U, 36U, 3U, 3U, CURRENT_IOA);
 
     transport.rejected_type_id = 0U;
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
     assert_data_frame(1U, 30U, 3U, 3U, ENERGY_IOA);
     assert_data_frame(3U, 30U, 3U, 3U, RF_IOA);
@@ -1981,18 +1981,18 @@ void test_periodic_update_is_disabled_with_zero_interval(void)
     start_with_data();
 
     for (uint8_t i = 0U; i < 5U; i++) {
-        iec104_tick();
+        iec104_station_tick();
     }
 
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 }
 
 /**
- * @brief iec104_send_din_states() kapi acikken dort DIN noktasini M_SP_NA_1 ile gonderir.
+ * @brief iec104_station_send_din_states() kapi acikken dort DIN noktasini M_SP_NA_1 ile gonderir.
  * On kosul: Dijital giris durumu 0x05.
- * Yontem:   Aktarim baslamadan ve basladiktan sonra COT_SPONTANEOUS ile cagir.
+ * Yontem:   Aktarim baslamadan ve basladiktan sonra cagir.
  * Beklenen: Baslamadan once false ve cerceve yok. Sonra true; tek cerceve, COT 3, dort nokta, ilk IOA 10004,
  *           degerler 1, 0, 1, 0.
  * Kaynak:   Eski iec104_send_din_states(): kapi kapaliyken false; replay sureci sonucu izler.
@@ -2001,11 +2001,11 @@ void test_send_din_states_reports_current_inputs(void)
 {
     init_station_with_data(0U);
 
-    TEST_ASSERT_FALSE(iec104_send_din_states(COT_SPONTANEOUS));
+    TEST_ASSERT_FALSE(iec104_station_send_din_states());
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     start_with_data();
-    TEST_ASSERT_TRUE(iec104_send_din_states(COT_SPONTANEOUS));
+    TEST_ASSERT_TRUE(iec104_station_send_din_states());
 
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_data_frame(0U, 1U, 3U, 4U, IEC104_DIN_IOA_FIRST);
@@ -2016,9 +2016,10 @@ void test_send_din_states_reports_current_inputs(void)
 }
 
 /**
- * @brief DIN IOA'si baska bir noktayla cakisiyorsa iec104_send_din_states() gonderecek veri olmadigi icin true doner.
+ * @brief DIN IOA'si baska bir noktayla cakisiyorsa iec104_station_send_din_states() gonderecek veri olmadigi icin
+ *        true doner.
  * On kosul: Hat 1'in akim IOA'si ilk DIN IOA'siyla ayni; aktarim basladi.
- * Yontem:   COT_SPONTANEOUS ile cagir.
+ * Yontem:   Cagir.
  * Beklenen: true; cerceve yok.
  * Kaynak:   Eski iec104_send_din_states(): configured_ioa_overlaps() dogruysa gonderilecek veri yoktur ve true doner.
  */
@@ -2028,12 +2029,12 @@ void test_send_din_states_on_ioa_overlap_has_nothing_to_send(void)
     use_line_1()->iec104.anlik_akim[0] = iec104_make_ioa_3byte(IEC104_DIN_IOA_FIRST);
     start_with_data();
 
-    TEST_ASSERT_TRUE(iec104_send_din_states(COT_SPONTANEOUS));
+    TEST_ASSERT_TRUE(iec104_station_send_din_states());
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 }
 
 /**
- * @brief iec104_send_rf_communication_states() RF ve acma basarisiz ailelerini gonderir; ret sonrasi surer.
+ * @brief iec104_station_send_rf_communication_states() RF ve acma basarisiz ailelerini gonderir; ret sonrasi surer.
  * On kosul: Hat 1 kullanimda ve RF verisi var.
  * Yontem:   Aktarim baslamadan cagir; basladiktan sonra M_SP_TB_1 reddedilirken ve ret kalkinca cagir.
  * Beklenen: Baslamadan once ve ret sirasinda false, cerceve yok. Sonra true; iki M_SP_TB_1 (COT 3, ucer nokta):
@@ -2043,15 +2044,15 @@ void test_send_din_states_on_ioa_overlap_has_nothing_to_send(void)
 void test_send_rf_communication_states_sends_rf_and_trip_failed(void)
 {
     init_station_with_data(0U);
-    TEST_ASSERT_FALSE(iec104_send_rf_communication_states(COT_SPONTANEOUS));
+    TEST_ASSERT_FALSE(iec104_station_send_rf_communication_states());
 
     start_with_data();
     transport.rejected_type_id = 30U;
-    TEST_ASSERT_FALSE(iec104_send_rf_communication_states(COT_SPONTANEOUS));
+    TEST_ASSERT_FALSE(iec104_station_send_rf_communication_states());
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     transport.rejected_type_id = 0U;
-    TEST_ASSERT_TRUE(iec104_send_rf_communication_states(COT_SPONTANEOUS));
+    TEST_ASSERT_TRUE(iec104_station_send_rf_communication_states());
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     assert_data_frame(0U, 30U, 3U, 3U, RF_IOA);
     assert_data_frame(1U, 30U, 3U, 3U, TRIP_FAILED_IOA);
@@ -2106,7 +2107,7 @@ void test_fault_record_is_delivered_after_last_frame_ack(void)
     const uint8_t current_bytes[] = {0x00U, 0x00U, 0x48U, 0x41U, 0x00U};
 
     start_transfer();
-    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     assert_data_frame(0U, 36U, 3U, 2U,
@@ -2118,18 +2119,18 @@ void test_fault_record_is_delivered_after_last_frame_ack(void)
     TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[1][15]);
     TEST_ASSERT_EQUAL_HEX8(0x00U, transport.frames[1][12U + 11U + 3U]);
 
-    TEST_ASSERT_TRUE(iec104_event_ack_pending());
-    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, 7U, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_is_replay_blocked());
+    TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, 7U, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
 
     acknowledge(2U);
     TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
-    TEST_ASSERT_TRUE(iec104_event_ack_pending());
+    TEST_ASSERT_TRUE(iec104_station_is_replay_blocked());
 
     acknowledge(3U);
     TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
     TEST_ASSERT_EQUAL_UINT16(RECORD_ID, record_ack.record_id);
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    TEST_ASSERT_FALSE(iec104_station_is_replay_blocked());
 }
 
 /**
@@ -2149,12 +2150,12 @@ void test_fault_record_second_frame_waits_for_window(void)
     init_station(&config);
     start_transfer();
 
-    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    TEST_ASSERT_FALSE(iec104_station_is_replay_blocked());
 
     acknowledge(1U);
-    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT8(36U, transport.frames[0][6]);
 
@@ -2182,10 +2183,10 @@ void test_invalid_fault_record_is_skipped(void)
     record.payload.fault.info.phase = 3U;
     start_transfer();
 
-    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    TEST_ASSERT_FALSE(iec104_station_is_replay_blocked());
 }
 
 /**
@@ -2199,7 +2200,7 @@ void test_record_is_rejected_before_transfer_starts(void)
 {
     iec104_event_record_t record = make_fault_record();
 
-    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
 }
@@ -2225,17 +2226,17 @@ void test_alarm_record_delivery(void)
     start_transfer();
 
     record.payload.alarm.phase = 0U;
-    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
 
     record.payload.alarm.feeder = 9U;
-    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     record.payload.alarm.feeder = 1U;
     record.payload.alarm.phase  = 2U;
-    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, 55U, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, 55U, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_data_frame(0U, 30U, 3U, 1U, TRIP_FAILED_IOA + 2U);
     TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[0][15]);
@@ -2250,7 +2251,7 @@ void test_alarm_record_delivery(void)
  * On kosul: Aktarim basladi. Kayit fider 1, faz 2.
  * Yontem:   Kaydi ver ve onayla.
  * Beklenen: IOA 300005 (300000 + 1 * 3 + 2), SPI=1; N(R)=2 ile tamamlanir. Aralik bostayken
- *           iec104_alarm_ack_range_available() true doner.
+ *           iec104_station_is_alarm_ack_range_available() true doner.
  * Kaynak:   Eski iec104.c emit_alarm_ack_record().
  */
 void test_alarm_ack_record_delivery(void)
@@ -2263,8 +2264,8 @@ void test_alarm_ack_record_delivery(void)
     record_ack.call_count           = 0U;
     start_transfer();
 
-    TEST_ASSERT_TRUE(iec104_alarm_ack_range_available());
-    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_is_alarm_ack_range_available());
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_data_frame(0U, 30U, 3U, 1U, IEC104_ALARM_ACK_IOA_FIRST + 5U);
     TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[0][15]);
@@ -2277,7 +2278,7 @@ void test_alarm_ack_record_delivery(void)
  * @brief Alarm onayi araligi baska bir IOA ile cakisiyorsa kayit bekler.
  * On kosul: Kullanimda olmayan hat 2'nin akim IOA'si 300003. Aktarim basladi.
  * Yontem:   Alarm onayi kaydini ver.
- * Beklenen: iec104_alarm_ack_range_available() false; kayit reddedilir, cerceve ve geri cagri yok.
+ * Beklenen: iec104_station_is_alarm_ack_range_available() false; kayit reddedilir, cerceve ve geri cagri yok.
  * Kaynak:   Eski iec104.c iec104_alarm_ack_range_available(): kullanilmayan hatlar da denetlenir.
  */
 void test_alarm_ack_record_waits_on_ioa_overlap(void)
@@ -2290,8 +2291,8 @@ void test_alarm_ack_record_waits_on_ioa_overlap(void)
     breaker->line[2].iec104.anlik_akim[0] = iec104_make_ioa_3byte(IEC104_ALARM_ACK_IOA_FIRST + 3U);
     start_transfer();
 
-    const bool is_available = iec104_alarm_ack_range_available();
-    const bool is_accepted  = iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack);
+    const bool is_available = iec104_station_is_alarm_ack_range_available();
+    const bool is_accepted  = iec104_station_send_event_record(&record, RECORD_ID, on_record_ack);
 
     breaker->line[2].iec104.anlik_akim[0] = saved;
 
@@ -2318,7 +2319,7 @@ void test_din_record_delivery(void)
     record_ack.call_count      = 0U;
     start_transfer();
 
-    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_data_frame(0U, 30U, 3U, 1U, IEC104_DIN_IOA_FIRST + 2U);
     TEST_ASSERT_EQUAL_HEX8(0x01U, transport.frames[0][15]);
@@ -2328,14 +2329,14 @@ void test_din_record_delivery(void)
     TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
 
     record.payload.din.channel = IEC104_DIN_COUNT;
-    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
 }
 
 /**
  * @brief Soket reseti onay beklenen kaydi geri cagri yapmadan birakir.
  * On kosul: Ariza kaydi gonderildi, onay bekleniyor.
- * Yontem:   iec104_reset() ve poll.
+ * Yontem:   iec104_station_reset() ve poll.
  * Beklenen: Geri cagri gelmez; bekleyen kayit kalmaz. Kayit kalici gunlukte gonderilmemis kalir.
  * Kaynak:   Eski iec104.h: "Reset abandons the callback without consuming the persistent record."
  */
@@ -2344,13 +2345,13 @@ void test_reset_abandons_pending_record(void)
     iec104_event_record_t record = make_fault_record();
 
     start_transfer();
-    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
 
-    iec104_reset();
-    libiec104_poll();
+    iec104_station_reset();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    TEST_ASSERT_FALSE(iec104_station_is_replay_blocked());
 }
 
 /**
@@ -2366,23 +2367,24 @@ void test_record_ack_followed_by_close_in_same_segment_is_delivered(void)
     const uint8_t         segment[] = {0x68U, 0x04U, 0x01U, 0x00U, 0x06U, 0x00U, 0x00U};
 
     start_transfer();
-    TEST_ASSERT_TRUE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
 
     receive(segment, sizeof(segment));
-    libiec104_poll();
+    iec104_station_poll();
 
     TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
     TEST_ASSERT_EQUAL_UINT16(RECORD_ID, record_ack.record_id);
-    TEST_ASSERT_EQUAL(IEC104_CLOSE_INVALID_FRAME, iec104_get_close_reason());
+    TEST_ASSERT_EQUAL(IEC104_STATION_CLOSE_INVALID_FRAME, iec104_station_get_close_reason());
 }
 
 /**
  * @brief Sorgu surerken replay hata saymadan bekler: kayit reddedilir ve "onay bekleniyor" bildirilir.
  * On kosul: k=2; aktarim basladi, M_EI onaylanmadi. QOI 20 sorgusu ACT_CON'dan sonra pencere dolunca duruyor.
  * Yontem:   Sorgu surerken ariza kaydini ver; sonra N(R)=2 ile onayla.
- * Beklenen: Aktarim baslamadan once ve sorgu bittikten sonra (DIN ve ACT_TERM gidince) iec104_event_ack_pending()
- *           false. Sorgu surerken kayit reddedilir, hatta cerceve cikmaz ve iec104_event_ack_pending() true doner.
- * Kaynak:   iec104_replay.c: iec104_event_ack_pending() true iken fail_count artmaz. Eski iec104_application.c:
+ * Beklenen: Aktarim baslamadan once ve sorgu bittikten sonra (DIN ve ACT_TERM gidince)
+ *           iec104_station_is_replay_blocked() false. Sorgu surerken kayit reddedilir, hatta cerceve cikmaz ve
+ *           iec104_station_is_replay_blocked() true doner.
+ * Kaynak:   iec104_replay.c: iec104_station_is_replay_blocked() true iken fail_count artmaz. Eski iec104_application.c:
  *           grup sorgusu sureci replay ile ayni semaforu tutar.
  */
 void test_replay_waits_without_failure_while_interrogation_runs(void)
@@ -2393,26 +2395,26 @@ void test_replay_waits_without_failure_while_interrogation_runs(void)
 
     config.k_max = 2U;
     init_station(&config);
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    TEST_ASSERT_FALSE(iec104_station_is_replay_blocked());
 
     start_transfer();
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    TEST_ASSERT_FALSE(iec104_station_is_replay_blocked());
 
     make_i_frame(interrogation, 0U, 100U, 0U, 20U);
     receive(interrogation, sizeof(interrogation));
-    libiec104_poll();
+    iec104_station_poll();
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     assert_i_frame(0U, 1U, 1U, 100U, 0x07U);
 
-    TEST_ASSERT_FALSE(iec104_emit_event_record_tracked(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
-    TEST_ASSERT_TRUE(iec104_event_ack_pending());
+    TEST_ASSERT_TRUE(iec104_station_is_replay_blocked());
 
     acknowledge(2U);
     TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
     assert_data_frame(1U, 1U, 20U, 4U, IEC104_DIN_IOA_FIRST);
     assert_i_frame(2U, 3U, 1U, 100U, 0x0AU);
-    TEST_ASSERT_FALSE(iec104_event_ack_pending());
+    TEST_ASSERT_FALSE(iec104_station_is_replay_blocked());
     TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
 }
 

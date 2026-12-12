@@ -58,7 +58,7 @@
 #include "time_service.h"
 #include "iec104_process.h"
 #include "iec104_config.h"
-#include "iec104.h"
+#include "iec104_station.h"
 #include "gsm_socket.h"
 #include "gsm_sms.h"
 #include "bsp.h"
@@ -2927,7 +2927,7 @@ uint32_t gsm_engine_send_query(uint8_t query)
 		case ATQUERY_SOCKET_3_CONFIG_SCFG:
 			try = 1U;
 			at_len += xsprintf(buff_ptr, "#SCFG=3,1,0,%u,600,50",
-                (unsigned int)((uint32_t)iec104_get_t3_timeout() +
+                (unsigned int)((uint32_t)iec104_station_get_t3_timeout() +
                     IEC104_MODEM_IDLE_MARGIN_SECONDS));
 			break;
 
@@ -3087,7 +3087,7 @@ uint32_t gsm_engine_send_query(uint8_t query)
 			gsm.at_callback = gsm_sl_listener_cb;
 			timeout = 10*1000UL;
 			at_len += xsprintf(buff_ptr, "#SL=3,1,%u,0",
-                (unsigned int)iec104_get_listen_port());
+                (unsigned int)iec104_station_get_listen_port());
 			break;
 		case ATQUERY_CLOSE_IEC104_LISTENER_SOCKET:    /* Soketi kapat */
 			timeout = 3500;

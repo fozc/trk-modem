@@ -13,7 +13,8 @@
 #include "rf_inventory.h"
 #include "elog.h"
 #include "stm32u3xx_hal.h"
-#include "iec104.h"
+#include "iec104_station.h"
+#include "cp56time2a.h"
 #include "iec104_replay.h"
 #include "xprintf.h"
 #include <string.h>
@@ -167,7 +168,7 @@ static bool deliver(alarm_delivery_t *delivery)
             .kind = IEC104_EVENT_TRIP_FAILURE,
             .payload.alarm = delivery->record
         };
-        if (iec104_is_link_active())
+        if (iec104_station_is_link_active())
         {
             (void)iec104_replay_send_record(&record, delivery->seq);
         }
@@ -352,7 +353,7 @@ rf_alarm_ack_result_t rf_alarm_acknowledge(const rf_alarm_ack_request_t *request
     {
         return RF_ALARM_ACK_BUSY;
     }
-    if (!iec104_alarm_ack_range_available())
+    if (!iec104_station_is_alarm_ack_range_available())
     {
         return RF_ALARM_ACK_IOA_CONFLICT;
     }
@@ -378,7 +379,7 @@ rf_alarm_ack_result_t rf_alarm_acknowledge(const rf_alarm_ack_request_t *request
     (void)rf_get_phase_data(request->line, (phase_id_t)request->phase, now_ms, &data);
     log_operator_ack(&data, &ack);
     const iec104_event_record_t record = {.kind = IEC104_EVENT_TRIP_FAILURE_ACK, .payload.alarm_ack = ack};
-    if (iec104_is_link_active())
+    if (iec104_station_is_link_active())
     {
         (void)iec104_replay_send_record(&record, seq);
     }

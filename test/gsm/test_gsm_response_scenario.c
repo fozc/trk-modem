@@ -37,12 +37,12 @@ static uint16_t active_listen_port;
 static uint32_t expected_timeout;
 static uint8_t expected_retries;
 
-uint16_t iec104_get_t3_timeout(void)
+uint16_t iec104_station_get_t3_timeout(void)
 {
     return active_t3_timeout;
 }
 
-uint16_t iec104_get_listen_port(void)
+uint16_t iec104_station_get_listen_port(void)
 {
     return active_listen_port;
 }

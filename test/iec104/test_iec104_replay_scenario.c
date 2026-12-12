@@ -12,31 +12,13 @@
 #include "iec104_replay.h"
 #include "contiki.h"
 #include "sys/pt-sem.h"
-#include "mock_iec104.h"
+#include "mock_iec104_station.h"
 #include "mock_iec104_event_log.h"
 #include "mock_fault_log.h"
 
 TEST_SOURCE_FILE("contiki_replay_scheduler.c")
 
 struct pt_sem iec104_tx_sem;
-PROCESS(iec104_send_temporary_faults, "GI temporary boundary");
-PROCESS(iec104_send_permanent_faults, "GI permanent boundary");
-
-PROCESS_THREAD(iec104_send_temporary_faults, ev, data)
-{
-    (void)ev;
-    (void)data;
-    PROCESS_BEGIN();
-    PROCESS_END();
-}
-
-PROCESS_THREAD(iec104_send_permanent_faults, ev, data)
-{
-    (void)ev;
-    (void)data;
-    PROCESS_BEGIN();
-    PROCESS_END();
-}
 
 static clock_time_t now;
 static uint16_t unsent;
@@ -85,7 +67,7 @@ static bool send_record(const iec104_event_record_t *record, int call_count)
 }
 
 static bool send_tracked(const iec104_event_record_t *record, uint16_t seq,
-                         iec104_event_ack_fn_t on_ack, int call_count)
+                         iec104_station_record_done_handler_t on_ack, int call_count)
 {
     const bool accepted = send_record(record, call_count);
     if (accepted)
@@ -102,10 +84,9 @@ static void mark_sent(uint16_t seq, int call_count)
     unsent--;
 }
 
-static bool send_snapshot(cause_of_transmission_t cause, int call_count)
+static bool send_snapshot(int call_count)
 {
     (void)call_count;
-    TEST_ASSERT_EQUAL_INT(COT_SPONTANEOUS, cause);
     TEST_ASSERT_EQUAL_UINT16(0U, unsent);
     snapshots++;
     if (reject_snapshot)
@@ -142,14 +123,14 @@ void setUp(void)
     process_init();
     process_start(&etimer_process, NULL);
     PT_SEM_INIT(&iec104_tx_sem, 1U);
-    iec104_is_link_active_IgnoreAndReturn(true);
+    iec104_station_is_link_active_IgnoreAndReturn(true);
     iec104_event_log_get_unsent_count_StubWithCallback(get_unsent);
     iec104_event_log_read_newest_unsent_StubWithCallback(read_record);
     iec104_event_log_mark_sent_StubWithCallback(mark_sent);
     iec104_event_log_sync_IgnoreAndReturn(0);
-    iec104_emit_event_record_tracked_StubWithCallback(send_tracked);
-    iec104_event_ack_pending_IgnoreAndReturn(false);
-    iec104_send_rf_communication_states_StubWithCallback(send_snapshot);
+    iec104_station_send_event_record_StubWithCallback(send_tracked);
+    iec104_station_is_replay_blocked_IgnoreAndReturn(false);
+    iec104_station_send_rf_communication_states_StubWithCallback(send_snapshot);
 }
 
 void tearDown(void)

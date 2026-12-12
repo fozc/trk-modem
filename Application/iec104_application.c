@@ -8,7 +8,7 @@
 
 #define CSLOG_MODULE LOG_MOD_IEC104
 #include "iec104_application.h"
-#include "iec104.h"
+#include "iec104_station.h"
 #include "nvram.h"
 #include "bsp.h"
 #include "contiki.h"
@@ -19,7 +19,7 @@
 #include "sys/pt-sem.h"
 
 /* Replay surecinin tuttugu semafor; iec104_replay.c kullanir. Ariza sorgusu surecleri kaldirildigi icin baska
- * kullanicisi yoktur; replay, suren sorguyu iec104_event_ack_pending() ile bekler. */
+ * kullanicisi yoktur; replay, suren sorguyu iec104_station_is_replay_blocked() ile bekler. */
 struct pt_sem iec104_tx_sem;
 
 /* C_RP_NA_1 reset zinciri: once ACT_CON hatta ciksin, sonra soket kapansin. */
@@ -32,11 +32,10 @@ void iec104_application_init(void)
     PT_SEM_INIT(&iec104_tx_sem, 1);
 }
 
-void iec104_application_event_handler(iec104_event_t evt)
+void iec104_application_event_handler(iec104_station_event_t evt)
 {
-    /* Ariza kaydi sorgularini (QOI 23, 24) kutuphane yurutur (iec104_1.c run_interrogation); veriyi istasyon modulu
-     * verir. Bu yuzden IEC104_EVT_SEND_TEMP_FAULTS ve IEC104_EVT_SEND_PERM_FAULTS olaylari artik gelmez. */
-    if(evt == IEC104_EVT_REBOOT_REQUESTED)
+    /* Ariza kaydi sorgularini (QOI 23, 24) kutuphane yurutur; veriyi istasyon modulu verir. */
+    if(evt == IEC104_STATION_EVT_REBOOT_REQUESTED)
     {
         /* C_RP_NA_1 (reset process, QRP=1) geldi: ACT_CON onayi TX
          * kuyruguna yazildi. Onay hatta ciksin, sonra soket kapansin,
@@ -46,17 +45,17 @@ void iec104_application_event_handler(iec104_event_t evt)
             process_start(&iec104_reboot_process, NULL);
         }
     }
-    else if(evt == IEC104_EVT_LINK_ACTIVATED)
+    else if(evt == IEC104_STATION_EVT_LINK_ACTIVATED)
     {
         /* Emniyet sayaci: STARTDT'den 15 s sonra replay kendiliginden
          * kalkar - IKM hangi GI'yi yaparsa yapsin (sertname 2.2.4.2). */
         iec104_replay_link_established();
     }
-    else if(evt == IEC104_EVT_REQUEST_SOCKET_CLOSE)
+    else if(evt == IEC104_STATION_EVT_REQUEST_SOCKET_CLOSE)
     {
         gsm_listener_socket_event_handler(GSM_LISTENER_IEC104, GSM_USER_EVENT_CLOSE_SOCKET);
     }
-    else if(evt == IEC104_EVT_SOCKET_CLOSED)
+    else if(evt == IEC104_STATION_EVT_SOCKET_CLOSED)
     {
         if(process_is_running(&iec104_replay_process)){
             process_exit(&iec104_replay_process);
