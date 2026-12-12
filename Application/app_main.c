@@ -306,7 +306,9 @@ __attribute__((noreturn)) void app_main(void)
 
     breaker_init();
     iec104_process_init();
-    iec104_event_log_init();
+    /* Baslatma hatasini modul kendisi loglar; gunluk hazir degilken kayit ekleme
+     * ve okuma cagrilari false doner ve ureticiler bunu bildirir. */
+    (void)iec104_event_log_init();
 
     gsm_process_contiki_init();
 

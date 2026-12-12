@@ -18,6 +18,7 @@
 #include "mock_iec104_station.h"
 #include "mock_fault_log.h"
 #include "mock_w25qxx.h"
+#include "mock_spi.h"
 #include "mock_nvram.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"

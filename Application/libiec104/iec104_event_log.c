@@ -37,6 +37,7 @@
 #include "shell.h"
 #include "utils.h"
 #include "w25qxx.h"
+#include "spi.h"
 #include "spi_flash_organization.h"
 #include "spi_flash_log.h"
 
@@ -73,13 +74,13 @@ static uint32_t       s_write_gen;
 
 /* ---------------------------------------------------------- w25qxx adaptoru */
 
-/* w25qxx_read_buff void doner: surucu katmani basarisiz SPI okumasini ayirt
- * edemiyor, bu yuzden adaptor daima basari bildirir (elog.c ile ayni durum).
- * Okuma hatasi log kutuphanesinde CRC/torn-slot reddi olarak gorunur. */
+/* w25qxx_read_buff void doner; SPI zaman asiminda tampon 0xFF ile dolar. 0xFF
+ * "bos slot" ile ayni gorundugu icin okuma hatasi SPI durumundan anlasilir
+ * ve hata olarak dondurulur (runtime_stats.c ile ayni yontem). */
 static int evtlog_flash_read(uint32_t addr, void *buf, size_t len)
 {
     w25qxx_read_buff(addr, buf, (uint32_t)len);
-    return 0;
+    return (SPI_TRANSFER_OK == spi_get_transfer_status()) ? 0 : -1;
 }
 
 /* Erase YAPMAYAN sayfa programlama olmali; w25qxx_write_buff kullanilamaz
@@ -354,6 +355,9 @@ bool iec104_event_log_read_newest_unsent(iec104_event_record_t *out, uint16_t *s
 
         if (LOG_OK != log_read_last(&s_log, 1U, visit_one, &v, &s_cursor))
         {
+            /* Okuma hatasi kaydin durumunu degistirmez: imlec geri alinir,
+             * aralik korunur; sonraki cagri ayni kaydi yeniden okur. */
+            s_cursor = record_cursor;
             return false;
         }
 
