@@ -43,19 +43,12 @@ static bool log_enabled;
 static char log_lines[8][96];
 static const char *log_colors[8];
 static size_t log_count;
-static bool link_up;
 static size_t ack_calls;
 
 uint32_t HAL_GetTick(void);
 uint32_t HAL_GetTick(void)
 {
     return tick;
-}
-
-bool iec104_station_is_link_active(void);
-bool iec104_station_is_link_active(void)
-{
-    return link_up;
 }
 
 bool iec104_station_is_alarm_ack_range_available(void);
@@ -168,7 +161,7 @@ static bool add_alarm_result(const iec104_alarm_record_t *record,
 {
     (void)record;
     (void)call_count;
-    *seq = 43U;
+    TEST_ASSERT_NULL(seq);
     return add_alarm_ok;
 }
 
@@ -201,7 +194,6 @@ void setUp(void)
     ack_calls = 0U;
     (void)memset(log_lines, 0, sizeof(log_lines));
     (void)memset(log_colors, 0, sizeof(log_colors));
-    link_up = false;
     rf_get_source_data_IgnoreAndReturn(false);
     add_alarm_ok = true;
     rf_inventory_get_binding_StubWithCallback(binding_cb);
@@ -209,8 +201,7 @@ void setUp(void)
     rf_ack_stored_alarm_StubWithCallback(ack_counter);
     rf_open_trip_failure_alarm_IgnoreAndReturn(true);
     iec104_event_log_add_alarm_StubWithCallback(add_alarm_result);
-    iec104_event_log_sync_IgnoreAndReturn(0);
-    iec104_replay_send_record_IgnoreAndReturn(true);
+    iec104_replay_notify_Ignore();
     bsp_get_datetime_IgnoreAndReturn((bsp_rtc_t){0});
 }
 
@@ -230,16 +221,17 @@ void test_deliver_announces_active_once_in_red(void)
     TEST_ASSERT_EQUAL_size_t(1U, ack_calls);
 }
 
-void test_sync_failure_stays_silent_until_retry_succeeds_once(void)
+/* Kayit eklenemezse (aralik NVRAM'de ayrilamadi veya Flash yazilamadi) bildirim yapilmaz; yeniden deneme bir kez
+ * bildirir. */
+void test_storage_failure_stays_silent_until_retry_succeeds_once(void)
 {
     rf_scp_event_t event = alarm_event();
 
     elog_log_rf_trip_failure_StopIgnore();
-    iec104_event_log_sync_StopIgnore();
-    iec104_event_log_sync_ExpectAndReturn(-1);
-    iec104_event_log_sync_ExpectAndReturn(0);
     elog_log_rf_trip_failure_Expect(1U, 1U, true);
+    add_alarm_ok = false;
     TEST_ASSERT_FALSE(rf_alarm_record(&event));
+    add_alarm_ok = true;
     TEST_ASSERT_EQUAL_size_t(0U, log_count);
     TEST_ASSERT_FALSE(rf_alarm_is_idle());
     tick = 60000U;

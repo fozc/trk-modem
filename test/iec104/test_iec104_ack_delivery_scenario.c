@@ -723,4 +723,114 @@ void test_protocol_reason_takes_priority_over_generic_gsm_close(void)
     iec104_process_socket_closed_cb();
 }
 
+
+/* Ariza ve alarm kayitlarini IEC104'e yalniz replay sureci gonderir. Uretici kaydi ekler ve iec104_replay_notify()
+ * cagirir. */
+static void add_live_fault(void)
+{
+    const fault_log_t fault = {.fault_duration_ms = 4321U};
+
+    TEST_ASSERT_TRUE(iec104_event_log_add(&fault, NULL));
+    iec104_replay_notify();
+}
+
+/* Baglanti acikken gelen olay 15 s'lik baslangic beklemesine takilmaz: zaman ilerlemeden gonderilir. */
+void test_live_record_is_sent_after_notify_without_the_start_delay(void)
+{
+    TEST_ASSERT_FALSE(process_is_running(&iec104_replay_process));
+    add_live_fault();
+    TEST_ASSERT_EQUAL_UINT32(0U, gsm_submissions);  /* Uretici cagrisinin icinden gonderim yapilmaz. */
+
+    advance(0U);
+    iec104_tx_process();
+    TEST_ASSERT_TRUE(0U < gsm_submissions);
+    TEST_ASSERT_EQUAL_UINT8(COT_SPONTANEOUS, gsm_payload[COT_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    acknowledge(sent_i_frame_count);
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+}
+
+/* Baglanti kapaliyken bildirim bir sey baslatmaz; kayit sonraki STARTDT'den sonra gonderilir. */
+void test_notify_while_link_is_down_starts_nothing_and_record_follows_startdt(void)
+{
+    close_link();
+    process_exit(&iec104_replay_fallback_timer);
+    add_live_fault();
+    advance(0U);
+    TEST_ASSERT_FALSE(process_is_running(&iec104_replay_process));
+    TEST_ASSERT_FALSE(process_is_running(&iec104_replay_fallback_timer));
+    TEST_ASSERT_EQUAL_UINT32(0U, gsm_submissions);
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+
+    start_link();
+    iec104_replay_link_established();
+    advance(REPLAY_START_TICKS);
+    iec104_tx_process();
+    TEST_ASSERT_TRUE(0U < gsm_submissions);
+    acknowledge(sent_i_frame_count);
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+}
+
+/* Replay bitip sureci kapandiktan sonra gelen yeni olay sureci beklemeden yeniden baslatir. */
+void test_live_record_after_finished_replay_restarts_it_without_delay(void)
+{
+    add_records(false);
+    for (size_t step = 0U; (20U > step) && process_is_running(&iec104_replay_process); step++)
+    {
+        iec104_tx_process();
+        acknowledge(sent_i_frame_count);
+        advance(STEP_TICKS);
+    }
+    TEST_ASSERT_FALSE(process_is_running(&iec104_replay_process));
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+    iec104_tx_process();
+    acknowledge(sent_i_frame_count);
+    const uint16_t sent_before = sent_i_frame_count;
+
+    add_live_fault();
+    advance(0U);
+    iec104_tx_process();
+    TEST_ASSERT_TRUE(sent_i_frame_count > sent_before);
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    acknowledge(sent_i_frame_count);
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+}
+
+/* Replay bir kaydin onayini beklerken gelen yeni olay o onaydan sonra, eskisinden once gonderilir; hicbiri kaybolmaz. */
+void test_live_record_during_pending_ack_is_sent_next_and_nothing_is_lost(void)
+{
+    add_records(false);
+    iec104_tx_process();
+    const uint16_t first_end = sent_i_frame_count;
+    const iec104_alarm_record_t alarm = {.feeder = 2U, .phase = 1U, .active = 1U};
+
+    TEST_ASSERT_TRUE(iec104_event_log_add_alarm(&alarm, NULL));
+    iec104_replay_notify();
+    advance(0U);
+    TEST_ASSERT_EQUAL_UINT16(first_end, sent_i_frame_count);    /* Bekleyen onay varken yeni kayit gonderilmez. */
+    acknowledge(first_end);
+    TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
+    advance(STEP_TICKS);
+    iec104_tx_process();
+    TEST_ASSERT_EQUAL_UINT8(M_SP_TB_1, gsm_payload[TYPE_OFFSET]);
+    acknowledge(sent_i_frame_count);
+    advance(STEP_TICKS);
+    iec104_tx_process();
+    acknowledge(sent_i_frame_count);
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+}
+
+/* Canli kayit gonderildikten sonra onay gelmeden baglanti koparsa kayit bekleyenler arasinda kalir. */
+void test_live_record_without_ack_survives_link_loss_and_restart(void)
+{
+    add_live_fault();
+    advance(0U);
+    iec104_tx_process();
+    TEST_ASSERT_TRUE(0U < gsm_submissions);
+    close_link();
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+}
+
 /*** end of file ***/

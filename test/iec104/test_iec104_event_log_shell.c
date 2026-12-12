@@ -127,6 +127,21 @@ void test_test_command_valid_count_adds_requested_records(void)
     TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
 }
 
+/* Toplu test kaydi araligi kayit basina degil, sonda bir kez NVRAM'e yazar; kayitlar yeniden baslatmada bulunur. */
+void test_test_command_syncs_nvram_once_for_the_whole_batch(void)
+{
+    register_test_command();
+    breaker_get_power_line_by_idx_IgnoreAndReturn(NULL);
+    const bsp_rtc_t datetime = {.day = 1U, .month = 1U};
+    bsp_get_datetime_IgnoreAndReturn(datetime);
+    const uint32_t syncs = sync_calls;
+    char *args[] = {"iec104evtlog", "test", "5"};
+    TEST_ASSERT_EQUAL_INT(0, test_command.func(3, args));
+    TEST_ASSERT_EQUAL_UINT32(syncs + 1U, sync_calls);
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(5U, iec104_event_log_get_unsent_count());
+}
+
 void test_read_pages_are_bounded_newest_first_and_do_not_consume_events(void)
 {
     register_test_command();

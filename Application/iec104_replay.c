@@ -5,9 +5,11 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Baglanti kurulup GI tamamlandiktan sonra, haberlesme kesikken
- * birikmis olay gunlugu kayitlarini en yeniden eskiye spontane
- * (COT=3) gonderen replay sureci + RF uretici giris noktasi.
+ * Olay gunlugundeki gonderilmemis kalici kayitlari en yeniden eskiye
+ * spontane (COT=3) gonderen replay sureci ve uretici giris noktalari.
+ * Surec STARTDT'den 15 s sonra veya yeni kayit bildirimiyle baslar.
+ * Ariza ve alarm kayitlarini IEC104'e yalniz bu surec gonderir; DIN
+ * degisimi baglanti aciksa ayrica dogrudan gonderilir.
  * Kaynak: doc/Sartname_Uyum_Analizi_TEDAS_MLZ_2020-072.md madde 3.15
  * (sertname 2.2.4.2).
  *
@@ -25,23 +27,23 @@
 #include "contiki.h"
 #include "contiki_process.h"
 
-/* Kayit basina gecikme: GI yayicilariyla ayni tempo (tick = 1 ms). */
+/* Kayitlar arasi bekleme (tick = 1 ms). */
 #define REPLAY_RECORD_PERIOD_TICKS   100U
 /* Tikanik TX kuyrugu emniyeti: bozuk CRC artik yayimi kilitlemez
  * (spi_flash_log bozuk slotlari atlar); bu sayac yalnizca kuyrugun
  * uzun sure bosalmadigi durumda sureci durdurur. 150 x 100 ms = 15 s. */
 #define REPLAY_MAX_CONSEC_FAIL       150U
-/* STARTDT sonrasi emniyet suresi: IKM tipik "STARTDT -> GI" patlamasini
- * bitirsin; sure dolunca GI turuna bakilmaksizin replay kendiliginden
- * kalkar (sertname 2.2.4.2 - donen baglantida veri istek beklemeksizin
- * gider). Grup 3/4 surecleri daha once bitmisse tetik zaten atlamistir. */
+/* STARTDT sonrasi bekleme: IKM'nin tipik "STARTDT -> genel sorgu" trafigi
+ * bitsin; sure dolunca replay sorgu beklemeden kendiliginden baslar
+ * (sertname 2.2.4.2 - donen baglantida veri istek beklemeksizin gider).
+ * Suren sorguyu replay iec104_station_is_replay_blocked() ile bekler. */
 #define REPLAY_FALLBACK_TIMEOUT_S    15U
 
 PROCESS(iec104_replay_process, "iec104_replay_process");
 PROCESS(iec104_replay_fallback_timer, "iec104_replay_fallback_timer");
 
 static void iec104_replay_start_if_pending(void);
-static void wake_replay(void);
+static void record_done(uint16_t seq);
 
 PROCESS_THREAD(iec104_replay_process, ev, data)
 {
@@ -56,7 +58,7 @@ PROCESS_THREAD(iec104_replay_process, ev, data)
 
 	PROCESS_EXITHANDLER({
 		/* Soket kapandi: replay durumu NVRAM'e yazilir, kalan kayitlar
-		 * unsent kalir ve sonraki baglantinin GI'sinden sonra surer. */
+		 * unsent kalir ve sonraki baglantida gonderilir. */
 		(void)iec104_event_log_sync();
 		CSLOG("replay: kesinti, cikis\r\n");
 	});
@@ -93,7 +95,7 @@ PROCESS_THREAD(iec104_replay_process, ev, data)
 		if (iec104_event_log_get_unsent_count() > 0U)
 		{
 			if (iec104_event_log_read_newest_unsent(&record, &seq) &&
-                iec104_replay_send_record(&record, seq))
+                iec104_station_send_event_record(&record, seq, record_done))
 			{
 				sent_ok = true;
                 din_replayed = din_replayed || (record.kind == IEC104_EVENT_DIN_CHANGE);
@@ -139,10 +141,10 @@ PROCESS_THREAD(iec104_replay_process, ev, data)
 	PROCESS_END();
 }
 
-/* Tek atimlik emniyet sayaci: STARTDT'den REPLAY_FALLBACK_TIMEOUT_S kadar
- * sonra, GI tetikleri bugun kalmadiysa replay'i kendiliginden kaldirmaya
- * calisir. Kosul kontrolu replay_start_if_pending icinde - sayac bos yere
- * atesleyebilir. Surecten sonra kendiliginden olur; yeniden STARTDT
+/* Tek atimlik baslatma sureci: STARTDT'den REPLAY_FALLBACK_TIMEOUT_S kadar
+ * sonra veya iec104_replay_notify() poll'u ile replay'i baslatmayi dener.
+ * Kosul kontrolu replay_start_if_pending icinde - surec bos yere
+ * calisabilir. Surecten sonra kendiliginden olur; yeniden STARTDT
  * kalmadiysa calismiyorsa bastan baslatilir. */
 PROCESS_THREAD(iec104_replay_fallback_timer, ev, data)
 {
@@ -171,13 +173,12 @@ void iec104_replay_link_established(void)
 	}
 }
 
-/* STARTDT fallback and a live submission both use the same scheduler path.
- * Live submissions poll the existing one-shot process; no new timer or
- * retry layer is needed. The unsent range remains the persistent state. */
+/* STARTDT emniyet sayaci ve yeni kayit bildirimi ayni baslatma yolunu
+ * kullanir. Yeni kayit mevcut tek atimlik sureci poll ile uyandirir; ek
+ * zamanlayici veya yeniden deneme katmani yoktur. Kalici durum gonderilmemis
+ * kayit araligidir. */
 static void iec104_replay_start_if_pending(void)
 {
-    /* The existing semaphore serializes GI and replay. Do not discard a
-     * live event's replay trigger while a GI producer holds it. */
 	if (process_is_running(&iec104_replay_process))
 	{
 		return;
@@ -200,25 +201,16 @@ static void record_done(uint16_t seq)
     (void)iec104_event_log_sync();
 }
 
-static void wake_replay(void)
+void iec104_replay_notify(void)
 {
-    iec104_replay_link_established();
-    process_poll(&iec104_replay_fallback_timer);
-}
-
-bool iec104_replay_send_record(const iec104_event_record_t *record,
-                               uint16_t seq)
-{
-    const bool accepted = iec104_station_send_event_record(
-        record, seq, record_done);
     if (iec104_station_is_link_active() &&
         !process_is_running(&iec104_replay_process))
     {
-        /* Defer startup to the scheduler: no recursive replay submission
-         * from a transport failure or a synchronous discard callback. */
-        wake_replay();
+        /* Baslatma zamanlayiciya birakilir: uretici cagrisinin icinden
+         * gonderim yapilmaz. Poll, 15 s'lik beklemeyi atlatir. */
+        iec104_replay_link_established();
+        process_poll(&iec104_replay_fallback_timer);
     }
-    return accepted;
 }
 
 void iec104_report_din_change(uint8_t channel, bool active, cp56time2a_t time)
@@ -231,10 +223,14 @@ void iec104_report_din_change(uint8_t channel, bool active, cp56time2a_t time)
         CSLOG_ERR("DIN%u: IEC104 olay kaydi yazilamadi\r\n", (unsigned)(channel + 1U));
         return;
     }
+    /* DIN kaydi bilerek dogrudan gonderilir: replay yolundan giderse her
+     * canli degisimden sonra guncel DIN durumu da yeniden yayinlanirdi.
+     * Yeni DIN olaylarinin kalici gunlukten cikarilmasi ayri karardir. */
     if (iec104_station_is_link_active())
     {
-        (void)iec104_replay_send_record(&record, seq);
+        (void)iec104_station_send_event_record(&record, seq, record_done);
     }
+    iec104_replay_notify();
 }
 
 void iec104_report_fault_event(float fault_current, uint32_t fault_duration_ms,
@@ -242,11 +238,10 @@ void iec104_report_fault_event(float fault_current, uint32_t fault_duration_ms,
                                uint8_t type, uint8_t feeder_id, uint8_t phase_id)
 {
 	fault_log_t record;
-	uint16_t seq;
 	const fault_log_type_t log_type = (0U == type) ? FAULT_LOG_TYPE_TEMPORARY
 	                                               : FAULT_LOG_TYPE_PERMANENT;
 
-	/* 1) 15+15 listeleri (GI grup 3/4 bunlari okur). */
+	/* 1) 15+15 listeleri (QOI 23/24 ariza sorgulari bunlari okur). */
 	if (!fault_log_add(fault_current, fault_duration_ms, nominal_current_status,
 	                   power_status, type, feeder_id, phase_id))
 	{
@@ -257,32 +252,22 @@ void iec104_report_fault_event(float fault_current, uint32_t fault_duration_ms,
 
 	/* 2) 3 aylik kalici depo. Az once yazilan kayit olceklendirme dahil
 	 *    listeden geri okunur - akim olcegi (x10) tek yerde kalsin.
-	 *    add() araligi genisletir; bu yuzden asagidaki sync her iki
-	 *    durumda da gerekli: gonderim basarisiz olursa ve aralik
-	 *    NVRAM'e yazilmazsa kayit flash'ta durur ama unsent listesine
-	 *    girmez - enerji kesilirse kaybolur. */
+	 *    add() gonderilmemis araligi yazimdan once NVRAM'de ayirir; ayrica
+	 *    senkronizasyon gerekmez. */
 	if (!fault_log_read_nth(feeder_id, phase_id, log_type, 0U, &record))
 	{
 		CSLOG_ERR("report: kayit listeden geri okunamadi\r\n");
 		return;
 	}
 
-	if (!iec104_event_log_add(&record, &seq))
+	if (!iec104_event_log_add(&record, NULL))
 	{
 		CSLOG_ERR("report: olay gunlugune yazilamadi\r\n");
 		return;
 	}
 
-	/* 3) Hat aciksa olay aninda spontane gonder; ACK gelene kadar sakla. */
-	if (iec104_station_is_link_active())
-	{
-        const iec104_event_record_t event =
-            {.kind = IEC104_EVENT_FAULT, .payload.fault = record};
-        (void)iec104_replay_send_record(&event, seq);
-	}
-
-	/* Kayit basina bir nvram_sync() kabul edilebilir - olaylar seyrek. */
-	(void)iec104_event_log_sync();
+	/* 3) Kaydi replay sureci gonderir ve SCADA onayina kadar saklar. */
+	iec104_replay_notify();
 }
 
 /*** end of file ***/

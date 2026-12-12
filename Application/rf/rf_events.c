@@ -21,7 +21,6 @@
 #include "fault_log.h"
 /* HAL types must precede the legacy IEC104 Init macro. */
 #include "stm32u3xx_hal.h"
-#include "iec104_station.h"
 #include "cp56time2a.h"
 #include "iec104_replay.h"
 #include "iec104_event_log.h"
@@ -530,21 +529,16 @@ static bool save_fault(void)
     }
     if (!replay_added)
     {
-        uint16_t seq;
-
-        replay_added = iec104_event_log_add(&fault_record, &seq);
+        /* Kayit gonderilmemis araligi yazimdan once NVRAM'de ayirir;
+         * IEC104'e replay sureci gonderir. */
+        replay_added = iec104_event_log_add(&fault_record, NULL);
         if (!replay_added)
         {
             return false;
         }
-        if (iec104_station_is_link_active())
-        {
-            const iec104_event_record_t event =
-                {.kind = IEC104_EVENT_FAULT, .payload.fault = fault_record};
-            (void)iec104_replay_send_record(&event, seq);
-        }
+        iec104_replay_notify();
     }
-    return 0 == iec104_event_log_sync();
+    return true;
 }
 
 #ifndef NO_CONSOLE_LOG

@@ -32,8 +32,6 @@ typedef struct
     bool has_report;
     bool active;
     bool pending;
-    bool added;
-    uint16_t seq;
     iec104_alarm_record_t record;
 } alarm_delivery_t;
 
@@ -106,7 +104,6 @@ static bool set_pending(alarm_delivery_t *delivery, bool active,
             .active = active ? 1U : 0U
         };
         delivery->pending = true;
-        delivery->added = false;
         return true;
     }
     for (size_t line = 0U; line < MAX_POWER_LINE_COUNT; line++)
@@ -123,7 +120,6 @@ static bool set_pending(alarm_delivery_t *delivery, bool active,
                 .active = active ? 1U : 0U
             };
             delivery->pending = true;
-            delivery->added = false;
             return true;
         }
     }
@@ -156,27 +152,13 @@ rf_alarm_announce_t rf_alarm_announcement(char *out, unsigned int out_len,
 
 static bool deliver(alarm_delivery_t *delivery)
 {
-    if (!delivery->added)
-    {
-        if (!iec104_event_log_add_alarm(&delivery->record, &delivery->seq))
-        {
-            return storage_failed();
-        }
-        delivery->added = true;
-        const iec104_event_record_t record =
-        {
-            .kind = IEC104_EVENT_TRIP_FAILURE,
-            .payload.alarm = delivery->record
-        };
-        if (iec104_station_is_link_active())
-        {
-            (void)iec104_replay_send_record(&record, delivery->seq);
-        }
-    }
-    if (0 != iec104_event_log_sync())
+    /* Kayit gonderilmemis araligi yazimdan once NVRAM'de ayirir; IEC104'e
+     * replay sureci gonderir. */
+    if (!iec104_event_log_add_alarm(&delivery->record, NULL))
     {
         return storage_failed();
     }
+    iec104_replay_notify();
 #if defined(BSP_CONSOLE_LOG)
     /* Rising-edge console announcement. Guarded so no formatting
      * runs when logging is compiled out or the level is below
@@ -211,7 +193,6 @@ static bool deliver(alarm_delivery_t *delivery)
     delivery->has_report = true;
     delivery->active = (0U != delivery->record.active);
     delivery->pending = false;
-    delivery->added = false;
     if (delivery->active)
     {
         (void)rf_ack_stored_alarm(delivery->eui64);
@@ -366,8 +347,7 @@ rf_alarm_ack_result_t rf_alarm_acknowledge(const rf_alarm_ack_request_t *request
     const iec104_alarm_ack_record_t ack = {.time = cp56time2a_now(), .feeder = request->line,
         .phase = request->phase, .source = IEC104_ALARM_ACK_SOURCE_WEB, .user = IEC104_ALARM_ACK_USER_ADMIN,
         .event = event.event, .boot = event.boot, .uptime = event.uptime, .event_crc = event.crc};
-    uint16_t seq;
-    if (!iec104_event_log_add_alarm_ack(&ack, &seq))
+    if (!iec104_event_log_add_alarm_ack(&ack, NULL))
     {
         return RF_ALARM_ACK_STORAGE;
     }
@@ -378,11 +358,7 @@ rf_alarm_ack_result_t rf_alarm_acknowledge(const rf_alarm_ack_request_t *request
     }
     (void)rf_get_phase_data(request->line, (phase_id_t)request->phase, now_ms, &data);
     log_operator_ack(&data, &ack);
-    const iec104_event_record_t record = {.kind = IEC104_EVENT_TRIP_FAILURE_ACK, .payload.alarm_ack = ack};
-    if (iec104_station_is_link_active())
-    {
-        (void)iec104_replay_send_record(&record, seq);
-    }
+    iec104_replay_notify();
     rf_alarm_live(data.source, &ack.time);
     return RF_ALARM_ACK_OK;
 }

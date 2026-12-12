@@ -655,14 +655,21 @@ void iec104_event_log_test(uint16_t count)
         e.info.nominal_current_status = (uint8_t)(((idx % 3U) == 0U) ? 1U : 0U);
         e.info.power_status           = (uint8_t)(idx % 2U);
 
-        if (!iec104_event_log_add(&e, NULL))
+        /* Toplu test kaydi uretim yolundaki kayit basina NVRAM ayirmasini
+         * kullanmaz: N kayit N kez NVRAM silip yazardi. Kayitlar yazilir,
+         * aralik dongu sonunda bir kez kalicilastirilir. Arada enerji
+         * kesilirse yalniz test kayitlari replay araligina girmez. */
+        iec104_event_record_t record = {.kind = IEC104_EVENT_FAULT};
+        record.payload.fault = e;
+
+        if (!add_record(&record, NULL))
         {
             SHELL_LOG("evtlog test: add basarisiz (i=%u)\r\n", (unsigned)i);
             break;
         }
     }
 
-    (void)nvram_sync(false);
+    (void)iec104_event_log_sync();
 
     SHELL_LOG("evtlog test: %u kayit eklendi (%u fider kullaniliyor) - unsent=%u\r\n",
               (unsigned)count, (unsigned)feeder_count,

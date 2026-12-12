@@ -511,7 +511,7 @@ Yeni tür kalıcı düzen değişikliğidir. Yük 20 baytı aşmasa da eski yaz�
    - `iec104_event_log_add_din()` örneğiyle `iec104_event_log_add_<tur>()` yazılır: girdi denetlenir, kayıt `add_durable_record()` ile eklenir.
    - `visit_one()` geçerlilik denetimi `IEC104_EVENT_DIN_CHANGE >= v->out->kind` biçimindedir. Yeni tür son değer olduğunda bu karşılaştırma yeni değere çevrilmelidir; aksi hâlde kayıt okunurken geçersiz sayılır ve hiç gönderilmez.
    - `visit_dump()` bilinmeyen türü arıza kaydı gibi yazdırır; yeni tür için ayrı dal eklenir.
-3. **Kaydı üretin.** Ürün tarafında `Application/iec104_replay.c` içindeki `iec104_report_din_change()` örneği izlenir: kayıt günlüğe eklenir, bağlantı açıksa `iec104_replay_send_record()` ile hemen denenir. Gönderilemezse replay süreci kaydı sonra alır.
+3. **Kaydı üretin.** Ürün tarafında `Application/iec104_replay.c` içindeki `iec104_report_din_change()` örneği izlenir: kayıt günlüğe eklenir. Yeni kayıt türünde üretici kaydı ekledikten sonra yalnız `iec104_replay_notify()` çağırır; kaydı replay süreci gönderir. DIN değişimi bunun tek ayrığıdır ve bağlantı açıksa kaydı doğrudan da gönderir.
 4. **Nesneleri kurun** (`iec104_station.c`). `build_din_objects()` örneğiyle `build_<tur>_objects()` yazılır ve `build_record_objects()` içindeki `switch`'e `case` eklenir. İşlev `record_action_t` döndürür:
 
    | Dönüş | Ne zaman | Sonuç |
@@ -528,7 +528,7 @@ Yeni tür kalıcı düzen değişikliğidir. Yük 20 baytı aşmasa da eski yaz�
    - İkinci ASDU noktalardır; pencereye sığmazsa `tracked_record_t.rest_points` içinde saklanır ve `poll_tracked_record()` gönderir. Onay izlemesi (`iec104_track_ack()`) son ASDU gidince başlar.
 
    Daha fazla nesne, üçüncü bir ASDU veya başka bir tip (ör. `M_DP_TB_1`) gerekiyorsa `record_objects_t`, `tracked_record_t` ve `iec104_station_send_event_record()` birlikte değişir. Bu bir tasarım kararıdır (kural 3.1).
-7. **Replay tarafını kontrol edin.** Replay süreci (`iec104_replay_process`) en yeni gönderilmemiş kaydı `iec104_event_log_read_newest_unsent()` ile okur ve `iec104_replay_send_record()` üzerinden `iec104_station_send_event_record()`'a verir. Onay gelince `record_acknowledged()` kaydı gönderildi işaretler. Yeni tür için replay değişmez; yalnız DIN değişiminden sonra güncel DIN durumunun gönderilmesi gibi türe özel bir sonraki adım gerekiyorsa `din_replayed` örneği izlenir.
+7. **Replay tarafını kontrol edin.** Replay süreci (`iec104_replay_process`) en yeni gönderilmemiş kaydı `iec104_event_log_read_newest_unsent()` ile okur ve `iec104_station_send_event_record()`'a verir. Onay gelince `record_done()` kaydı gönderildi işaretler. Yeni tür için replay değişmez; yalnız DIN değişiminden sonra güncel DIN durumunun gönderilmesi gibi türe özel bir sonraki adım gerekiyorsa `din_replayed` örneği izlenir.
 8. **Belgeleri güncelleyin.** `iec104_station.c` akış haritası (kalıcı kayıt bölümü), tasarım belgesi 7.1 ("Kalıcı kayıtların teslimi" ve "Gönderilemeyen kayıt" satırları) ve `iec104_event_log.h` içindeki kapasite yorumu güncellenir (kural 3.9).
 
 ### D.3 Doğrulama (testler)
