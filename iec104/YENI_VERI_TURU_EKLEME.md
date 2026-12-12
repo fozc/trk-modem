@@ -49,7 +49,7 @@ Derleme ve test yolları ek iş gerektirmez. `.cproject` Debug ve Release için 
 1. Aşağıdaki kararlar uygulanmadan önce kullanıcıya sorulmalıdır: kalıcı veri düzeni (`nvram_t`, `iec104_event_record_t`), istasyon arayüzü (`iec104_station.h`) ve port sözleşmesi değişikliği, sorgu yanıtındaki küme sırasının veya paketlemenin değişmesi, yeni komutun ACT_TERM ve SBO davranışı.
 2. Kalıcı veri düzeni değişirse `persistent-data-change` iş akışı ve `.agents/project/project-overview.md` "Persistent-data layout" kuralları uygulanmalıdır.
 3. Type ID adlarındaki `_1` (`iec104_send_m_sp_na_1()` gibi) standarda aittir ve korunmalıdır. Başka işlev adına `_1` soneki eklenmemelidir.
-4. Gönderim kuyruğu eklenmemelidir. Gönderim işlevleri işlenen (gönderilen veya atlanan) nesne sayısını döndürmelidir; pencere veya TX dolarsa kalan nesneleri çağıran sonraki turda vermelidir (tasarım belgesi 7.2).
+4. Gönderim kuyruğu eklenmemelidir. Gönderim işlevleri `iec104_send_result_t` döndürmelidir: `sent` yalnız TX'e kabul edilen nesneleri sayar, `status` neden durulduğunu söyler (`OK`, `BUSY`, `INVALID`). Pencere veya TX dolarsa kalan nesneleri çağıran sonraki turda vermelidir (tasarım belgesi 7.2).
 5. Kodlanamayan nesne gönderim işlevinde loglanmalı ve atlanmalıdır; çağıran aynı indekste takılmamalıdır.
 6. İstasyon modülündeki paketleme (bir aile, kullanılan bütün hatları tek veri kümesinde taşır) geçici karardır. Yeni aile aynı düzenle eklenmeli ve `fill_currents()` üstündeki NOTE yorumu geçerliliğini korumalıdır. GSM/SCADA testinden sonra eski düzene dönülebilir.
 7. Arıza sorgularını (QOI 23, 24) kütüphane yürütür; istasyon yalnız veriyi `get_fault_data()` ile seçer. Yeni sorgu grubu da aynı ayrımla eklenmelidir.
@@ -175,7 +175,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
        /* Adim 1: Boy siniri. Sayi carpimdan once sinirlanir. */
        if (point_count > IEC104_M_DP_TB_1_MAX_POINTS)
        {
-           CSLOG_WARN("IEC104 M_DP_TB_1: Nokta sayisi siniri asiyor, sinir=%u\r\n",
+           IEC104_LOG_WARN("IEC104 M_DP_TB_1: Nokta sayisi siniri asiyor, sinir=%u\r\n",
                       (unsigned int)IEC104_M_DP_TB_1_MAX_POINTS);
 
            return 0U;
@@ -185,7 +185,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 
        if ((IEC104_ASDU_HEADER_LEN + body_len) > asdu_size)
        {
-           CSLOG_WARN("IEC104 M_DP_TB_1: Hedef tampon kisa, gereken=%u\r\n",
+           IEC104_LOG_WARN("IEC104 M_DP_TB_1: Hedef tampon kisa, gereken=%u\r\n",
                       (unsigned int)(IEC104_ASDU_HEADER_LEN + body_len));
 
            return 0U;
@@ -203,7 +203,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
            if (!is_time_encodable || (point->ioa > IEC104_IOA_MAX) || (point->value > DIQ_VALUE_MASK) ||
                ((point->quality & (uint8_t)~SIQ_QUALITY_MASK) != 0U))
            {
-               CSLOG_WARN("IEC104 M_DP_TB_1: Nokta %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)point_index,
+               IEC104_LOG_WARN("IEC104 M_DP_TB_1: Nokta %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)point_index,
                           (unsigned long)point->ioa);
 
                return 0U;
@@ -235,7 +235,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
            byte_index += IEC104_CP56TIME2A_LEN;
        }
 
-       CSLOG("IEC104 M_DP_TB_1: Kodlandi, COT=%u nokta=%u\r\n", (unsigned int)header->cause,
+       IEC104_LOG("IEC104 M_DP_TB_1: Kodlandi, COT=%u nokta=%u\r\n", (unsigned int)header->cause,
              (unsigned int)point_count);
 
        return byte_index;
@@ -243,14 +243,15 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
    ```
 
    `SIQ_QUALITY_MASK` (0xF0) aynı dosyada tanımlıdır. Tip SQ=1 ile de gerekiyorsa `iec104_asdu_build_m_sp_tb_1()` içindeki SQ dalı izlenir.
-3. **Tip başına gönderim işlevini yazın** (`iec104.c` bölüm 5). İşlev, `send_m_sp_tb_1()` işlevinin tip adları değiştirilmiş kopyasıdır ve aynı üç adımı izler: kodla (sığmazsa tek nesneye in), kodlanamayanı logla ve atla, I çerçevesi olarak gönder. `send_data_set()` bölüm 6'da olduğu için bu işlev ondan önce, bölüm 5'te tanımlanır.
+3. **Tip başına gönderim işlevini yazın** (`iec104.c` bölüm 5). İşlev, `send_m_sp_tb_1()` işlevinin tip adları değiştirilmiş kopyasıdır ve aynı üç adımı izler: kodla (sığmazsa tek nesneye in), kodlanamayan nesnede `INVALID` ile dur, I çerçevesi olarak gönder (reddedilirse `BUSY`). Kodlanamayan nesneyi atlama kararı çağırandadır: sorgu ve yayın için `send_data_set()` atlar, uygulama kendi karar verir. `send_data_set()` bölüm 6'da olduğu için bu işlev ondan önce, bölüm 5'te tanımlanır.
 
    ```c
    /* Zaman etiketli cift nokta (M_DP_TB_1). */
-   static size_t send_m_dp_tb_1(const iec104_asdu_header_t *header, const iec104_m_dp_tb_1_t *points,
-                                size_t point_count)
+   static iec104_send_result_t send_m_dp_tb_1(const iec104_asdu_header_t *header, const iec104_m_dp_tb_1_t *points,
+                                              size_t point_count)
    {
-       size_t done_count = 0U;
+       iec104_send_result_t result = { .status = IEC104_SEND_OK };
+       size_t               done_count = 0U;
 
        while (done_count < point_count)
        {
@@ -273,20 +274,23 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
            /* Adim 2 */
            if (asdu_len == 0U)
            {
-               log_skipped_object(IEC104_ASDU_TYPE_M_DP_TB_1, done_count);
-               done_count++;
-               continue;
+               result.status = IEC104_SEND_INVALID;
+               break;
            }
 
            /* Adim 3 */
-           if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
+           if (!iec104_session_send_asdu(&context.session, asdu, asdu_len))
+           {
+               result.status = IEC104_SEND_BUSY;
                break;
            }
 
            done_count += chunk_count;
        }
 
-       return done_count;
+       result.sent = done_count;
+
+       return result;
    }
    ```
 
@@ -294,23 +298,27 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 4. **Sorguya bağlayın** (`iec104.c`, `send_data_set()`). Bu `case` eklenmezse istasyonun bu tipte verdiği küme sorguyu olumsuz ACT_TERM ile bitirir.
 
    ```c
-           case IEC104_ASDU_TYPE_M_DP_TB_1:
-           {
-               const iec104_m_dp_tb_1_t *points = data->objects;
+               case IEC104_ASDU_TYPE_M_DP_TB_1:
+               {
+                   const iec104_m_dp_tb_1_t *points = data->objects;
 
-               *sent_count = send_m_dp_tb_1(header, &points[offset], count);
-           }
-           break;
+                   result = send_m_dp_tb_1(header, &points[done_count], count);
+               }
+               break;
    ```
 
    `iec104_port.h` içindeki `iec104_data_set_t` yorumunda `type_id` ve `objects` için izin verilen tip listesi güncellenir.
-5. **Genel gönderim işlevini ekleyin (yalnız kendiliğinden gönderim gerekiyorsa).** `M_ME_NC_1` yalnız sorguda kullanıldığı için genel işlevi yoktur; yeni tip de yalnız sorguda gerekiyorsa bu adım atlanır. Gerekiyorsa işlev `iec104.c` bölüm 9'da, `make_data_header()` sonrasında tanımlanır ve `iec104.h` içinde Doxygen ile bildirilir.
+5. **Genel gönderim işlevini ekleyin (yalnız kendiliğinden gönderim gerekiyorsa).** Dört mevcut tipin de genel işlevi vardır; yeni tip yalnız sorguda gerekiyorsa bu adım atlanır. Gerekiyorsa işlev `iec104.c` bölüm 9'da, `make_data_header()` sonrasında tanımlanır ve `iec104.h` içinde Doxygen ile bildirilir.
 
    ```c
-   size_t iec104_send_m_dp_tb_1(uint8_t cause, const iec104_m_dp_tb_1_t *points, size_t point_count)
+   iec104_send_result_t iec104_send_m_dp_tb_1(uint8_t cause, const iec104_m_dp_tb_1_t *points, size_t point_count)
    {
-       if ((points == NULL) || !iec104_can_send_data()) {
-           return 0U;
+       if ((points == NULL) && (point_count != 0U)) {
+           return (iec104_send_result_t){ .status = IEC104_SEND_INVALID };
+       }
+
+       if (!iec104_can_send_data()) {
+           return (iec104_send_result_t){ .status = IEC104_SEND_BUSY };
        }
 
        const iec104_asdu_header_t header = make_data_header(cause);
@@ -325,9 +333,9 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
     * @param[in] cause Iletim nedeni.
     * @param[in] points Gonderilecek noktalar (SQ=0).
     * @param[in] point_count Nokta sayisi.
-    * @return Islenen nokta sayisi; bkz. iec104_send_m_sp_na_1().
+    * @return Bkz. iec104_send_result_t.
     */
-   size_t iec104_send_m_dp_tb_1(uint8_t cause, const iec104_m_dp_tb_1_t *points, size_t point_count);
+   iec104_send_result_t iec104_send_m_dp_tb_1(uint8_t cause, const iec104_m_dp_tb_1_t *points, size_t point_count);
    ```
 
    Eski başlıkta `iec104_send_M_DP_TB_1_spontan()` bildirimi vardır; istasyon modülü bunu gerçeklemez ve ürün çağırmaz. Ürün bu adı kullanacaksa istasyon modülünde yeni işlevle gerçeklenmesi ayrı karardır.
@@ -398,7 +406,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 
        if (!iec104_is_c_dc_na_1_supported(ioa))
        {
-           CSLOG_WARN("IEC104 C_DC_NA_1: IOA=%lu tanimli degil, COT=47\r\n", (unsigned long)ioa);
+           IEC104_LOG_WARN("IEC104 C_DC_NA_1: IOA=%lu tanimli degil, COT=47\r\n", (unsigned long)ioa);
            (void)send_reply(reply, IEC104_FRAME_COT_UNKNOWN_IOA, true, false);
 
            return;
@@ -428,7 +436,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
            outcome     = is_accepted ? "uygulandi" : "uygulama reddetti";
        }
 
-       CSLOG("IEC104 C_DC_NA_1: IOA=%lu DCS=%u select=%u OA=%u: %s\r\n", (unsigned long)ioa, (unsigned int)state,
+       IEC104_LOG("IEC104 C_DC_NA_1: IOA=%lu DCS=%u select=%u OA=%u: %s\r\n", (unsigned long)ioa, (unsigned int)state,
              (unsigned int)is_select, (unsigned int)originator, outcome);
        (void)send_reply(reply, IEC104_FRAME_COT_ACT_CON, !is_accepted, is_accepted && !is_select);
    }
