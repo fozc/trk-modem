@@ -587,6 +587,46 @@ void test_runtime_config_waits_for_close_without_losing_unacknowledged_records(v
     TEST_ASSERT_TRUE(iec104_station_is_link_active());
 }
 
+/**
+ * @brief Baglanti acikken degisen ayarda SBO hemen gecerli olur; diger ayarlar baglanti kapanana kadar bekler.
+ * On kosul: SCADA bagli, SBO kapali, t3 60 s. Yeni ayarda SBO acik ve t3 120 s.
+ * Yontem:   iec104_process_config_changed() cagir; role 1'e select'siz execute ver. Sonra baglantiyi kapat.
+ * Beklenen: Baglanti acik kalir, t3 60 s kalir ve ayar hala bekler. Execute olumsuz ACT_CON (0x47) alir, role
+ *           surulmez (relay_set beklentisi yok). Baglanti kapaninca t3 120 s olur.
+ * Kaynak:   Kullanici karari 2026-12-12: SBO calisma aninda uygulanir, diger ayarlarin zamani degismez.
+ */
+void test_runtime_config_applies_sbo_immediately_and_defers_other_settings(void)
+{
+    config.t3_max        = 120U;
+    config.is_sbo_active = 1U;
+    nvram_get_iec104_config_IgnoreAndReturn(&config);
+    gsm_get_socket_state_ExpectAndReturn(IEC104_LISTENER_SOCKET, SOCKET_CONNECTED);
+    iec104_process_config_changed();
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
+    TEST_ASSERT_EQUAL_UINT16(60U, iec104_station_get_t3_timeout());
+    TEST_ASSERT_TRUE(config_apply_pending);
+
+    const uint16_t ns = received_i_frame_count;
+    const uint16_t nr = acked_count;
+    const uint8_t  execute[] =
+    {
+        0x68U, 14U, (uint8_t)(ns << 1U), (uint8_t)(ns >> 7U), (uint8_t)(nr << 1U), (uint8_t)(nr >> 7U),
+        45U, 1U, 6U, 0U, 1U, 0U, 0x12U, 0x27U, 0x00U, 0x01U
+    };
+
+    received_i_frame_count++;
+    iec104_station_receive(execute, sizeof(execute));
+    iec104_station_poll();
+    iec104_tx_process();
+    TEST_ASSERT_EQUAL_UINT8(45U, gsm_payload[TYPE_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(0x47U, gsm_payload[COT_OFFSET]);
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
+
+    iec104_process_socket_closed_cb();
+    TEST_ASSERT_EQUAL_UINT16(120U, iec104_station_get_t3_timeout());
+    TEST_ASSERT_FALSE(config_apply_pending);
+}
+
 void test_runtime_config_without_connected_master_prepares_new_listener(void)
 {
     iec104_station_reset();

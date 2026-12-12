@@ -88,6 +88,19 @@ void iec104_station_init(const iec104_station_io_t *io, const iec104_config_t *c
 bool iec104_station_set_config(const iec104_config_t *config);
 
 /**
+ * @brief SBO'yu ve select suresini oturum acikken de hemen uygular; baglanti, sorgu ve onay izleme etkilenmez.
+ *
+ * Ayar degisirse bekleyen select kayitlari silinir. SBO kapatildiktan sonra gelen execute select aranmadan
+ * uygulanir; SBO acildiktan sonra select'siz execute reddedilir. Ayni degerlerle cagri bekleyen select'i korur.
+ *
+ * @param[in] is_sbo_active    true: execute oncesi select zorunlu.
+ * @param[in] select_timeout_s Select ile execute arasindaki en uzun sure (saniye); 0 ise varsayilan sure.
+ *
+ * @return Ayar uygulandiysa true; istasyon ayarlari gecerli degilse false.
+ */
+bool iec104_station_set_sbo(bool is_sbo_active, uint16_t select_timeout_s);
+
+/**
  * @brief Role ve dijital giris IOA haritasini uygular; yalniz oturum kapaliyken kabul edilir.
  *
  * iec104_station_init() haritayi bos birakir. IOA'si 0 olan role veya DIN tanimsizdir: role komutu COT 47 alir,

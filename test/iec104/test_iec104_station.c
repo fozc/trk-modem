@@ -885,6 +885,142 @@ void test_invalid_initial_config_is_kept_and_connection_refused(void)
     start_transfer();
 }
 
+/* Role 1 icin C_SC_NA_1 komutu verir (SCO: 0x81 select, 0x01 execute) ve ilk yanitin COT baytini dondurur. */
+static uint8_t send_relay_1_command(uint16_t send_sequence, uint8_t sco)
+{
+    uint8_t command[16];
+
+    transport.frame_count = 0U;
+    make_i_frame(command, send_sequence, 45U, RELAY_1_IOA, sco);
+    receive(command, sizeof(command));
+    iec104_station_poll();
+    TEST_ASSERT_GREATER_THAN_UINT(0U, transport.frame_count);
+    TEST_ASSERT_EQUAL_HEX8(45U, transport.frames[0][6]);
+
+    return transport.frames[0][8];
+}
+
+/* SBO acik, select suresi 30 s ile kurar ve aktarimi baslatir. */
+static void start_with_sbo(void)
+{
+    iec104_config_t config = make_config();
+
+    config.is_sbo_active = 1U;
+    init_station(&config);
+    start_transfer();
+}
+
+/**
+ * @brief Oturum acikken SBO kapatilirsa bekleyen select'ten sonraki execute dogrudan uygulanir.
+ * On kosul: SBO acik, aktarim basladi, role 1 icin select kabul edildi.
+ * Yontem:   iec104_station_set_sbo(false, 30) cagir; execute ver.
+ * Beklenen: Select olumlu ACT_CON alir. Ayar true doner, baglanti acik kalir. Execute olumlu ACT_CON alir, role
+ *           bir kez surulur; yanitin N(S) degeri oturumun sirasini surdurur.
+ * Kaynak:   Kullanici karari 2026-12-12: yeni SBO ayari aninda gecerlidir.
+ */
+void test_sbo_disabled_at_runtime_executes_directly(void)
+{
+    start_with_sbo();
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(0U, 0x81U));
+    TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
+
+    TEST_ASSERT_TRUE(iec104_station_set_sbo(false, 30U));
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
+
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(1U, 0x01U));
+    TEST_ASSERT_EQUAL_UINT32(1U, product.call_count);
+    assert_i_frame(0U, 2U, 2U, 45U, 0x07U);
+    assert_i_frame(1U, 3U, 2U, 45U, 0x0AU);
+}
+
+/**
+ * @brief Oturum acikken SBO acilirsa select'siz execute reddedilir; select ve execute sirasi kabul edilir.
+ * On kosul: SBO kapali, aktarim basladi.
+ * Yontem:   iec104_station_set_sbo(true, 30) cagir; execute ver; sonra select ve execute ver.
+ * Beklenen: Ilk execute olumsuz ACT_CON (0x47) alir, role surulmez. Select ve ardindan execute olumlu ACT_CON
+ *           alir, role bir kez surulur. Baglanti acik kalir.
+ * Kaynak:   Kullanici karari 2026-12-12; handle_c_sc_na_1().
+ */
+void test_sbo_enabled_at_runtime_requires_select(void)
+{
+    start_transfer();
+    TEST_ASSERT_TRUE(iec104_station_set_sbo(true, 30U));
+
+    TEST_ASSERT_EQUAL_HEX8(0x47U, send_relay_1_command(0U, 0x01U));
+    TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
+
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(1U, 0x81U));
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(2U, 0x01U));
+    TEST_ASSERT_EQUAL_UINT32(1U, product.call_count);
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
+}
+
+/**
+ * @brief Select suresi degisirse bekleyen select gecersizlesir ve yeni sure uygulanir.
+ * On kosul: SBO acik (30 s), aktarim basladi, role 1 icin select kabul edildi.
+ * Yontem:   iec104_station_set_sbo(true, 5) cagir; execute ver. Sonra select ver, saati 5 s ilerlet, execute
+ *           ver. Sonra select ver, saati 4 s ilerlet, execute ver.
+ * Beklenen: Ilk execute olumsuz (eski select silindi). Sure dolduktan sonraki execute olumsuz. Sure icindeki
+ *           execute olumlu; role yalniz bir kez surulur.
+ * Kaynak:   iec104_set_sbo(): ayar degisirse select kayitlari silinir. Sureler host testinin sanal saatidir.
+ */
+void test_sbo_timeout_change_clears_select_and_applies_new_timeout(void)
+{
+    start_with_sbo();
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(0U, 0x81U));
+
+    TEST_ASSERT_TRUE(iec104_station_set_sbo(true, 5U));
+    TEST_ASSERT_EQUAL_HEX8(0x47U, send_relay_1_command(1U, 0x01U));
+
+    /* Toplam ilerleme t1'den (15 s) kisa tutulur: istasyonun cerceveleri bu testte onaylanmaz. */
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(2U, 0x81U));
+    mock_platform_set_tick(1000U + 5000U);
+    TEST_ASSERT_EQUAL_HEX8(0x47U, send_relay_1_command(3U, 0x01U));
+    TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
+
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(4U, 0x81U));
+    mock_platform_set_tick(1000U + 5000U + 4000U);
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(5U, 0x01U));
+    TEST_ASSERT_EQUAL_UINT32(1U, product.call_count);
+}
+
+/**
+ * @brief Ayni SBO ayari yeniden verilirse bekleyen select korunur.
+ * On kosul: SBO acik (30 s), aktarim basladi, role 1 icin select kabul edildi.
+ * Yontem:   iec104_station_set_sbo(true, 30) cagir; execute ver.
+ * Beklenen: Execute olumlu ACT_CON alir ve role bir kez surulur.
+ * Kaynak:   iec104_set_sbo(): ayni degerlerle cagri kayitlari korur.
+ */
+void test_same_sbo_setting_keeps_pending_select(void)
+{
+    start_with_sbo();
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(0U, 0x81U));
+
+    TEST_ASSERT_TRUE(iec104_station_set_sbo(true, 30U));
+
+    TEST_ASSERT_EQUAL_HEX8(0x07U, send_relay_1_command(1U, 0x01U));
+    TEST_ASSERT_EQUAL_UINT32(1U, product.call_count);
+}
+
+/**
+ * @brief Calisma aninda verilen SBO ayari yeniden baglantida gecerli kalir.
+ * On kosul: SBO kapali kuruldu; oturum acikken iec104_station_set_sbo(true, 30) cagrildi.
+ * Yontem:   Soketi resetle, aktarimi yeniden baslat, select'siz execute ver.
+ * Beklenen: Execute olumsuz ACT_CON alir, role surulmez.
+ * Kaynak:   iec104_close() ayarlari korur.
+ */
+void test_runtime_sbo_setting_survives_reconnect(void)
+{
+    start_transfer();
+    TEST_ASSERT_TRUE(iec104_station_set_sbo(true, 30U));
+
+    iec104_station_reset();
+    start_transfer();
+
+    TEST_ASSERT_EQUAL_HEX8(0x47U, send_relay_1_command(0U, 0x01U));
+    TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
+}
+
 /**
  * @brief Ilk STARTDT'de sira STARTDT_CON, M_EI_NA_1 ve LINK_ACTIVATED olur.
  * On kosul: Yeni TCP oturumu.
@@ -2582,6 +2718,94 @@ void test_din_channel_without_ioa_is_not_sent(void)
     TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+}
+
+/**
+ * @brief SBO degisikligi onay bekleyen kalici kaydi ve oturumun sira numaralarini bozmaz.
+ * On kosul: Aktarim basladi; bir DIN degisim kaydi gonderildi ve onay bekliyor.
+ * Yontem:   iec104_station_set_sbo(true, 30) cagir; kaydin cercevesini onayla.
+ * Beklenen: Ayar cagrisi cerceve uretmez ve geri cagri yapmaz; baglanti acik kalir. Onaydan sonra kayit geri
+ *           cagrisi bir kez gelir.
+ * Kaynak:   iec104_set_sbo() yalniz SBO ayarini ve select kayitlarini degistirir.
+ */
+void test_sbo_change_keeps_pending_record_ack(void)
+{
+    iec104_event_record_t record = { .kind = IEC104_EVENT_DIN_CHANGE };
+
+    (void)memcpy(&record.payload.din.time, data_time, sizeof(data_time));
+    record.payload.din.channel = 0U;
+    record.payload.din.active  = 1U;
+    record_ack.call_count      = 0U;
+    start_transfer();
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+
+    TEST_ASSERT_TRUE(iec104_station_set_sbo(true, 30U));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
+    TEST_ASSERT_TRUE(iec104_station_is_replay_blocked());
+
+    acknowledge(2U);
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+}
+
+/**
+ * @brief SBO degisikligi suren sorguyu kesmez; sorgu olumlu ACT_TERM ile biter.
+ * On kosul: Hat 1 verisi tanimli, k=1. QOI 20 sorgusu basladi ve pencere dolu oldugu icin suruyor.
+ * Yontem:   iec104_station_set_sbo(true, 30) cagir; her cerceveyi onaylayarak sorguyu ilerlet.
+ * Beklenen: Ayar cagrisi cerceve uretmez. Sorgu tip 100, COT 10 (olumlu) ACT_TERM ile biter; baglanti acik.
+ * Kaynak:   iec104_set_sbo() sorgu durumuna dokunmaz.
+ */
+void test_sbo_change_does_not_interrupt_interrogation(void)
+{
+    uint8_t         interrogation[16];
+    iec104_config_t config        = make_config();
+    power_line_t   *line          = use_line_1();
+    bool            is_terminated = false;
+    uint16_t        next_sequence = 1U;
+
+    for (uint32_t phase = 0U; phase < (uint32_t)PHASE_MAX; phase++)
+    {
+        line->iec104.anlik_akim[phase]    = iec104_make_ioa_3byte(CURRENT_IOA + phase);
+        line->iec104.enerji_varyok[phase] = iec104_make_ioa_3byte(ENERGY_IOA + phase);
+    }
+
+    set_rf_line_data(1U);
+    config.k_max = 1U;
+    config.w_max = 1U;
+    init_station(&config);
+    start_transfer();
+    acknowledge(next_sequence);
+    make_i_frame(interrogation, 0U, 100U, 0U, 20U);
+    interrogation[4] = (uint8_t)(next_sequence << 1U); /* N(R): M_EI onaylandi, geri gidemez. */
+    transport.frame_count = 0U;
+    receive(interrogation, sizeof(interrogation));
+    iec104_station_poll();
+
+    /* w=1 oldugu icin istasyon S cercevesi de gonderir; sayi yerine degismedigi denetlenir. */
+    const size_t frame_count = transport.frame_count;
+
+    TEST_ASSERT_GREATER_THAN_UINT(0U, frame_count);
+    TEST_ASSERT_TRUE(iec104_station_set_sbo(true, 30U));
+    TEST_ASSERT_EQUAL_UINT(frame_count, transport.frame_count);
+
+    for (uint32_t step = 0U; (step < 20U) && !is_terminated; step++)
+    {
+        const uint8_t *frame = transport.frames[transport.frame_count - 1U];
+
+        is_terminated = (frame[6] == 100U) && (frame[8] == 0x0AU);
+        if (!is_terminated)
+        {
+            next_sequence++;
+            transport.frame_count = 0U;
+            acknowledge(next_sequence);
+            TEST_ASSERT_GREATER_THAN_UINT_MESSAGE(0U, transport.frame_count, "sorgu ilerlemedi");
+        }
+    }
+
+    TEST_ASSERT_TRUE_MESSAGE(is_terminated, "sorgu olumlu ACT_TERM ile bitmedi");
+    TEST_ASSERT_TRUE(iec104_station_is_link_active());
 }
 
 /**

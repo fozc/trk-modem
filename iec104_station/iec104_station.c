@@ -271,13 +271,18 @@ static void close_connection(iec104_station_close_reason_t reason)
     }
 }
 
-/* Kalici ayarlari kutuphane ayarlarina cevirir: sureler saniyeden milisaniyeye; SBO suresi 0 ise
- * IEC104_STATION_SBO_SELECT_TIMEOUT_S kullanilir. */
+/* Ayardaki select suresi saniyedir; 0 ise IEC104_STATION_SBO_SELECT_TIMEOUT_S kullanilir. */
+static uint32_t select_timeout_to_ms(uint16_t select_timeout_s)
+{
+    const uint32_t timeout_s = (select_timeout_s != 0U) ? select_timeout_s
+                                                        : (uint32_t)IEC104_STATION_SBO_SELECT_TIMEOUT_S;
+
+    return timeout_s * MS_PER_SECOND;
+}
+
+/* Kalici ayarlari kutuphane ayarlarina cevirir: sureler saniyeden milisaniyeye. */
 static iec104_protocol_config_t make_library_config(const iec104_config_t *config)
 {
-    uint32_t select_timeout_s = (config->sbo_execute_timeout != 0U) ? config->sbo_execute_timeout
-                                                                     : (uint32_t)IEC104_STATION_SBO_SELECT_TIMEOUT_S;
-
     return (iec104_protocol_config_t){
         .common_address     = config->common_address,
         .originator_address = config->originator_address,
@@ -287,7 +292,7 @@ static iec104_protocol_config_t make_library_config(const iec104_config_t *confi
         .t2_ms              = (uint32_t)config->t2_max * MS_PER_SECOND,
         .t3_ms              = (uint32_t)config->t3_max * MS_PER_SECOND,
         .is_sbo_active      = (config->is_sbo_active != 0U),
-        .select_timeout_ms  = select_timeout_s * MS_PER_SECOND
+        .select_timeout_ms  = select_timeout_to_ms(config->sbo_execute_timeout)
     };
 }
 
@@ -363,6 +368,18 @@ bool iec104_station_set_config(const iec104_config_t *config)
     apply_config();
 
     return station.is_config_ready;
+}
+
+bool iec104_station_set_sbo(bool is_sbo_active, uint16_t select_timeout_s)
+{
+    if (!iec104_set_sbo(is_sbo_active, select_timeout_to_ms(select_timeout_s))) {
+        return false;
+    }
+
+    station.config.is_sbo_active       = is_sbo_active ? 1U : 0U;
+    station.config.sbo_execute_timeout = select_timeout_s;
+
+    return true;
 }
 
 bool iec104_station_set_io_map(const iec104_local_io_config_t *settings)

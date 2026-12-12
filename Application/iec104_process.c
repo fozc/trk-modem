@@ -157,6 +157,11 @@ void iec104_process_config_changed(void)
     iec104_config = *new_config;
     local_io_config = *nvram_get_ioa_io();
     config_apply_pending = true;
+    /* SBO ayari baglanti kapanmadan hemen gecerli olur; diger ayarlar baglanti kapaninca uygulanir. Cagri
+     * reddedilirse (istasyon ayarlari gecersiz) SBO da diger ayarlarla birlikte uygulanir. */
+    if (!iec104_station_set_sbo(iec104_config.is_sbo_active != 0U, iec104_config.sbo_execute_timeout)) {
+        CSLOG_WARN("IEC104: SBO ayari hemen uygulanamadi, baglanti kapaninca uygulanacak\r\n");
+    }
     /* No connected master: prepare the listener with the new settings. */
     const uint8_t socket_state = gsm_get_socket_state(IEC104_LISTENER_SOCKET);
     if ((SOCKET_CONNECTED != socket_state) &&
