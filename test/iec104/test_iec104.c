@@ -71,6 +71,7 @@ typedef enum
     PUBLISH_FAKE_BAD_TYPE,          /* Ilk kume gonderilmeyen bir tip bildirir. */
     PUBLISH_FAKE_NULL_OBJECTS,      /* Ilk kume nesne bildirir ama dizi vermez. */
     PUBLISH_FAKE_NEVER_END,         /* Hep bos kume verir, END donmez. */
+    PUBLISH_FAKE_BAD_OBJECT,        /* Ilk kumenin 62. noktasi kodlanamaz (IOA 24 biti asar). */
     PUBLISH_FAKE_MAX_SETS           /* Sinirdaki son kume (255) tek nokta tasir, oncekiler bostur; 256 END doner. */
 } publish_fake_mode_t;
 
@@ -207,6 +208,10 @@ static iec104_data_status_t get_publish_data(uint8_t publish_id, size_t data_ind
 
     for (size_t i = 0U; i < object_count; i++) {
         publish_points[i] = (iec104_m_sp_na_1_t){ .ioa = base_ioa + (uint32_t)i, .value = true };
+    }
+
+    if ((publish_fake_mode == PUBLISH_FAKE_BAD_OBJECT) && (data_index == 0U)) {
+        publish_points[61].ioa = 0x01000000U;
     }
 
     data->object_count = object_count;
@@ -492,7 +497,10 @@ void test_send_m_me_tf_1_splits_values_into_frames(void)
     start(12U);
     TEST_ASSERT_EQUAL_UINT(16U, IEC104_M_ME_TF_1_MAX_VALUES);
 
-    TEST_ASSERT_EQUAL_UINT(20U, iec104_send_m_me_tf_1(COT_SPONTANEOUS, values, 20U));
+    const iec104_send_result_t result = iec104_send_m_me_tf_1(COT_SPONTANEOUS, values, 20U);
+
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(20U, result.sent);
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT8(TYPE_M_ME_TF_1, transport.frames[0][TYPE_OFFSET]);
@@ -528,7 +536,10 @@ void test_send_m_sp_tb_1_splits_points_into_frames(void)
     start(12U);
     TEST_ASSERT_EQUAL_UINT(22U, IEC104_M_SP_TB_1_MAX_POINTS);
 
-    TEST_ASSERT_EQUAL_UINT(23U, iec104_send_m_sp_tb_1(COT_SPONTANEOUS, points, 23U));
+    const iec104_send_result_t result = iec104_send_m_sp_tb_1(COT_SPONTANEOUS, points, 23U);
+
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(23U, result.sent);
 
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT8(TYPE_M_SP_TB_1, transport.frames[0][TYPE_OFFSET]);
@@ -555,17 +566,23 @@ void test_send_reports_accepted_count_when_window_fills(void)
     start(2U);
     TEST_ASSERT_EQUAL_UINT(60U, IEC104_M_SP_NA_1_MAX_POINTS);
 
-    size_t sent_count = iec104_send_m_sp_na_1(COT_SPONTANEOUS, points, 70U);
+    iec104_send_result_t result = iec104_send_m_sp_na_1(COT_SPONTANEOUS, points, 70U);
+    const size_t         sent_count = result.sent;
 
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_BUSY, result.status);
     TEST_ASSERT_EQUAL_UINT(60U, sent_count);
     TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT8(60U, transport.frames[0][VSQ_OFFSET]);
-    TEST_ASSERT_EQUAL_UINT(0U, iec104_send_m_sp_na_1(COT_SPONTANEOUS, &points[sent_count], 70U - sent_count));
+    result = iec104_send_m_sp_na_1(COT_SPONTANEOUS, &points[sent_count], 70U - sent_count);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_BUSY, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
 
     /* M_EI (N(S)=0) ve ilk veri cercevesi (N(S)=1) onaylanir. */
     receive_s_ack(2U);
 
-    TEST_ASSERT_EQUAL_UINT(10U, iec104_send_m_sp_na_1(COT_SPONTANEOUS, &points[sent_count], 70U - sent_count));
+    result = iec104_send_m_sp_na_1(COT_SPONTANEOUS, &points[sent_count], 70U - sent_count);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(10U, result.sent);
     TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
     TEST_ASSERT_EQUAL_UINT8(10U, transport.frames[1][VSQ_OFFSET]);
     TEST_ASSERT_EQUAL_UINT32(points[60].ioa, read_first_ioa(1U));
@@ -585,7 +602,7 @@ void test_send_is_gated_before_start_and_during_interrogation(void)
 
     TEST_ASSERT_TRUE(iec104_init(&config));
     TEST_ASSERT_TRUE(iec104_open());
-    TEST_ASSERT_EQUAL_UINT(0U, iec104_send_m_sp_na_1(COT_SPONTANEOUS, &point, 1U));
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_BUSY, iec104_send_m_sp_na_1(COT_SPONTANEOUS, &point, 1U).status);
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 
     /* k=2: M_EI ve ACT_CON pencereyi doldurur, sorgu veri asamasinda bekler. */
@@ -595,19 +612,52 @@ void test_send_is_gated_before_start_and_during_interrogation(void)
     transport.frame_count = 0U;
 
     TEST_ASSERT_FALSE(iec104_can_send_data());
-    TEST_ASSERT_EQUAL_UINT(0U, iec104_send_m_sp_na_1(COT_SPONTANEOUS, &point, 1U));
-    TEST_ASSERT_EQUAL_UINT(0U, iec104_send_m_sp_na_1(COT_SPONTANEOUS, NULL, 1U));
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_BUSY, iec104_send_m_sp_na_1(COT_SPONTANEOUS, &point, 1U).status);
+    TEST_ASSERT_EQUAL_UINT(0U, iec104_send_m_sp_na_1(COT_SPONTANEOUS, &point, 1U).sent);
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
 }
 
 /**
- * @brief Kodlanamayan nokta atlanir ve islenmis sayilir; onundeki ve arkasindaki noktalar gider.
- * On kosul: Aktarim basladi, pencere genis. 61. noktanin IOA'si 24 biti asiyor.
- * Yontem:   62 noktayi M_SP_NA_1 ile gonder.
- * Beklenen: Donus 62. Iki cerceve: ilk 60 nokta ve IOA=161 tasiyan son nokta; bozuk nokta hatta yok.
- * Kaynak:   Kullanici karari 2026-12-11: kodlanamayan nesne loglanir, atlanir, gonderim surer.
+ * @brief Gonderim kodlanamayan nesnede durur; sent yalniz TX'e verilen nesneleri sayar.
+ * On kosul: Aktarim basladi, pencere genis. Dizide tek bozuk nokta var (IOA 24 biti asiyor).
+ * Yontem:   Bozuk nokta basta, ortada (7. nokta) ve sonda iken 10 noktayi M_SP_NA_1 ile gonder.
+ * Beklenen: INVALID ve sent = bozuk noktanin indeksi (0, 6, 9). Bozuk nokta ve arkasindakiler hatta yok.
+ * Kaynak:   Kullanici karari 2026-12-12: public gonderim gecersiz nesnede durur, atlama karari uygulamanindir.
  */
-void test_send_skips_unencodable_point_and_continues(void)
+void test_send_stops_at_unencodable_point_and_reports_its_index(void)
+{
+    static const size_t bad_indexes[] = { 0U, 6U, 9U };
+
+    for (size_t test = 0U; test < 3U; test++)
+    {
+        iec104_m_sp_na_1_t points[10];
+
+        for (size_t i = 0U; i < 10U; i++) {
+            points[i] = (iec104_m_sp_na_1_t){ .ioa = 100U + (uint32_t)i, .value = true };
+        }
+
+        points[bad_indexes[test]].ioa = 0x01000000U;
+        start(64U);
+
+        const size_t               frames_before = count_i_frames();
+        const iec104_send_result_t result        = iec104_send_m_sp_na_1(COT_SPONTANEOUS, points, 10U);
+
+        TEST_ASSERT_EQUAL_INT(IEC104_SEND_INVALID, result.status);
+        TEST_ASSERT_EQUAL_UINT(bad_indexes[test], result.sent);
+        /* Bozuk noktadan onceki noktalar nesne basina bir cerceveyle gider. */
+        TEST_ASSERT_EQUAL_UINT(bad_indexes[test], count_i_frames() - frames_before);
+        TEST_ASSERT_EQUAL_UINT(0U, count_frames_with_first_ioa(100U + (uint32_t)bad_indexes[test] + 1U));
+    }
+}
+
+/**
+ * @brief Uygulama INVALID sonucunda bozuk noktayi atlayip kalanini gonderebilir.
+ * On kosul: Aktarim basladi. 62 noktanin 61.'si bozuk.
+ * Yontem:   Gonder; INVALID donunce sent + 1'den surdur.
+ * Beklenen: Ilk cagri INVALID, sent 60 (tek cerceve); ikinci cagri OK, sent 1 ve IOA=161.
+ * Kaynak:   iec104_send_result_t sozlesmesi.
+ */
+void test_application_can_skip_the_unencodable_point_and_continue(void)
 {
     iec104_m_sp_na_1_t points[62];
 
@@ -618,14 +668,66 @@ void test_send_skips_unencodable_point_and_continues(void)
     points[60].ioa = 0x01000000U;
     start(12U);
 
-    size_t sent_count = iec104_send_m_sp_na_1(COT_SPONTANEOUS, points, 62U);
+    iec104_send_result_t result = iec104_send_m_sp_na_1(COT_SPONTANEOUS, points, 62U);
 
-    TEST_ASSERT_EQUAL_UINT(62U, sent_count);
-    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
-    TEST_ASSERT_EQUAL_UINT32(100U, read_first_ioa(0U));
-    TEST_ASSERT_EQUAL_UINT8(60U, transport.frames[0][IEC104_APCI_LEN + 1U]);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_INVALID, result.status);
+    TEST_ASSERT_EQUAL_UINT(60U, result.sent);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT8(60U, transport.frames[0][VSQ_OFFSET]);
+
+    result = iec104_send_m_sp_na_1(COT_SPONTANEOUS, &points[61], 1U);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(1U, result.sent);
     TEST_ASSERT_EQUAL_UINT32(161U, read_first_ioa(1U));
-    TEST_ASSERT_EQUAL_UINT8(1U, transport.frames[1][IEC104_APCI_LEN + 1U]);
+}
+
+/**
+ * @brief Gecersiz cagri INVALID ve sent 0 doner; bos dizi OK'dir.
+ * On kosul: Aktarim basladi.
+ * Yontem:   NULL dizi ve sayi 1; gecersiz iletim nedeni (0); sayi 0.
+ * Beklenen: Ilk ikisi INVALID, sent 0; ucuncusu OK, sent 0. Hatta veri cercevesi yok.
+ * Kaynak:   iec104_send_status_t; iec104_frame_build_asdu() iletim nedeni denetimi.
+ */
+void test_send_rejects_invalid_call_without_sending(void)
+{
+    const iec104_m_sp_tb_1_t point = { .ioa = 0x10U, .value = true };
+
+    start(12U);
+
+    const size_t         frames_before = count_i_frames();
+    iec104_send_result_t result        = iec104_send_m_sp_tb_1(COT_SPONTANEOUS, NULL, 1U);
+
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_INVALID, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
+    result = iec104_send_m_sp_tb_1(0U, &point, 1U);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_INVALID, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
+    result = iec104_send_m_sp_tb_1(COT_SPONTANEOUS, NULL, 0U);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
+    TEST_ASSERT_EQUAL_UINT(frames_before, count_i_frames());
+}
+
+/**
+ * @brief Gonderilmeyen (kodlanamayan) kayit icin onay izlemesi baslatan uygulama onay alinmis sanmaz.
+ * On kosul: Aktarim basladi, onceki cerceveler onayli. Kayit noktasi bozuk.
+ * Yontem:   Gonder; sonuc OK degilse izleme baslatma.
+ * Beklenen: INVALID, sent 0; hatta cerceve yok. Uygulama sonucu OK ile sinadigi icin kaydi tuketmez.
+ * Kaynak:   iec104_send_result_t sozlesmesi; bagimsiz ornekte bulunan sessiz kayip (2026-12-12).
+ */
+void test_unencodable_record_is_not_reported_as_sent(void)
+{
+    const iec104_m_sp_tb_1_t record = { .ioa = 0x01000000U, .value = true };
+
+    start(12U);
+    acknowledge_all();
+
+    const size_t               frames_before = count_i_frames();
+    const iec104_send_result_t result        = iec104_send_m_sp_tb_1(COT_SPONTANEOUS, &record, 1U);
+
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_INVALID, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
+    TEST_ASSERT_EQUAL_UINT(frames_before, count_i_frames());
 }
 
 /* ---- Yayin: iec104_publish() ---- */
@@ -769,6 +871,29 @@ void test_publish_rejects_invalid_data_set(void)
 
     TEST_ASSERT_EQUAL(IEC104_PUBLISH_ERROR, iec104_publish(NULL, PUBLISH_A));
     TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+}
+
+/**
+ * @brief Yayin kodlanamayan nesnede takilmaz: nesne atlanir, arkasindakiler ve sonraki kumeler gider.
+ * On kosul: Aktarim basladi, pencere genis. Ilk kumenin 62. noktasi kodlanamaz.
+ * Yontem:   Yayini tek cagriyla yurut.
+ * Beklenen: DONE. Bozuk nokta hatta yok; 61. ve 63. noktalar (IOA 7060 ve 7062) ile son kumenin noktasi (7200) gider.
+ * Kaynak:   Kullanici karari 2026-12-12: public gonderim gecersiz nesnede durur, sorgu ve yayin atlayip surdurur.
+ */
+void test_publish_skips_unencodable_object_and_finishes(void)
+{
+    iec104_publish_t publish = {0};
+
+    publish_fake_mode = PUBLISH_FAKE_BAD_OBJECT;
+    start(64U);
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7000U));
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7060U));
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7062U));
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7200U));
+    TEST_ASSERT_EQUAL_UINT(0U, publish.data_index);
+    TEST_ASSERT_EQUAL_UINT(0U, publish.offset);
 }
 
 /**

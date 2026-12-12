@@ -312,7 +312,7 @@ static void send_event(void)
 {
     const iec104_m_sp_na_1_t point = { .ioa = 0x10U, .value = true };
 
-    TEST_ASSERT_EQUAL_UINT(1U, iec104_send_m_sp_na_1(IEC104_FRAME_COT_SPONTANEOUS, &point, 1U));
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, iec104_send_m_sp_na_1(IEC104_FRAME_COT_SPONTANEOUS, &point, 1U).status);
 }
 
 /* Sorgu suruyorsa veri kapisi kapalidir. Yalniz aktarim acik ve yanit yuvasi bosken anlamlidir. */

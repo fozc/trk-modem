@@ -120,36 +120,58 @@ bool iec104_is_tracked_ack_received(void);
  */
 bool iec104_can_send_data(void);
 
+/** @brief Gonderim islevlerinin sonucu. */
+typedef enum
+{
+    IEC104_SEND_OK = 0,     /* Butun nesneler TX'e kabul edildi. */
+    IEC104_SEND_BUSY,       /* Simdi gonderilemiyor (aktarim kapali, kapi kapali, pencere dolu, tasima reddetti);
+                               kalan nesneler sonra yeniden verilir. */
+    IEC104_SEND_INVALID     /* objects[sent] kodlanamiyor (IOA 24 biti asiyor, kalitede ayrilmis bit, gecersiz zaman)
+                               veya cagri gecersiz (NULL dizi, gecersiz iletim nedeni). Yeniden denemek sonucu
+                               degistirmez. */
+} iec104_send_status_t;
+
+/**
+ * @brief Gonderim sonucu: neden duruldugu ve kac nesnenin gittigi.
+ * @note sent yalniz TX'e kabul edilen nesneleri sayar; dizinin basindan itibaren ardisiktir. SCADA onayi ayridir
+ *       (iec104_track_ack). BUSY'de cagiran &objects[sent] ile sonra surdurur. INVALID'de objects[sent] gitmemistir
+ *       ve arkasindakiler denenmemistir; o nesneyi atlamak (sent + 1'den surdurmek) veya gonderimi birakmak
+ *       uygulamanin kararidir. Gecersiz iletim nedeninde hicbir nesne gitmez; atlamak sonucu degistirmez.
+ *       Kodlanamayan nesneden onceki nesneler tek tek, nesne basina bir I cercevesiyle gidebilir.
+ */
+typedef struct
+{
+    iec104_send_status_t status;
+    size_t               sent;
+} iec104_send_result_t;
+
 /**
  * @brief M_SP_NA_1 (tek nokta) gonderir; diziyi gerekirse birden fazla I cercevesine boler.
  * @param[in] cause Iletim nedeni (ornegin IEC104_FRAME_COT_SPONTANEOUS).
  * @param[in] points Gonderilecek noktalar; IOA'lar ardisik olmak zorunda degildir (SQ=0).
- * @param[in] point_count Nokta sayisi.
- * @return Islenen nokta sayisi. point_count'tan kucukse (pencere dolu, tasima reddetti veya
- *         iec104_can_send_data() false) cagiran kalan noktalari sonraki turda &points[donus] ile yeniden verir.
- * @note Kodlanamayan nokta (IOA 24 biti asiyor, kalitede ayrilmis bit, gecersiz zaman) loglanir, atlanir ve
- *       islenmis sayilir; arkasindaki noktalar gonderilir. Cagiran hicbir durumda ayni indekste takilmaz.
+ * @param[in] point_count Nokta sayisi; 0 ise sonuc OK'dir.
+ * @return Bkz. iec104_send_result_t.
  */
-size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, size_t point_count);
+iec104_send_result_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, size_t point_count);
 
 /**
  * @brief M_SP_TB_1 (zaman etiketli tek nokta) gonderir; diziyi gerekirse birden fazla I cercevesine boler.
  * @param[in] cause Iletim nedeni.
- * @param[in] points Gonderilecek noktalar (SQ=0).
+ * @param[in] points Gonderilecek noktalar (SQ=0). Zaman etiketini uygulama verir.
  * @param[in] point_count Nokta sayisi.
- * @return Islenen nokta sayisi; bkz. iec104_send_m_sp_na_1().
+ * @return Bkz. iec104_send_result_t.
  */
-size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, size_t point_count);
+iec104_send_result_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, size_t point_count);
 
 /**
  * @brief M_ME_TF_1 (zaman etiketli kisa kayan noktali olcum) gonderir; diziyi gerekirse birden fazla I
  *        cercevesine boler.
  * @param[in] cause Iletim nedeni.
- * @param[in] values Gonderilecek olcumler (SQ=0).
+ * @param[in] values Gonderilecek olcumler (SQ=0). Zaman etiketini uygulama verir.
  * @param[in] value_count Olcum sayisi.
- * @return Islenen olcum sayisi; bkz. iec104_send_m_sp_na_1().
+ * @return Bkz. iec104_send_result_t.
  */
-size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count);
+iec104_send_result_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count);
 
 /**
  * @brief Birden fazla turda suren bir yayinin kaldigi yer.

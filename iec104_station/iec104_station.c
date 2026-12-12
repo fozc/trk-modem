@@ -477,7 +477,8 @@ static void send_battery_warning(void)
         return;
     }
 
-    if (iec104_send_m_sp_na_1(IEC104_FRAME_COT_SPONTANEOUS, &point, 1U) == 1U)
+    /* Kodlanamayan nokta (INVALID) yeniden denenmez: gonderilmis gibi isaretlenir, yoksa her turda loglanirdi. */
+    if (iec104_send_m_sp_na_1(IEC104_FRAME_COT_SPONTANEOUS, &point, 1U).status != IEC104_SEND_BUSY)
     {
         station.has_battery_sent = true;
         station.last_battery_siq = siq_byte;
@@ -844,7 +845,8 @@ bool iec104_station_send_din_states(void)
         return true;
     }
 
-    return iec104_send_m_sp_na_1(IEC104_FRAME_COT_SPONTANEOUS, station.data_objects.m_sp_na_1, count) == count;
+    return iec104_send_m_sp_na_1(IEC104_FRAME_COT_SPONTANEOUS, station.data_objects.m_sp_na_1, count).status !=
+           IEC104_SEND_BUSY;
 }
 
 /*
@@ -1100,34 +1102,52 @@ bool iec104_station_send_event_record(const iec104_event_record_t *record, uint1
         return true;
     }
 
-    /* Adim 3: Ilk ASDU. Gitmezse hatta hicbir sey yoktur; cagiran ayni kaydi yeniden verir. */
-    const uint8_t cause = IEC104_FRAME_COT_SPONTANEOUS;
+    /* Adim 3: Ilk ASDU. BUSY ise hatta hicbir sey yoktur; cagiran ayni kaydi yeniden verir. Kutuphane nesneyi
+     * kodlayamazsa (INVALID; Adim 1 kurallari bunu onler) kayit hic gitmeyecektir: Adim 2'deki gibi atlanir. */
+    const uint8_t        cause  = IEC104_FRAME_COT_SPONTANEOUS;
+    iec104_send_status_t status = IEC104_SEND_OK;
 
     if (objects.value_count != 0U)
     {
-        if (iec104_send_m_me_tf_1(cause, objects.values, objects.value_count) != objects.value_count) {
-            return false;
-        }
-    }
-    else if (iec104_send_m_sp_tb_1(cause, objects.points, objects.point_count) != objects.point_count)
-    {
-        return false;
+        status = iec104_send_m_me_tf_1(cause, objects.values, objects.value_count).status;
     }
     else
     {
+        status              = iec104_send_m_sp_tb_1(cause, objects.points, objects.point_count).status;
         objects.point_count = 0U;
     }
 
-    /* Adim 4: Ariza kaydinin ikinci ASDU'su. Pencereye sigmazsa noktalar saklanir ve poll_tracked_record() gonderir;
-     * onay izlemesi son ASDU gidince baslar. */
-    if ((objects.point_count != 0U) &&
-        (iec104_send_m_sp_tb_1(cause, objects.points, objects.point_count) != objects.point_count))
+    if (status == IEC104_SEND_BUSY) {
+        return false;
+    }
+
+    if (status == IEC104_SEND_INVALID)
+    {
+        CSLOG_ERR("IEC104 Istasyon: Kayit kodlanamadi, atlandi, kayit=%u\r\n", (unsigned int)record_id);
+        on_done(record_id);
+
+        return true;
+    }
+
+    /* Adim 4: Ariza kaydinin ikinci ASDU'su. Pencereye sigmazsa (BUSY) noktalar saklanir ve poll_tracked_record()
+     * gonderir; onay izlemesi son ASDU gidince baslar. Kodlanamazsa (INVALID) ikinci ASDU birakilir ve giden ilk
+     * ASDU'nun onayi izlenir; kayit sonsuza kadar beklemez. */
+    if (objects.point_count != 0U) {
+        status = iec104_send_m_sp_tb_1(cause, objects.points, objects.point_count).status;
+    }
+
+    if (status == IEC104_SEND_BUSY)
     {
         (void)memcpy(tracked->rest_points, objects.points, sizeof(tracked->rest_points));
         tracked->rest_point_count = objects.point_count;
     }
     else
     {
+        if (status == IEC104_SEND_INVALID) {
+            CSLOG_ERR("IEC104 Istasyon: Kaydin ikinci ASDU'su kodlanamadi, birakildi, kayit=%u\r\n",
+                      (unsigned int)record_id);
+        }
+
         iec104_track_ack();
     }
 
@@ -1149,9 +1169,18 @@ static void poll_tracked_record(void)
 
     if (tracked->rest_point_count != 0U)
     {
-        if (iec104_send_m_sp_tb_1(IEC104_FRAME_COT_SPONTANEOUS, tracked->rest_points, tracked->rest_point_count) ==
-            tracked->rest_point_count)
+        const iec104_send_status_t status =
+            iec104_send_m_sp_tb_1(IEC104_FRAME_COT_SPONTANEOUS, tracked->rest_points, tracked->rest_point_count).status;
+
+        /* BUSY'de sonraki turda yeniden denenir. Kodlanamayan ASDU (INVALID) birakilir; giden cercevelerin onayi
+         * izlenir ve kayit beklemede kalmaz. */
+        if (status != IEC104_SEND_BUSY)
         {
+            if (status == IEC104_SEND_INVALID) {
+                CSLOG_ERR("IEC104 Istasyon: Kaydin ikinci ASDU'su kodlanamadi, birakildi, kayit=%u\r\n",
+                          (unsigned int)tracked->record_id);
+            }
+
             tracked->rest_point_count = 0U;
             iec104_track_ack();
         }

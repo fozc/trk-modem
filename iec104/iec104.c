@@ -735,9 +735,11 @@ static void handle_session_changes(void)
  * Asagidaki dort islev ayni uc adimi izler ve islenen (gonderilen veya atlanan) nesne sayisini dondurur:
  *   Adim 1: Tek ASDU'ya sigan kadar nesne kodlanir. Kodlanamiyorsa icindeki bir nesne bozuktur; hangisi oldugu
  *           parca tek nesneye indirilerek bulunur.
- *   Adim 2: Kodlanamayan nesne loglanir ve atlanir; boylece cagiran ayni indekste takilmaz, arkadakiler gider.
- *   Adim 3: ASDU I cercevesi olarak gonderilir. Pencere doluysa veya tasima reddederse dongu durur; cagiran kalan
- *           nesneleri sonraki turda yeniden verir.
+ *   Adim 2: Kodlanamayan nesnede gonderim durur (INVALID). sent o nesnenin indeksidir; atlama karari cagirandadir:
+ *           sorgu ve yayin atlayip surdurur (send_data_set), uygulama kendi karar verir.
+ *   Adim 3: ASDU I cercevesi olarak gonderilir. Pencere doluysa veya tasima reddederse dongu durur (BUSY); cagiran
+ *           kalan nesneleri sonraki turda yeniden verir.
+ * sent yalniz TX'e kabul edilen nesneleri sayar.
  */
 
 static void log_skipped_object(uint8_t type_id, size_t object_index)
@@ -747,10 +749,11 @@ static void log_skipped_object(uint8_t type_id, size_t object_index)
 }
 
 /* Tek nokta (M_SP_NA_1). */
-static size_t send_m_sp_na_1(const iec104_asdu_header_t *header, const iec104_m_sp_na_1_t *points,
-                             size_t point_count)
+static iec104_send_result_t send_m_sp_na_1(const iec104_asdu_header_t *header, const iec104_m_sp_na_1_t *points,
+                                           size_t point_count)
 {
-    size_t done_count = 0U;
+    iec104_send_result_t result = { .status = IEC104_SEND_OK };
+    size_t               done_count = 0U;
 
     while (done_count < point_count)
     {
@@ -773,27 +776,31 @@ static size_t send_m_sp_na_1(const iec104_asdu_header_t *header, const iec104_m_
         /* Adim 2 */
         if (asdu_len == 0U)
         {
-            log_skipped_object(IEC104_ASDU_TYPE_M_SP_NA_1, done_count);
-            done_count++;
-            continue;
+            result.status = IEC104_SEND_INVALID;
+            break;
         }
 
         /* Adim 3 */
-        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
+        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len))
+        {
+            result.status = IEC104_SEND_BUSY;
             break;
         }
 
         done_count += chunk_count;
     }
 
-    return done_count;
+    result.sent = done_count;
+
+    return result;
 }
 
 /* Zaman etiketli tek nokta (M_SP_TB_1). */
-static size_t send_m_sp_tb_1(const iec104_asdu_header_t *header, const iec104_m_sp_tb_1_t *points,
-                             size_t point_count)
+static iec104_send_result_t send_m_sp_tb_1(const iec104_asdu_header_t *header, const iec104_m_sp_tb_1_t *points,
+                                           size_t point_count)
 {
-    size_t done_count = 0U;
+    iec104_send_result_t result = { .status = IEC104_SEND_OK };
+    size_t               done_count = 0U;
 
     while (done_count < point_count)
     {
@@ -816,27 +823,31 @@ static size_t send_m_sp_tb_1(const iec104_asdu_header_t *header, const iec104_m_
         /* Adim 2 */
         if (asdu_len == 0U)
         {
-            log_skipped_object(IEC104_ASDU_TYPE_M_SP_TB_1, done_count);
-            done_count++;
-            continue;
+            result.status = IEC104_SEND_INVALID;
+            break;
         }
 
         /* Adim 3 */
-        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
+        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len))
+        {
+            result.status = IEC104_SEND_BUSY;
             break;
         }
 
         done_count += chunk_count;
     }
 
-    return done_count;
+    result.sent = done_count;
+
+    return result;
 }
 
 /* Kisa kayan noktali olcum (M_ME_NC_1). */
-static size_t send_m_me_nc_1(const iec104_asdu_header_t *header, const iec104_m_me_nc_1_t *values,
-                             size_t value_count)
+static iec104_send_result_t send_m_me_nc_1(const iec104_asdu_header_t *header, const iec104_m_me_nc_1_t *values,
+                                           size_t value_count)
 {
-    size_t done_count = 0U;
+    iec104_send_result_t result = { .status = IEC104_SEND_OK };
+    size_t               done_count = 0U;
 
     while (done_count < value_count)
     {
@@ -859,27 +870,31 @@ static size_t send_m_me_nc_1(const iec104_asdu_header_t *header, const iec104_m_
         /* Adim 2 */
         if (asdu_len == 0U)
         {
-            log_skipped_object(IEC104_ASDU_TYPE_M_ME_NC_1, done_count);
-            done_count++;
-            continue;
+            result.status = IEC104_SEND_INVALID;
+            break;
         }
 
         /* Adim 3 */
-        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
+        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len))
+        {
+            result.status = IEC104_SEND_BUSY;
             break;
         }
 
         done_count += chunk_count;
     }
 
-    return done_count;
+    result.sent = done_count;
+
+    return result;
 }
 
 /* Zaman etiketli kisa kayan noktali olcum (M_ME_TF_1). */
-static size_t send_m_me_tf_1(const iec104_asdu_header_t *header, const iec104_m_me_tf_1_t *values,
-                             size_t value_count)
+static iec104_send_result_t send_m_me_tf_1(const iec104_asdu_header_t *header, const iec104_m_me_tf_1_t *values,
+                                           size_t value_count)
 {
-    size_t done_count = 0U;
+    iec104_send_result_t result = { .status = IEC104_SEND_OK };
+    size_t               done_count = 0U;
 
     while (done_count < value_count)
     {
@@ -902,20 +917,23 @@ static size_t send_m_me_tf_1(const iec104_asdu_header_t *header, const iec104_m_
         /* Adim 2 */
         if (asdu_len == 0U)
         {
-            log_skipped_object(IEC104_ASDU_TYPE_M_ME_TF_1, done_count);
-            done_count++;
-            continue;
+            result.status = IEC104_SEND_INVALID;
+            break;
         }
 
         /* Adim 3 */
-        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len)) {
+        if (!iec104_session_send_asdu(&context.session, asdu, asdu_len))
+        {
+            result.status = IEC104_SEND_BUSY;
             break;
         }
 
         done_count += chunk_count;
     }
 
-    return done_count;
+    result.sent = done_count;
+
+    return result;
 }
 
 /* ---- 6. Sorgu: ACT_CON, veri ASDU'lari, ACT_TERM ---- */
@@ -960,49 +978,64 @@ static bool send_data_set(const iec104_asdu_header_t *header, const iec104_data_
         return false;
     }
 
-    const size_t count        = data->object_count - offset;
-    bool         is_supported = true;
+    size_t               done_count = offset;
+    iec104_send_result_t result     = { .status = IEC104_SEND_INVALID };
 
-    switch (data->type_id)
+    /* Sorgu ve yayin kodlanamayan nesnede takilmaz: nesne loglanir, atlanir ve islenmis sayilir, arkadakiler gider. */
+    while ((result.status == IEC104_SEND_INVALID) && (done_count < data->object_count))
     {
-        case IEC104_ASDU_TYPE_M_SP_NA_1:
+        const size_t count = data->object_count - done_count;
+
+        switch (data->type_id)
         {
-            const iec104_m_sp_na_1_t *points = data->objects;
+            case IEC104_ASDU_TYPE_M_SP_NA_1:
+            {
+                const iec104_m_sp_na_1_t *points = data->objects;
 
-            *sent_count = send_m_sp_na_1(header, &points[offset], count);
+                result = send_m_sp_na_1(header, &points[done_count], count);
+            }
+            break;
+
+            case IEC104_ASDU_TYPE_M_SP_TB_1:
+            {
+                const iec104_m_sp_tb_1_t *points = data->objects;
+
+                result = send_m_sp_tb_1(header, &points[done_count], count);
+            }
+            break;
+
+            case IEC104_ASDU_TYPE_M_ME_NC_1:
+            {
+                const iec104_m_me_nc_1_t *values = data->objects;
+
+                result = send_m_me_nc_1(header, &values[done_count], count);
+            }
+            break;
+
+            case IEC104_ASDU_TYPE_M_ME_TF_1:
+            {
+                const iec104_m_me_tf_1_t *values = data->objects;
+
+                result = send_m_me_tf_1(header, &values[done_count], count);
+            }
+            break;
+
+            default:
+                return false;
         }
-        break;
 
-        case IEC104_ASDU_TYPE_M_SP_TB_1:
+        done_count += result.sent;
+
+        if (result.status == IEC104_SEND_INVALID)
         {
-            const iec104_m_sp_tb_1_t *points = data->objects;
-
-            *sent_count = send_m_sp_tb_1(header, &points[offset], count);
+            log_skipped_object(data->type_id, done_count);
+            done_count++;
         }
-        break;
-
-        case IEC104_ASDU_TYPE_M_ME_NC_1:
-        {
-            const iec104_m_me_nc_1_t *values = data->objects;
-
-            *sent_count = send_m_me_nc_1(header, &values[offset], count);
-        }
-        break;
-
-        case IEC104_ASDU_TYPE_M_ME_TF_1:
-        {
-            const iec104_m_me_tf_1_t *values = data->objects;
-
-            *sent_count = send_m_me_tf_1(header, &values[offset], count);
-        }
-        break;
-
-        default:
-            is_supported = false;
-        break;
     }
 
-    return is_supported;
+    *sent_count = done_count - offset;
+
+    return true;
 }
 
 /*
@@ -1371,10 +1404,14 @@ static iec104_asdu_header_t make_data_header(uint8_t cause)
     };
 }
 
-size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, size_t point_count)
+iec104_send_result_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, size_t point_count)
 {
-    if ((points == NULL) || !iec104_can_send_data()) {
-        return 0U;
+    if ((points == NULL) && (point_count != 0U)) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_INVALID };
+    }
+
+    if (!iec104_can_send_data()) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_BUSY };
     }
 
     const iec104_asdu_header_t header = make_data_header(cause);
@@ -1382,10 +1419,14 @@ size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, si
     return send_m_sp_na_1(&header, points, point_count);
 }
 
-size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, size_t point_count)
+iec104_send_result_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, size_t point_count)
 {
-    if ((points == NULL) || !iec104_can_send_data()) {
-        return 0U;
+    if ((points == NULL) && (point_count != 0U)) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_INVALID };
+    }
+
+    if (!iec104_can_send_data()) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_BUSY };
     }
 
     const iec104_asdu_header_t header = make_data_header(cause);
@@ -1393,10 +1434,14 @@ size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, si
     return send_m_sp_tb_1(&header, points, point_count);
 }
 
-size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count)
+iec104_send_result_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count)
 {
-    if ((values == NULL) || !iec104_can_send_data()) {
-        return 0U;
+    if ((values == NULL) && (value_count != 0U)) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_INVALID };
+    }
+
+    if (!iec104_can_send_data()) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_BUSY };
     }
 
     const iec104_asdu_header_t header = make_data_header(cause);
