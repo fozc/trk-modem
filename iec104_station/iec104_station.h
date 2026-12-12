@@ -89,6 +89,9 @@ bool iec104_station_set_config(const iec104_config_t *config);
 
 /**
  * @brief Role ve dijital giris IOA haritasini uygular; yalniz oturum kapaliyken kabul edilir.
+ *
+ * @return Harita uygulandiysa true. Oturum aciksa, settings NULL ise veya bir IOA 24 biti (0xFFFFFF) asiyorsa
+ *         false doner ve onceki harita korunur.
  */
 bool iec104_station_set_io_map(const iec104_local_io_config_t *settings);
 

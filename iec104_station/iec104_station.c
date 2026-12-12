@@ -369,6 +369,22 @@ bool iec104_station_set_io_map(const iec104_local_io_config_t *settings)
         return false;
     }
 
+    /* IOA hatta 3 bayttir. Daha buyuk adres kodlanamaz: nesne atlanir ve kalici DIN kaydi SCADA'ya gitmeden
+     * tamamlanmis sayilirdi. Bir alan gecersizse haritanin tamami reddedilir, onceki harita korunur. */
+    for (size_t relay = 0U; relay < IEC104_RELAY_COUNT; relay++)
+    {
+        if (settings->relay[relay] > IEC104_IOA_MAX) {
+            return false;
+        }
+    }
+
+    for (size_t din = 0U; din < IEC104_DIN_COUNT; din++)
+    {
+        if (settings->din[din] > IEC104_IOA_MAX) {
+            return false;
+        }
+    }
+
     station.local_io = *settings;
 
     return true;

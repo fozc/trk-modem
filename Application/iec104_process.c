@@ -127,11 +127,20 @@ void iec104_process_socket_closed_cb(void)
     iec104_process_apply_pending_config();
 }
 
+/* Role ve DIN IOA haritasini istasyona verir. Reddedilen harita uygulanmis sayilmaz: istasyon onceki haritayla
+ * calismaya devam eder ve durum hata logunda gorunur. */
+static void apply_io_map(void)
+{
+    if (!iec104_station_set_io_map(&local_io_config)) {
+        CSLOG_ERR("IEC104: Role/DIN IOA haritasi reddedildi, onceki harita korunuyor\r\n");
+    }
+}
+
 void iec104_process_apply_pending_config(void)
 {
     if (config_apply_pending && iec104_station_set_config(&iec104_config))
     {
-        (void)iec104_station_set_io_map(&local_io_config);
+        apply_io_map();
         config_apply_pending = false;
     }
 }
@@ -300,7 +309,7 @@ PROCESS_THREAD(iec104_process, ev, data)
 	    .on_event = iec104_application_event_handler
 	  },
 	  &iec104_config);
-    (void)iec104_station_set_io_map(&local_io_config);
+    apply_io_map();
 
 	etimer_set(&timer, 100);
 	timer_set(&iec104_tick_timer, 1000);

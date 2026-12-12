@@ -2441,6 +2441,45 @@ void test_battery_and_record_are_sent_while_periodic_publish_is_pending(void)
 }
 
 /**
+ * @brief 24 biti asan role veya DIN IOA'si tasiyan harita reddedilir; DIN kaydi onceki IOA ile gider ve SCADA
+ *        onayindan once tuketilmez.
+ * On kosul: Varsayilan IO haritasi yuklu. Yeni haritada ucuncu DIN'in IOA'si 0x01000000 (kodlanamaz).
+ * Yontem:   Haritayi ver; ayni sinami role IOA'si icin yinele. Aktarimi baslat, ucuncu DIN icin degisim kaydini
+ *           ver; once M_EI'yi, sonra kaydin cercevesini onayla.
+ * Beklenen: Iki harita da reddedilir. Kayit varsayilan IOA ile tek cerceve olarak gider; M_EI onayi geri cagri
+ *           uretmez, kaydin cercevesini kapsayan onay uretir.
+ * Kaynak:   Kanitlanan kusur (2026-12-12): kodlanamayan DIN IOA'siyla kayit cerceve cikmadan kabul ediliyor ve
+ *           bekleyen M_EI'nin onayiyla tuketiliyordu. iec104_station_set_io_map() haritayi artik reddeder.
+ */
+void test_io_map_with_unencodable_ioa_is_rejected_and_record_is_not_lost(void)
+{
+    iec104_event_record_t          record     = { .kind = IEC104_EVENT_DIN_CHANGE };
+    const iec104_local_io_config_t din_map    = { .relay = {RELAY_1_IOA, RELAY_2_IOA},
+                                                  .din   = {30001U, 30002U, 0x01000000U, 30004U} };
+    const iec104_local_io_config_t relay_map  = { .relay = {RELAY_1_IOA, 0x01000000U},
+                                                  .din   = {30001U, 30002U, 30003U, 30004U} };
+
+    (void)memcpy(&record.payload.din.time, data_time, sizeof(data_time));
+    record.payload.din.channel = 2U;
+    record.payload.din.active  = 1U;
+    record_ack.call_count      = 0U;
+
+    TEST_ASSERT_FALSE(iec104_station_set_io_map(&din_map));
+    TEST_ASSERT_FALSE(iec104_station_set_io_map(&relay_map));
+    start_transfer();
+
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 30U, 3U, 1U, IEC104_DIN_IOA_FIRST + 2U);
+
+    acknowledge(1U);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0U, record_ack.call_count, "kayit SCADA onayindan once tuketildi");
+
+    acknowledge(2U);
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+}
+
+/**
  * @brief Soket reseti onay beklenen kaydi geri cagri yapmadan birakir.
  * On kosul: Ariza kaydi gonderildi, onay bekleniyor.
  * Yontem:   iec104_station_reset() ve poll.
