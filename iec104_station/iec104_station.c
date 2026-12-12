@@ -1153,7 +1153,7 @@ bool iec104_station_send_event_record(const iec104_event_record_t *record, uint1
 
     tracked->is_pending = true;
     tracked->record_id  = record_id;
-    tracked->on_done     = on_done;
+    tracked->on_done    = on_done;
 
     return true;
 }

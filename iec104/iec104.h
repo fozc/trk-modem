@@ -123,7 +123,7 @@ bool iec104_can_send_data(void);
 /** @brief Gonderim islevlerinin sonucu. */
 typedef enum
 {
-    IEC104_SEND_OK = 0,     /* Butun nesneler TX'e kabul edildi. */
+    IEC104_SEND_OK = 0,     /* Butun nesneler TX'e kabul edildi. Nesne sayisi 0 ise baglanti olmasa da OK doner. */
     IEC104_SEND_BUSY,       /* Simdi gonderilemiyor (aktarim kapali, kapi kapali, pencere dolu, tasima reddetti);
                                kalan nesneler sonra yeniden verilir. */
     IEC104_SEND_INVALID     /* objects[sent] kodlanamiyor (IOA 24 biti asiyor, kalitede ayrilmis bit, gecersiz zaman)

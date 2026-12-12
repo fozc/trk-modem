@@ -1412,6 +1412,11 @@ iec104_send_result_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1
         return (iec104_send_result_t){ .status = IEC104_SEND_INVALID };
     }
 
+    /* Gonderilecek nesne yoksa baglanti durumuna bakilmaz. */
+    if (point_count == 0U) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_OK };
+    }
+
     if (!iec104_can_send_data()) {
         return (iec104_send_result_t){ .status = IEC104_SEND_BUSY };
     }
@@ -1425,6 +1430,11 @@ iec104_send_result_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1
 {
     if ((points == NULL) && (point_count != 0U)) {
         return (iec104_send_result_t){ .status = IEC104_SEND_INVALID };
+    }
+
+    /* Gonderilecek nesne yoksa baglanti durumuna bakilmaz. */
+    if (point_count == 0U) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_OK };
     }
 
     if (!iec104_can_send_data()) {
@@ -1442,6 +1452,11 @@ iec104_send_result_t iec104_send_m_me_nc_1(uint8_t cause, const iec104_m_me_nc_1
         return (iec104_send_result_t){ .status = IEC104_SEND_INVALID };
     }
 
+    /* Gonderilecek nesne yoksa baglanti durumuna bakilmaz. */
+    if (value_count == 0U) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_OK };
+    }
+
     if (!iec104_can_send_data()) {
         return (iec104_send_result_t){ .status = IEC104_SEND_BUSY };
     }
@@ -1455,6 +1470,11 @@ iec104_send_result_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1
 {
     if ((values == NULL) && (value_count != 0U)) {
         return (iec104_send_result_t){ .status = IEC104_SEND_INVALID };
+    }
+
+    /* Gonderilecek nesne yoksa baglanti durumuna bakilmaz. */
+    if (value_count == 0U) {
+        return (iec104_send_result_t){ .status = IEC104_SEND_OK };
     }
 
     if (!iec104_can_send_data()) {

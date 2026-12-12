@@ -739,6 +739,40 @@ void test_send_rejects_invalid_call_without_sending(void)
 }
 
 /**
+ * @brief Nesne sayisi 0 olan gonderim, aktarim baslamamisken de OK ve sent = 0 doner.
+ * On kosul: Oturum acik, STARTDT gelmedi; gonderim kapisi kapali.
+ * Yontem:   Dort gonderim islevini 0 nesneyle, bir kez de bir nesneyle cagir.
+ * Beklenen: 0 nesnede OK; bir nesnede BUSY. Hatta I cercevesi yok.
+ * Kaynak:   iec104.h gonderim sozlesmesi: nesne sayisi 0 ise sonuc OK'dir.
+ */
+void test_send_with_zero_objects_is_ok_before_data_transfer_starts(void)
+{
+    const iec104_m_sp_na_1_t point = { .ioa = 100U, .value = true };
+    iec104_send_result_t     result;
+
+    TEST_ASSERT_TRUE(iec104_open());
+    TEST_ASSERT_FALSE(iec104_can_send_data());
+
+    result = iec104_send_m_sp_na_1(COT_SPONTANEOUS, &point, 0U);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
+    result = iec104_send_m_sp_tb_1(COT_SPONTANEOUS, NULL, 0U);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
+    result = iec104_send_m_me_nc_1(COT_SPONTANEOUS, NULL, 0U);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
+    result = iec104_send_m_me_tf_1(COT_SPONTANEOUS, NULL, 0U);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_OK, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
+
+    result = iec104_send_m_sp_na_1(COT_SPONTANEOUS, &point, 1U);
+    TEST_ASSERT_EQUAL_INT(IEC104_SEND_BUSY, result.status);
+    TEST_ASSERT_EQUAL_UINT(0U, result.sent);
+    TEST_ASSERT_EQUAL_UINT(0U, count_i_frames());
+}
+
+/**
  * @brief Gonderilmeyen (kodlanamayan) kayit icin onay izlemesi baslatan uygulama onay alinmis sanmaz.
  * On kosul: Aktarim basladi, onceki cerceveler onayli. Kayit noktasi bozuk.
  * Yontem:   Gonder; sonuc OK degilse izleme baslatma.
