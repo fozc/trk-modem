@@ -44,12 +44,10 @@
  *     send_data_set()                   [6] Kume gonderilir; pencere dolarsa sonraki cagri kaldigi nesneden surer.
  */
 
-#define CSLOG_MODULE LOG_MOD_IEC104
-
 #include "iec104.h"
 
 #include "iec104_port.h"
-#include "console_logger_config.h"
+#include "iec104_log.h"
 
 #include <string.h>
 
@@ -199,8 +197,8 @@ static apdu_result_t assemble_apdu(const uint8_t *data, size_t length)
                 else
                 {
                     result.status = APDU_INVALID;
-                    CSLOG_WARN("IEC104 RX: Gecersiz APDU baslangici, gelen=0x%02X beklenen=0x68\r\n",
-                               (unsigned int)*data_ptr);
+                    IEC104_LOG_WARN("IEC104 RX: Gecersiz APDU baslangici, gelen=0x%02X beklenen=0x68\r\n",
+                                    (unsigned int)*data_ptr);
                 }
             break;
 
@@ -209,8 +207,8 @@ static apdu_result_t assemble_apdu(const uint8_t *data, size_t length)
                 if ((*data_ptr < LENGTH_FIELD_MIN) || (*data_ptr > LENGTH_FIELD_MAX))
                 {
                     result.status = APDU_INVALID;
-                    CSLOG_WARN("IEC104 RX: Gecersiz APDU uzunlugu, gelen=%u beklenen=%u..%u\r\n",
-                               (unsigned int)*data_ptr, LENGTH_FIELD_MIN, LENGTH_FIELD_MAX);
+                    IEC104_LOG_WARN("IEC104 RX: Gecersiz APDU uzunlugu, gelen=%u beklenen=%u..%u\r\n",
+                                    (unsigned int)*data_ptr, LENGTH_FIELD_MIN, LENGTH_FIELD_MAX);
                 }
                 else
                 {
@@ -238,7 +236,7 @@ static apdu_result_t assemble_apdu(const uint8_t *data, size_t length)
 
             default:
                 result.status = APDU_INVALID;
-                CSLOG_ERR("IEC104 RX: Gecersiz alici durumu\r\n");
+                IEC104_LOG_ERR("IEC104 RX: Gecersiz alici durumu\r\n");
             break;
         }
 
@@ -327,8 +325,8 @@ static bool is_command_header_valid(const iec104_asdu_header_t *header)
 
     if (header->object_count != 1U)
     {
-        CSLOG_WARN("IEC104 RX: Komut tek nesne bekliyor, tip=%u nesne=%u\r\n", (unsigned int)header->type_id,
-                   (unsigned int)header->object_count);
+        IEC104_LOG_WARN("IEC104 RX: Komut tek nesne bekliyor, tip=%u nesne=%u\r\n", (unsigned int)header->type_id,
+                        (unsigned int)header->object_count);
 
         return false;
     }
@@ -336,7 +334,7 @@ static bool is_command_header_valid(const iec104_asdu_header_t *header)
     if ((header->type_id == IEC104_ASDU_TYPE_C_TS_TA_1) &&
         (header->is_sequence || (header->payload_len != C_TS_TA_1_BODY_LEN)))
     {
-        CSLOG_WARN("IEC104 RX: C_TS_TA_1 icin SQ=0 ve 12 bayt govde gerekli\r\n");
+        IEC104_LOG_WARN("IEC104 RX: C_TS_TA_1 icin SQ=0 ve 12 bayt govde gerekli\r\n");
 
         return false;
     }
@@ -361,7 +359,7 @@ static bool send_reply(iec104_asdu_header_t *reply, uint8_t cause, bool is_negat
                    iec104_session_send_reply(&context.session, asdu, asdu_len, should_send_act_term);
 
     if (!is_sent) {
-        CSLOG_ERR("IEC104: Komut yaniti gonderilemedi, tip=%u\r\n", (unsigned int)reply->type_id);
+        IEC104_LOG_ERR("IEC104: Komut yaniti gonderilemedi, tip=%u\r\n", (unsigned int)reply->type_id);
     }
 
     return is_sent;
@@ -385,7 +383,7 @@ static void clear_expired_selects(uint32_t now_ms)
             ((uint32_t)(now_ms - select->selected_at_ms) >= context.config.select_timeout_ms))
         {
             select->is_selected = false;
-            CSLOG("IEC104: IOA=%lu select suresi doldu, silindi\r\n", (unsigned long)select->ioa);
+            IEC104_LOG("IEC104: IOA=%lu select suresi doldu, silindi\r\n", (unsigned long)select->ioa);
         }
     }
 }
@@ -467,7 +465,7 @@ static void handle_c_sc_na_1(iec104_asdu_header_t *reply, uint32_t now_ms)
 
     if (!iec104_is_c_sc_na_1_supported(ioa))
     {
-        CSLOG_WARN("IEC104 C_SC_NA_1: IOA=%lu tanimli degil, COT=47\r\n", (unsigned long)ioa);
+        IEC104_LOG_WARN("IEC104 C_SC_NA_1: IOA=%lu tanimli degil, COT=47\r\n", (unsigned long)ioa);
         (void)send_reply(reply, IEC104_FRAME_COT_UNKNOWN_IOA, true, false);
 
         return;
@@ -496,8 +494,9 @@ static void handle_c_sc_na_1(iec104_asdu_header_t *reply, uint32_t now_ms)
         outcome     = is_accepted ? "uygulandi" : "uygulama reddetti";
     }
 
-    CSLOG("IEC104 C_SC_NA_1: IOA=%lu deger=%u select=%u OA=%u: %s\r\n", (unsigned long)ioa, (unsigned int)value,
-          (unsigned int)is_select, (unsigned int)originator, outcome);
+    IEC104_LOG("IEC104 C_SC_NA_1: IOA=%lu deger=%u select=%u OA=%u: %s\r\n", (unsigned long)ioa, (unsigned int)value,
+               (unsigned int)is_select, (unsigned int)originator, outcome);
+    (void)outcome;      /* Yalniz logda kullanilir; log kapaliyken makro kalkar. */
     (void)send_reply(reply, IEC104_FRAME_COT_ACT_CON, !is_accepted, is_accepted && !is_select);
 }
 
@@ -508,10 +507,10 @@ static void handle_c_cs_na_1(iec104_asdu_header_t *reply)
     const iec104_cp56time2a_t time         = iec104_frame_parse_cp56time2a(&reply->payload[IEC104_IOA_LEN]);
     bool                      is_clock_set = (time.status == IEC104_CP56TIME2A_VALID) && iec104_set_clock(&time);
 
-    CSLOG("IEC104 C_CS_NA_1: %02u.%02u.%02u %02u:%02u:%02u zaman durumu=%u, saat %s\r\n", (unsigned int)time.day,
-          (unsigned int)time.month, (unsigned int)time.year, (unsigned int)time.hour, (unsigned int)time.minute,
-          (unsigned int)(time.milliseconds / 1000U), (unsigned int)time.status,
-          is_clock_set ? "ayarlandi" : "ayarlanmadi");
+    IEC104_LOG("IEC104 C_CS_NA_1: %02u.%02u.%02u %02u:%02u:%02u zaman durumu=%u, saat %s\r\n", (unsigned int)time.day,
+               (unsigned int)time.month, (unsigned int)time.year, (unsigned int)time.hour, (unsigned int)time.minute,
+               (unsigned int)(time.milliseconds / 1000U), (unsigned int)time.status,
+               is_clock_set ? "ayarlandi" : "ayarlanmadi");
     (void)send_reply(reply, IEC104_FRAME_COT_ACT_CON, !is_clock_set, false);
 }
 
@@ -524,8 +523,8 @@ static void handle_c_rp_na_1(iec104_asdu_header_t *reply)
     const uint8_t  qrp         = reply->payload[IEC104_IOA_LEN];
     bool           is_accepted = (qrp == QRP_GENERAL_RESET) && iec104_is_c_rp_na_1_supported(ioa);
 
-    CSLOG("IEC104 C_RP_NA_1: IOA=%lu QRP=%u: %s\r\n", (unsigned long)ioa, (unsigned int)qrp,
-          is_accepted ? "kabul" : "ret");
+    IEC104_LOG("IEC104 C_RP_NA_1: IOA=%lu QRP=%u: %s\r\n", (unsigned long)ioa, (unsigned int)qrp,
+               is_accepted ? "kabul" : "ret");
     if (send_reply(reply, IEC104_FRAME_COT_ACT_CON, !is_accepted, false) && is_accepted) {
         context.is_reset_pending = true;
     }
@@ -544,8 +543,8 @@ static void handle_c_ic_na_1(iec104_asdu_header_t *reply)
 
     if (!is_supported || is_busy)
     {
-        CSLOG_WARN("IEC104 C_IC_NA_1: QOI=%u reddedildi, suren sorgu=%u\r\n", (unsigned int)qoi,
-                   (unsigned int)is_busy);
+        IEC104_LOG_WARN("IEC104 C_IC_NA_1: QOI=%u reddedildi, suren sorgu=%u\r\n", (unsigned int)qoi,
+                        (unsigned int)is_busy);
         (void)send_reply(reply, IEC104_FRAME_COT_ACT_CON, true, false);
 
         return;
@@ -557,8 +556,8 @@ static void handle_c_ic_na_1(iec104_asdu_header_t *reply)
         .originator_address = reply->originator_address,
         .is_test            = reply->is_test
     };
-    CSLOG("IEC104 C_IC_NA_1: QOI=%u OA=%u kabul edildi\r\n", (unsigned int)qoi,
-          (unsigned int)reply->originator_address);
+    IEC104_LOG("IEC104 C_IC_NA_1: QOI=%u OA=%u kabul edildi\r\n", (unsigned int)qoi,
+               (unsigned int)reply->originator_address);
 }
 
 /*
@@ -599,8 +598,8 @@ static void handle_command(const iec104_asdu_header_t *request, uint32_t now_ms)
 
     if (reject_cause != NO_REJECT)
     {
-        CSLOG_WARN("IEC104: tip=%u reddedildi, COT=%u\r\n", (unsigned int)request->type_id,
-                   (unsigned int)reject_cause);
+        IEC104_LOG_WARN("IEC104: tip=%u reddedildi, COT=%u\r\n", (unsigned int)request->type_id,
+                        (unsigned int)reject_cause);
         (void)send_reply(&reply, reject_cause, true, false);
 
         return;
@@ -627,7 +626,7 @@ static void handle_command(const iec104_asdu_header_t *request, uint32_t now_ms)
 
         case IEC104_ASDU_TYPE_C_TS_TA_1:
             /* Yanit istegin kopyasidir: IOA, TSC ve CP56Time2a aynen doner. ACT_TERM yoktur, saat ayarlanmaz. */
-            CSLOG("IEC104 C_TS_TA_1: Test komutu yanitlaniyor\r\n");
+            IEC104_LOG("IEC104 C_TS_TA_1: Test komutu yanitlaniyor\r\n");
             (void)send_reply(&reply, IEC104_FRAME_COT_ACT_CON, false, false);
         break;
 
@@ -659,7 +658,7 @@ static void send_end_of_initialization(void)
         iec104_session_send_asdu(&context.session, asdu, asdu_len))
     {
         context.is_end_of_init_pending = false;
-        CSLOG("IEC104: Baslatma sonu (M_EI_NA_1) gonderildi\r\n");
+        IEC104_LOG("IEC104: Baslatma sonu (M_EI_NA_1) gonderildi\r\n");
     }
 }
 
@@ -674,12 +673,12 @@ static void notify_reset_when_confirmed(void)
     if (context.session.state == IEC104_SESSION_CLOSED)
     {
         context.is_reset_pending = false;
-        CSLOG_WARN("IEC104: Reset onayi gonderilmeden baglanti kapandi, istek silindi\r\n");
+        IEC104_LOG_WARN("IEC104: Reset onayi gonderilmeden baglanti kapandi, istek silindi\r\n");
     }
     else if (context.session.reply_len == 0U)
     {
         context.is_reset_pending = false;
-        CSLOG("IEC104: Reset onayi gonderildi\r\n");
+        IEC104_LOG("IEC104: Reset onayi gonderildi\r\n");
         iec104_handle_event(IEC104_PORT_EVENT_RESET_CONFIRMED);
     }
     else
@@ -713,7 +712,7 @@ static void handle_session_changes(void)
             send_end_of_initialization();
         }
 
-        CSLOG("IEC104: Veri aktarimi basladi\r\n");
+        IEC104_LOG("IEC104: Veri aktarimi basladi\r\n");
         iec104_handle_event(IEC104_PORT_EVENT_LINK_STARTED);
     }
 
@@ -724,7 +723,7 @@ static void handle_session_changes(void)
         (context.session.close_reason != IEC104_SESSION_CLOSE_NONE) && !context.is_close_notified)
     {
         context.is_close_notified = true;
-        CSLOG_WARN("IEC104: Oturum kapandi, neden=%u\r\n", (unsigned int)context.session.close_reason);
+        IEC104_LOG_WARN("IEC104: Oturum kapandi, neden=%u\r\n", (unsigned int)context.session.close_reason);
         iec104_handle_event(IEC104_PORT_EVENT_CLOSED);
     }
 }
@@ -744,8 +743,11 @@ static void handle_session_changes(void)
 
 static void log_skipped_object(uint8_t type_id, size_t object_index)
 {
-    CSLOG_ERR("IEC104: Nesne kodlanamadi, atlandi, tip=%u indeks=%u\r\n", (unsigned int)type_id,
-              (unsigned int)object_index);
+    /* Log kapaliyken makro kalkar; parametreler kullanilmis sayilir. */
+    (void)type_id;
+    (void)object_index;
+    IEC104_LOG_ERR("IEC104: Nesne kodlanamadi, atlandi, tip=%u indeks=%u\r\n", (unsigned int)type_id,
+                   (unsigned int)object_index);
 }
 
 /* Tek nokta (M_SP_NA_1). */
@@ -1053,7 +1055,7 @@ static void run_interrogation(void)
 
     if (context.session.state == IEC104_SESSION_CLOSED)
     {
-        CSLOG_WARN("IEC104: Oturum kapandi, QOI=%u sorgusu silindi\r\n", (unsigned int)interrogation->qoi);
+        IEC104_LOG_WARN("IEC104: Oturum kapandi, QOI=%u sorgusu silindi\r\n", (unsigned int)interrogation->qoi);
         *interrogation = (interrogation_t){ .stage = INTERROGATION_IDLE };
 
         return;
@@ -1122,8 +1124,8 @@ static void run_interrogation(void)
         return;
     }
 
-    CSLOG("IEC104 C_IC_NA_1: Sorgu bitti, QOI=%u P/N=%u kume=%u\r\n", (unsigned int)interrogation->qoi,
-          (unsigned int)interrogation->is_negative_term, (unsigned int)interrogation->index);
+    IEC104_LOG("IEC104 C_IC_NA_1: Sorgu bitti, QOI=%u P/N=%u kume=%u\r\n", (unsigned int)interrogation->qoi,
+               (unsigned int)interrogation->is_negative_term, (unsigned int)interrogation->index);
     *interrogation = (interrogation_t){ .stage = INTERROGATION_IDLE };
 }
 
@@ -1181,7 +1183,7 @@ static void process_apdu(size_t apdu_len)
     /* Adim 5: Onceki komutun yaniti hala yuvadaysa yeni komut islenmez. */
     if (context.session.reply_len != 0U)
     {
-        CSLOG_ERR("IEC104: Onceki komut yaniti gonderilemedi, yeni I cercevesi islenmiyor\r\n");
+        IEC104_LOG_ERR("IEC104: Onceki komut yaniti gonderilemedi, yeni I cercevesi islenmiyor\r\n");
         iec104_session_close(&context.session, IEC104_SESSION_CLOSE_REPLY_OVERLOAD);
 
         return;
@@ -1226,12 +1228,12 @@ bool iec104_init(const iec104_protocol_config_t *config)
     context.is_ready = is_session_valid && is_command_valid;
     if (context.is_ready)
     {
-        CSLOG("IEC104: CA=%u SBO=%u select suresi=%lu ms\r\n", (unsigned int)config->common_address,
-              (unsigned int)config->is_sbo_active, (unsigned long)config->select_timeout_ms);
+        IEC104_LOG("IEC104: CA=%u SBO=%u select suresi=%lu ms\r\n", (unsigned int)config->common_address,
+                   (unsigned int)config->is_sbo_active, (unsigned long)config->select_timeout_ms);
     }
     else
     {
-        CSLOG_ERR("IEC104: Ayarlar gecersiz, baglanti kabul edilmeyecek\r\n");
+        IEC104_LOG_ERR("IEC104: Ayarlar gecersiz, baglanti kabul edilmeyecek\r\n");
     }
 
     return context.is_ready;
@@ -1245,7 +1247,7 @@ bool iec104_set_sbo(bool is_sbo_active, uint32_t select_timeout_ms)
 
     if (is_sbo_active && (select_timeout_ms == 0U))
     {
-        CSLOG_ERR("IEC104: SBO acik ve sure 0 olamaz, onceki ayar korunuyor\r\n");
+        IEC104_LOG_ERR("IEC104: SBO acik ve sure 0 olamaz, onceki ayar korunuyor\r\n");
 
         return false;
     }
@@ -1256,8 +1258,8 @@ bool iec104_set_sbo(bool is_sbo_active, uint32_t select_timeout_ms)
         context.config.is_sbo_active     = is_sbo_active;
         context.config.select_timeout_ms = select_timeout_ms;
         clear_selects();
-        CSLOG("IEC104: SBO=%u select suresi=%lu ms, select kayitlari silindi\r\n", (unsigned int)is_sbo_active,
-              (unsigned long)select_timeout_ms);
+        IEC104_LOG("IEC104: SBO=%u select suresi=%lu ms, select kayitlari silindi\r\n", (unsigned int)is_sbo_active,
+                   (unsigned long)select_timeout_ms);
     }
 
     return true;
@@ -1293,7 +1295,7 @@ bool iec104_open(void)
     }
 
     context.opened_ms = iec104_get_uptime_ms();
-    CSLOG("IEC104: Oturum acildi\r\n");
+    IEC104_LOG("IEC104: Oturum acildi\r\n");
 
     return true;
 }
@@ -1515,8 +1517,8 @@ iec104_publish_result_t iec104_publish(iec104_publish_t *publish, uint8_t publis
 
     /* Adim 3: Yayin bitti veya birakildi; yapi yeni yayin icin sifirlanir. */
     if (result == IEC104_PUBLISH_ERROR) {
-        CSLOG_ERR("IEC104: Yayin birakildi, kimlik=%u kume=%u\r\n", (unsigned int)publish_id,
-                  (unsigned int)publish->data_index);
+        IEC104_LOG_ERR("IEC104: Yayin birakildi, kimlik=%u kume=%u\r\n", (unsigned int)publish_id,
+                       (unsigned int)publish->data_index);
     }
 
     *publish = (iec104_publish_t){0};

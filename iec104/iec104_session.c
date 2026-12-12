@@ -8,11 +8,9 @@
  * Kontrol isteklerini, I cercevesi gonderimini ve sira numaralarini yonetir.
  */
 
-#define CSLOG_MODULE LOG_MOD_IEC104
-
 #include "iec104_session.h"
 
-#include "console_logger_config.h"
+#include "iec104_log.h"
 #include "iec104_port.h"
 
 #include <string.h>
@@ -53,38 +51,38 @@ static bool close_if_t1_expired(iec104_session_t *session, uint32_t now_ms)
         has_elapsed(now_ms, session->config.send_times_ms[session->oldest_send_time_index], session->config.t1_ms))
     {
         reason = IEC104_SESSION_CLOSE_ACK_TIMEOUT;
-        CSLOG_ERR("IEC104 Oturum: t1 doldu, I cercevesinin onayi gelmedi, ns=%u\r\n",
-                  (unsigned int)session->oldest_unacked_sequence);
+        IEC104_LOG_ERR("IEC104 Oturum: t1 doldu, I cercevesinin onayi gelmedi, ns=%u\r\n",
+                       (unsigned int)session->oldest_unacked_sequence);
     }
     else if (session->is_waiting_testfr_con && has_elapsed(now_ms, session->testfr_sent_ms, session->config.t1_ms))
     {
         reason = IEC104_SESSION_CLOSE_TESTFR_TIMEOUT;
-        CSLOG_ERR("IEC104 Oturum: t1 doldu, TESTFR_CON gelmedi\r\n");
+        IEC104_LOG_ERR("IEC104 Oturum: t1 doldu, TESTFR_CON gelmedi\r\n");
     }
     else if (has_pending_u_reply(session) &&
              has_elapsed(now_ms, session->u_reply_pending_since_ms, session->config.t1_ms))
     {
         reason = IEC104_SESSION_CLOSE_REPLY_TIMEOUT;
-        CSLOG_ERR("IEC104 Oturum: t1 doldu, U yaniti gonderilemedi\r\n");
+        IEC104_LOG_ERR("IEC104 Oturum: t1 doldu, U yaniti gonderilemedi\r\n");
     }
     else if ((session->reply_len != 0U) &&
              has_elapsed(now_ms, session->reply_pending_since_ms, session->config.t1_ms))
     {
         reason = IEC104_SESSION_CLOSE_REPLY_TIMEOUT;
-        CSLOG_ERR("IEC104 Oturum: t1 doldu, komut yaniti gonderilemedi\r\n");
+        IEC104_LOG_ERR("IEC104 Oturum: t1 doldu, komut yaniti gonderilemedi\r\n");
     }
     else if ((session->unacked_rx_count > 0U) &&
              has_elapsed(now_ms, session->first_unacked_rx_ms, session->config.t1_ms))
     {
         reason = IEC104_SESSION_CLOSE_REPLY_TIMEOUT;
-        CSLOG_ERR("IEC104 Oturum: t1 doldu, alim onayi gonderime kabul edilmedi, nr=%u\r\n",
-                  (unsigned int)session->receive_sequence);
+        IEC104_LOG_ERR("IEC104 Oturum: t1 doldu, alim onayi gonderime kabul edilmedi, nr=%u\r\n",
+                       (unsigned int)session->receive_sequence);
     }
     else if ((session->config.t3_ms > 0U) && !session->is_waiting_testfr_con && (idle_ms >= session->config.t3_ms) &&
              ((idle_ms - session->config.t3_ms) >= session->config.t1_ms))
     {
         reason = IEC104_SESSION_CLOSE_TESTFR_TIMEOUT;
-        CSLOG_ERR("IEC104 Oturum: t1 doldu, TESTFR_ACT gonderime kabul edilmedi\r\n");
+        IEC104_LOG_ERR("IEC104 Oturum: t1 doldu, TESTFR_ACT gonderime kabul edilmedi\r\n");
     }
     else
     {
@@ -106,7 +104,7 @@ static bool update_sequence_numbers(iec104_session_t *session, const iec104_apci
     bool is_stopping_ack = (session->state == IEC104_SESSION_STOPPING) && (apci->format == IEC104_APCI_S);
     if ((session->state != IEC104_SESSION_STARTED) && !is_stopping_ack)
     {
-        CSLOG_WARN("IEC104 Oturum: Veri aktarimi kapaliyken I/S cercevesi alindi\r\n");
+        IEC104_LOG_WARN("IEC104 Oturum: Veri aktarimi kapaliyken I/S cercevesi alindi\r\n");
         iec104_session_close(session, IEC104_SESSION_CLOSE_NOT_STARTED);
 
         return false;
@@ -114,8 +112,8 @@ static bool update_sequence_numbers(iec104_session_t *session, const iec104_apci
 
     if (is_i_format && (apci->send_sequence != session->receive_sequence))
     {
-        CSLOG_WARN("IEC104 Oturum: N(S) gecersiz, gelen=%u beklenen=%u\r\n",
-                   (unsigned int)apci->send_sequence, (unsigned int)session->receive_sequence);
+        IEC104_LOG_WARN("IEC104 Oturum: N(S) gecersiz, gelen=%u beklenen=%u\r\n",
+                        (unsigned int)apci->send_sequence, (unsigned int)session->receive_sequence);
         iec104_session_close(session, IEC104_SESSION_CLOSE_SEQUENCE_ERROR);
 
         return false;
@@ -125,9 +123,9 @@ static bool update_sequence_numbers(iec104_session_t *session, const iec104_apci
     uint16_t ack_count        = sequence_distance(session->oldest_unacked_sequence, apci->receive_sequence);
     if ((apci->receive_sequence > SEQUENCE_MASK) || (ack_count > unacked_tx_count))
     {
-        CSLOG_WARN("IEC104 Oturum: N(R) gecersiz, gelen=%u son_onay=%u sonraki_ns=%u\r\n",
-                   (unsigned int)apci->receive_sequence, (unsigned int)session->oldest_unacked_sequence,
-                   (unsigned int)session->send_sequence);
+        IEC104_LOG_WARN("IEC104 Oturum: N(R) gecersiz, gelen=%u son_onay=%u sonraki_ns=%u\r\n",
+                        (unsigned int)apci->receive_sequence, (unsigned int)session->oldest_unacked_sequence,
+                        (unsigned int)session->send_sequence);
         iec104_session_close(session, IEC104_SESSION_CLOSE_INVALID_ACK);
 
         return false;
@@ -148,8 +146,9 @@ static bool update_sequence_numbers(iec104_session_t *session, const iec104_apci
         session->oldest_unacked_sequence = apci->receive_sequence;
     }
 
-    CSLOG("IEC104 Oturum: N(R)=%u alindi, onaylanan=%u bekleyen=%u\r\n",
-          (unsigned int)apci->receive_sequence, (unsigned int)ack_count, (unsigned int)(unacked_tx_count - ack_count));
+    IEC104_LOG("IEC104 Oturum: N(R)=%u alindi, onaylanan=%u bekleyen=%u\r\n",
+               (unsigned int)apci->receive_sequence, (unsigned int)ack_count,
+               (unsigned int)(unacked_tx_count - ack_count));
 
     if (is_i_format)
     {
@@ -162,8 +161,8 @@ static bool update_sequence_numbers(iec104_session_t *session, const iec104_apci
         }
 
         session->receive_sequence = (uint16_t)(((uint32_t)session->receive_sequence + 1U) & SEQUENCE_MASK);
-        CSLOG("IEC104 Oturum: I cercevesi kabul edildi, ns=%u sonraki_nr=%u\r\n",
-              (unsigned int)apci->send_sequence, (unsigned int)session->receive_sequence);
+        IEC104_LOG("IEC104 Oturum: I cercevesi kabul edildi, ns=%u sonraki_nr=%u\r\n",
+                   (unsigned int)apci->send_sequence, (unsigned int)session->receive_sequence);
     }
 
     return true;
@@ -200,7 +199,7 @@ static bool send_i_frame(iec104_session_t *session, const uint8_t *asdu, size_t 
 
     if (!iec104_send_frame(frame, asdu_len + IEC104_APCI_LEN))
     {
-        CSLOG("IEC104 Oturum: TX I cercevesini kabul etmedi, ns=%u\r\n", (unsigned int)session->send_sequence);
+        IEC104_LOG("IEC104 Oturum: TX I cercevesini kabul etmedi, ns=%u\r\n", (unsigned int)session->send_sequence);
 
         return false;
     }
@@ -208,8 +207,8 @@ static bool send_i_frame(iec104_session_t *session, const uint8_t *asdu, size_t 
     /* t1 suresi I cercevesi TX'e kabul edilince baslar. */
     size_t send_time_index = (session->oldest_send_time_index + unacked_tx_count) % session->config.k;
     session->config.send_times_ms[send_time_index] = iec104_get_uptime_ms();
-    CSLOG("IEC104 Oturum: I cercevesi gonderime kabul edildi, ns=%u nr=%u\r\n",
-          (unsigned int)session->send_sequence, (unsigned int)session->receive_sequence);
+    IEC104_LOG("IEC104 Oturum: I cercevesi gonderime kabul edildi, ns=%u nr=%u\r\n",
+               (unsigned int)session->send_sequence, (unsigned int)session->receive_sequence);
 
     session->send_sequence    = (uint16_t)(((uint32_t)session->send_sequence + 1U) & SEQUENCE_MASK);
     session->unacked_rx_count = 0U;
@@ -239,7 +238,7 @@ static void send_pending_reply(iec104_session_t *session)
         session->reply_asdu[IEC104_ASDU_COT_OFFSET] = (uint8_t)(test_bit | (uint8_t)IEC104_FRAME_COT_ACT_TERM);
         session->should_send_act_term               = false;
         session->reply_pending_since_ms             = iec104_get_uptime_ms();
-        CSLOG("IEC104 Oturum: ACT_CON gonderildi, ACT_TERM siraya alindi\r\n");
+        IEC104_LOG("IEC104 Oturum: ACT_CON gonderildi, ACT_TERM siraya alindi\r\n");
 
         if (!has_send_window(session) || !send_i_frame(session, session->reply_asdu, session->reply_len)) {
             return;
@@ -267,9 +266,9 @@ bool iec104_session_open(iec104_session_t *session, const iec104_session_config_
         (config->w == 0U) || (config->w > SEQUENCE_MASK) || (config->k == 0U) || (config->k > SEQUENCE_MASK) ||
         (config->send_times_ms == NULL) || (config->send_time_capacity < config->k))
     {
-        CSLOG_ERR("IEC104 Oturum: Yapilandirma gecersiz, k=%u w=%u t1=%lu ms t2=%lu ms yuva=%lu\r\n",
-                  (unsigned int)config->k, (unsigned int)config->w, (unsigned long)config->t1_ms,
-                  (unsigned long)config->t2_ms, (unsigned long)config->send_time_capacity);
+        IEC104_LOG_ERR("IEC104 Oturum: Yapilandirma gecersiz, k=%u w=%u t1=%lu ms t2=%lu ms yuva=%lu\r\n",
+                       (unsigned int)config->k, (unsigned int)config->w, (unsigned long)config->t1_ms,
+                       (unsigned long)config->t2_ms, (unsigned long)config->send_time_capacity);
         session->state = IEC104_SESSION_CLOSED;
 
         return false;
@@ -340,13 +339,13 @@ iec104_session_result_t iec104_session_handle_apci(iec104_session_t *session, co
         {
             if (session->state == IEC104_SESSION_STOPPING)
             {
-                CSLOG_WARN("IEC104 Oturum: STOPDT tamamlanmadan STARTDT_ACT alindi\r\n");
+                IEC104_LOG_WARN("IEC104 Oturum: STOPDT tamamlanmadan STARTDT_ACT alindi\r\n");
 
                 return IEC104_SESSION_REJECTED;
             }
 
             session->should_send_startdt_con = true;
-            CSLOG("IEC104 Oturum: STARTDT_ACT alindi, STARTDT_CON bekliyor\r\n");
+            IEC104_LOG("IEC104 Oturum: STARTDT_ACT alindi, STARTDT_CON bekliyor\r\n");
         }
         break;
 
@@ -354,14 +353,14 @@ iec104_session_result_t iec104_session_handle_apci(iec104_session_t *session, co
         {
             session->should_send_startdt_con = false;
             session->state                   = IEC104_SESSION_STOPPING;
-            CSLOG("IEC104 Oturum: STOPDT_ACT alindi, bekleyen onaylar tamamlaniyor\r\n");
+            IEC104_LOG("IEC104 Oturum: STOPDT_ACT alindi, bekleyen onaylar tamamlaniyor\r\n");
         }
         break;
 
         case IEC104_U_TESTFR_ACT:
         {
             session->should_send_testfr_con = true;
-            CSLOG("IEC104 Oturum: TESTFR_ACT alindi, TESTFR_CON bekliyor\r\n");
+            IEC104_LOG("IEC104 Oturum: TESTFR_ACT alindi, TESTFR_CON bekliyor\r\n");
         }
         break;
 
@@ -374,7 +373,7 @@ iec104_session_result_t iec104_session_handle_apci(iec104_session_t *session, co
             /* Yalniz bu yanit, oturumun baslattigi baglanti testini tamamlar. */
             session->is_waiting_testfr_con = false;
             session->last_rx_ms            = now_ms;
-            CSLOG("IEC104 Oturum: TESTFR_CON alindi, baglanti testi tamamlandi\r\n");
+            IEC104_LOG("IEC104 Oturum: TESTFR_CON alindi, baglanti testi tamamlandi\r\n");
 
             return IEC104_SESSION_ACCEPTED;
         }
@@ -408,11 +407,11 @@ static void send_testfr_act_if_idle(iec104_session_t *session, uint32_t now_ms)
     {
         session->is_waiting_testfr_con = true;
         session->testfr_sent_ms        = iec104_get_uptime_ms();
-        CSLOG("IEC104 Oturum: TESTFR_ACT gonderime kabul edildi, TESTFR_CON bekleniyor\r\n");
+        IEC104_LOG("IEC104 Oturum: TESTFR_ACT gonderime kabul edildi, TESTFR_CON bekleniyor\r\n");
     }
     else
     {
-        CSLOG("IEC104 Oturum: TX TESTFR_ACT istegini kabul etmedi\r\n");
+        IEC104_LOG("IEC104 Oturum: TX TESTFR_ACT istegini kabul etmedi\r\n");
     }
 }
 
@@ -438,11 +437,11 @@ void iec104_session_send_pending(iec104_session_t *session)
         if (iec104_send_frame(testfr_con, sizeof(testfr_con)))
         {
             session->should_send_testfr_con = false;
-            CSLOG("IEC104 Oturum: TESTFR_CON gonderime kabul edildi\r\n");
+            IEC104_LOG("IEC104 Oturum: TESTFR_CON gonderime kabul edildi\r\n");
         }
         else
         {
-            CSLOG("IEC104 Oturum: TX TESTFR_CON yanitini kabul etmedi\r\n");
+            IEC104_LOG("IEC104 Oturum: TX TESTFR_CON yanitini kabul etmedi\r\n");
         }
     }
 
@@ -451,17 +450,17 @@ void iec104_session_send_pending(iec104_session_t *session)
         if (iec104_send_frame(startdt_con, sizeof(startdt_con)))
         {
             session->should_send_startdt_con = false;
-            CSLOG("IEC104 Oturum: STARTDT_CON gonderime kabul edildi\r\n");
+            IEC104_LOG("IEC104 Oturum: STARTDT_CON gonderime kabul edildi\r\n");
 
             if (session->state == IEC104_SESSION_STOPPED)
             {
                 session->state = IEC104_SESSION_STARTED;
-                CSLOG("IEC104 Oturum: Veri aktarimi basladi\r\n");
+                IEC104_LOG("IEC104 Oturum: Veri aktarimi basladi\r\n");
             }
         }
         else
         {
-            CSLOG("IEC104 Oturum: TX STARTDT_CON yanitini kabul etmedi\r\n");
+            IEC104_LOG("IEC104 Oturum: TX STARTDT_CON yanitini kabul etmedi\r\n");
         }
     }
 
@@ -481,13 +480,13 @@ void iec104_session_send_pending(iec104_session_t *session)
         if (iec104_send_frame(ack_frame, sizeof(ack_frame)))
         {
             session->unacked_rx_count = 0U;
-            CSLOG("IEC104 Oturum: S onayi gonderime kabul edildi, nr=%u\r\n",
-                  (unsigned int)session->receive_sequence);
+            IEC104_LOG("IEC104 Oturum: S onayi gonderime kabul edildi, nr=%u\r\n",
+                       (unsigned int)session->receive_sequence);
         }
         else
         {
-            CSLOG("IEC104 Oturum: TX S onayini kabul etmedi, nr=%u\r\n",
-                  (unsigned int)session->receive_sequence);
+            IEC104_LOG("IEC104 Oturum: TX S onayini kabul etmedi, nr=%u\r\n",
+                       (unsigned int)session->receive_sequence);
         }
     }
 
@@ -497,11 +496,11 @@ void iec104_session_send_pending(iec104_session_t *session)
         if (iec104_send_frame(stopdt_con, sizeof(stopdt_con)))
         {
             session->state = IEC104_SESSION_STOPPED;
-            CSLOG("IEC104 Oturum: STOPDT_CON gonderime kabul edildi, veri aktarimi durdu\r\n");
+            IEC104_LOG("IEC104 Oturum: STOPDT_CON gonderime kabul edildi, veri aktarimi durdu\r\n");
         }
         else
         {
-            CSLOG("IEC104 Oturum: TX STOPDT_CON yanitini kabul etmedi\r\n");
+            IEC104_LOG("IEC104 Oturum: TX STOPDT_CON yanitini kabul etmedi\r\n");
         }
     }
 }
@@ -552,14 +551,14 @@ bool iec104_session_send_asdu(iec104_session_t *session, const uint8_t *asdu, si
     /* Bekleyen komut yaniti olaylardan once gider. */
     if (session->reply_len != 0U)
     {
-        CSLOG("IEC104 Oturum: Olay bekliyor, once komut yaniti gonderilecek\r\n");
+        IEC104_LOG("IEC104 Oturum: Olay bekliyor, once komut yaniti gonderilecek\r\n");
 
         return false;
     }
 
     if (!has_send_window(session))
     {
-        CSLOG("IEC104 Oturum: I gonderimi bekliyor, pencere dolu (k=%u)\r\n", (unsigned int)session->config.k);
+        IEC104_LOG("IEC104 Oturum: I gonderimi bekliyor, pencere dolu (k=%u)\r\n", (unsigned int)session->config.k);
 
         return false;
     }
@@ -579,7 +578,7 @@ bool iec104_session_send_reply(iec104_session_t *session, const uint8_t *asdu, s
     uint8_t cause_and_sign = asdu[IEC104_ASDU_COT_OFFSET] & (uint8_t)(IEC104_COT_CAUSE_MASK | IEC104_COT_NEGATIVE_BIT);
     if (should_send_act_term && (cause_and_sign != (uint8_t)IEC104_FRAME_COT_ACT_CON))
     {
-        CSLOG_WARN("IEC104 Oturum: ACT_TERM yalniz olumlu ACT_CON ile istenebilir\r\n");
+        IEC104_LOG_WARN("IEC104 Oturum: ACT_TERM yalniz olumlu ACT_CON ile istenebilir\r\n");
 
         return false;
     }
@@ -587,14 +586,14 @@ bool iec104_session_send_reply(iec104_session_t *session, const uint8_t *asdu, s
     /* t1 burada denetlenmez; kapali oturum da STARTED olmadigi icin reddedilir. */
     if (session->state != IEC104_SESSION_STARTED)
     {
-        CSLOG_WARN("IEC104 Oturum: Veri aktarimi kapaliyken komut yaniti istendi\r\n");
+        IEC104_LOG_WARN("IEC104 Oturum: Veri aktarimi kapaliyken komut yaniti istendi\r\n");
 
         return false;
     }
 
     if (session->reply_len != 0U)
     {
-        CSLOG_ERR("IEC104 Oturum: Onceki komut yaniti gonderilmeden yeni yanit istendi\r\n");
+        IEC104_LOG_ERR("IEC104 Oturum: Onceki komut yaniti gonderilmeden yeni yanit istendi\r\n");
         iec104_session_close(session, IEC104_SESSION_CLOSE_REPLY_OVERLOAD);
 
         return false;

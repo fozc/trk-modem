@@ -9,11 +9,9 @@
  * nesneleri teldeki sirayla yaz.
  */
 
-#define CSLOG_MODULE LOG_MOD_IEC104
-
 #include "iec104_asdu_builder.h"
 
-#include "console_logger_config.h"
+#include "iec104_log.h"
 
 #include <string.h>
 
@@ -110,8 +108,8 @@ size_t iec104_asdu_build_m_sp_na_1(const iec104_asdu_header_t *header,
         if (!is_point_encodable(points[point_index].ioa, points[point_index].quality, points[0].ioa, point_index,
                                 header->is_sequence))
         {
-            CSLOG_WARN("IEC104 M_SP_NA_1: Nokta %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)point_index,
-                       (unsigned long)points[point_index].ioa);
+            IEC104_LOG_WARN("IEC104 M_SP_NA_1: Nokta %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)point_index,
+                            (unsigned long)points[point_index].ioa);
 
             return 0U;
         }
@@ -145,8 +143,8 @@ size_t iec104_asdu_build_m_sp_na_1(const iec104_asdu_header_t *header,
         byte_index++;
     }
 
-    CSLOG("IEC104 M_SP_NA_1: Kodlandi, COT=%u SQ=%u nesne=%u\r\n", (unsigned int)header->cause,
-          (unsigned int)header->is_sequence, (unsigned int)point_count);
+    IEC104_LOG("IEC104 M_SP_NA_1: Kodlandi, COT=%u SQ=%u nesne=%u\r\n", (unsigned int)header->cause,
+               (unsigned int)header->is_sequence, (unsigned int)point_count);
 
     return byte_index;
 }
@@ -171,8 +169,8 @@ size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_t *header,
             !is_point_encodable(points[point_index].ioa, points[point_index].quality, points[0].ioa, point_index,
                                 header->is_sequence))
         {
-            CSLOG_WARN("IEC104 M_SP_TB_1: Nokta %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)point_index,
-                       (unsigned long)points[point_index].ioa);
+            IEC104_LOG_WARN("IEC104 M_SP_TB_1: Nokta %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)point_index,
+                            (unsigned long)points[point_index].ioa);
 
             return 0U;
         }
@@ -209,8 +207,8 @@ size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_t *header,
         byte_index += IEC104_CP56TIME2A_LEN;
     }
 
-    CSLOG("IEC104 M_SP_TB_1: Kodlandi, COT=%u SQ=%u nesne=%u\r\n", (unsigned int)header->cause,
-          (unsigned int)header->is_sequence, (unsigned int)point_count);
+    IEC104_LOG("IEC104 M_SP_TB_1: Kodlandi, COT=%u SQ=%u nesne=%u\r\n", (unsigned int)header->cause,
+               (unsigned int)header->is_sequence, (unsigned int)point_count);
 
     return byte_index;
 }
@@ -228,8 +226,8 @@ size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_t *header,
 
     if (value_count > max_values)
     {
-        CSLOG_WARN("IEC104 M_ME_TF_1: Olcum sayisi siniri asiyor, SQ=%u sinir=%u\r\n",
-                   (unsigned int)header->is_sequence, (unsigned int)max_values);
+        IEC104_LOG_WARN("IEC104 M_ME_TF_1: Olcum sayisi siniri asiyor, SQ=%u sinir=%u\r\n",
+                        (unsigned int)header->is_sequence, (unsigned int)max_values);
 
         return 0U;
     }
@@ -239,8 +237,8 @@ size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_t *header,
 
     if ((IEC104_ASDU_HEADER_LEN + body_len) > asdu_size)
     {
-        CSLOG_WARN("IEC104 M_ME_TF_1: Hedef tampon kisa, gereken=%u\r\n",
-                   (unsigned int)(IEC104_ASDU_HEADER_LEN + body_len));
+        IEC104_LOG_WARN("IEC104 M_ME_TF_1: Hedef tampon kisa, gereken=%u\r\n",
+                        (unsigned int)(IEC104_ASDU_HEADER_LEN + body_len));
 
         return 0U;
     }
@@ -250,8 +248,8 @@ size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_t *header,
     {
         if (!is_value_encodable(&values[value_index], values[0].ioa, value_index, header->is_sequence))
         {
-            CSLOG_WARN("IEC104 M_ME_TF_1: Olcum %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)value_index,
-                       (unsigned long)values[value_index].ioa);
+            IEC104_LOG_WARN("IEC104 M_ME_TF_1: Olcum %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)value_index,
+                            (unsigned long)values[value_index].ioa);
 
             return 0U;
         }
@@ -287,8 +285,8 @@ size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_t *header,
         byte_index += IEC104_CP56TIME2A_LEN;
     }
 
-    CSLOG("IEC104 M_ME_TF_1: Kodlandi, COT=%u SQ=%u olcum=%u\r\n", (unsigned int)header->cause,
-          (unsigned int)header->is_sequence, (unsigned int)value_count);
+    IEC104_LOG("IEC104 M_ME_TF_1: Kodlandi, COT=%u SQ=%u olcum=%u\r\n", (unsigned int)header->cause,
+               (unsigned int)header->is_sequence, (unsigned int)value_count);
 
     return byte_index;
 }
@@ -303,8 +301,8 @@ size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_t *header, const iec
     /* Adim 1: Boy siniri. Sayi carpimdan once sinirlanir. */
     if (value_count > IEC104_M_ME_NC_1_MAX_VALUES)
     {
-        CSLOG_WARN("IEC104 M_ME_NC_1: Olcum sayisi siniri asiyor, sinir=%u\r\n",
-                   (unsigned int)IEC104_M_ME_NC_1_MAX_VALUES);
+        IEC104_LOG_WARN("IEC104 M_ME_NC_1: Olcum sayisi siniri asiyor, sinir=%u\r\n",
+                        (unsigned int)IEC104_M_ME_NC_1_MAX_VALUES);
 
         return 0U;
     }
@@ -313,8 +311,8 @@ size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_t *header, const iec
 
     if ((IEC104_ASDU_HEADER_LEN + body_len) > asdu_size)
     {
-        CSLOG_WARN("IEC104 M_ME_NC_1: Hedef tampon kisa, gereken=%u\r\n",
-                   (unsigned int)(IEC104_ASDU_HEADER_LEN + body_len));
+        IEC104_LOG_WARN("IEC104 M_ME_NC_1: Hedef tampon kisa, gereken=%u\r\n",
+                        (unsigned int)(IEC104_ASDU_HEADER_LEN + body_len));
 
         return 0U;
     }
@@ -324,8 +322,8 @@ size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_t *header, const iec
     {
         if ((values[value_index].ioa > IEC104_IOA_MAX) || ((values[value_index].quality & QDS_RESERVED_MASK) != 0U))
         {
-            CSLOG_WARN("IEC104 M_ME_NC_1: Olcum %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)value_index,
-                       (unsigned long)values[value_index].ioa);
+            IEC104_LOG_WARN("IEC104 M_ME_NC_1: Olcum %u kodlanamaz, IOA=0x%06lX\r\n", (unsigned int)value_index,
+                            (unsigned long)values[value_index].ioa);
 
             return 0U;
         }
@@ -356,8 +354,8 @@ size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_t *header, const iec
         byte_index += QDS_LEN;
     }
 
-    CSLOG("IEC104 M_ME_NC_1: Kodlandi, COT=%u olcum=%u\r\n", (unsigned int)header->cause,
-          (unsigned int)value_count);
+    IEC104_LOG("IEC104 M_ME_NC_1: Kodlandi, COT=%u olcum=%u\r\n", (unsigned int)header->cause,
+               (unsigned int)value_count);
 
     return byte_index;
 }
