@@ -21,7 +21,6 @@ INTEGRATION_SUITES = [
   ["rf_hil", "rf_hil", [[MAKE, "run"]]],
   ["rf_real_mh", "rf_real_mh", [[MAKE, "run"]]],
   ["iec104_master", "iec104_master", [[MAKE, "run"]]],
-  ["iec104_stack", "iec104_stack", [[MAKE, "run"]]],
   ["iec104_examples", "iec104_examples", [[MAKE, "run"]]],
   ["modbus_device", "modbus_device", [[MAKE, "run"]]],
   ["device_monitor", "device_monitor", [[MAKE, "run"]]],
@@ -91,8 +90,7 @@ when "logs"
 when "critical"
   results << run_unit("test:all")
   results << run_integration(%w[fault_log libs json gsm rfwu_auth
-                                iec104_master iec104_stack iec104_examples
-                                web_navigation])
+                                iec104_master iec104_examples web_navigation])
 when "coverage"
   results << run_unit("clobber")
   results << run_unit("gcov:all") if results.all?

@@ -439,7 +439,7 @@ void test_execute_with_sbo_off_runs_command_and_completes(void)
  * On kosul: SBO kapali.
  * Yontem:   IOA=200 icin select gonder.
  * Beklenen: Olumsuz ACT_CON, ACT_TERM yok, uygulama cagrilmaz.
- * Kaynak:   Eski C_SC_NA_1_ENABLED yolu ve iec104_stack reset komutu: SBO kapaliyken select reddedilir.
+ * Kaynak:   Eski C_SC_NA_1_ENABLED yolu: SBO kapaliyken select reddedilir.
  */
 void test_select_with_sbo_off_is_rejected_without_executing(void)
 {

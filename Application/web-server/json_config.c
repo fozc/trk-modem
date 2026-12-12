@@ -272,8 +272,7 @@ static bool validate_common_address(uint16_t common_address)
     }
     /* IEC 60870-5-104 iki oktetli CA'da 0xFFFF genel (global) adrestir.
      * Istasyon adresi olarak verilirse iec104.c bu adrese gelen komutlari
-     * UkComAdrASDU ile reddeder; iec104_server_init() de bu degeri kabul
-     * etmez. */
+     * UkComAdrASDU ile reddeder. */
     if (common_address == UINT16_MAX)
     {
         CSLOG_ERR("[VALIDATION] ERROR: Common address 65535 is the global "
