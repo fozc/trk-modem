@@ -122,13 +122,14 @@ typedef enum
 _Static_assert(DATA_SET_MAX_OBJECTS >= TEMPORARY_FAULT_COUNT, "Gecici ariza kayitlari veri kumesi tamponuna sigmali");
 _Static_assert(DATA_SET_MAX_OBJECTS >= PERMANENT_FAULT_COUNT, "Kalici ariza kayitlari veri kumesi tamponuna sigmali");
 
-/* Birden fazla turda suren gonderimin kaldigi yer. */
-typedef struct
+_Static_assert(FAULT_DATA_SET_COUNT <= IEC104_MAX_DATA_SET_COUNT, "Ariza sorgusu kumeleri kutuphane sinirina sigmali");
+
+/* iec104_publish() ile yurutulen yayinlar; veri kumelerini iec104_get_publish_data() verir. */
+typedef enum
 {
-    data_set_t  data_set;   /* Siradaki aile. */
-    size_t      offset;     /* Bu ailede gonderilmis nesne sayisi. */
-    bool        is_active;  /* Gonderim basladi ve henuz bitmedi. */
-} send_cursor_t;
+    PUBLISH_PERIODIC = 0,   /* Periyodik yayin: akim, enerji, yuk akimi, RF haberlesme. */
+    PUBLISH_RF_STATES       /* Replay sonu: RF haberlesme ve acma basarisiz. */
+} publish_id_t;
 
 /* Bir ariza kaydinin tasidigi nesneler: akim ve sure (M_ME_TF_1), enerji ve yuk akimi (M_SP_TB_1). */
 #define RECORD_OBJECT_COUNT     2U
@@ -190,8 +191,8 @@ typedef struct
     data_objects_t              data_objects;       /* Son okunan veri kumesi (sorgu, periyodik, kendiliginden). */
     bool                        is_transfer_started; /* Bu baglantida ilk STARTDT alindi; soket reseti temizler. */
     uint32_t                    periodic_elapsed_s; /* Son periyodik yayindan beri gecen saniye; aralikta durur. */
-    send_cursor_t               periodic;           /* Suren periyodik yayinin kaldigi yer. */
-    send_cursor_t               rf_states;          /* Suren RF durumu gonderiminin kaldigi yer. */
+    iec104_publish_t            periodic;           /* Suren periyodik yayinin kaldigi yer; kutuphane yonetir. */
+    iec104_publish_t            rf_states;          /* Suren RF durumu yayininin kaldigi yer; kutuphane yonetir. */
     tracked_record_t            tracked_record;     /* SCADA onayi beklenen kalici kayit. */
 } station_t;
 
@@ -356,7 +357,7 @@ bool iec104_station_set_config(const iec104_config_t *config)
 
     station.config             = *config;
     station.periodic_elapsed_s = 0U;
-    station.periodic           = (send_cursor_t){0};
+    station.periodic           = (iec104_publish_t){0};
     apply_config();
 
     return station.is_config_ready;
@@ -771,82 +772,20 @@ static size_t fill_din_states(void)
 /* ---- Kendiliginden ve periyodik gonderim ---- */
 
 /*
- * Akim ailesini okur ve *offset'ten itibaren M_ME_TF_1 ile gonderir. Aile bittiyse (veya bossa) *offset sifirlanir
- * ve true doner; pencere doluysa veya kapi kapaliysa *offset gonderilen nesne kadar ilerler ve false doner. Veri her
- * cagrida yeniden okunur; nesnelerin sirasi degismez.
- */
-static bool send_currents(uint8_t cause, size_t *offset)
-{
-    const size_t count = fill_currents(true);
-
-    if (*offset < count) {
-        *offset += iec104_send_m_me_tf_1(cause, &station.data_objects.m_me_tf_1[*offset], count - *offset);
-    }
-
-    if (*offset < count) {
-        return false;
-    }
-
-    *offset = 0U;
-
-    return true;
-}
-
-/* Bir durum ailesini okur ve *offset'ten itibaren M_SP_TB_1 ile gonderir; donus send_currents() ile aynidir. */
-static bool send_states(data_set_t data_set, uint8_t cause, size_t *offset)
-{
-    const size_t count = fill_states(data_set, true);
-
-    if (*offset < count) {
-        *offset += iec104_send_m_sp_tb_1(cause, &station.data_objects.m_sp_tb_1[*offset], count - *offset);
-    }
-
-    if (*offset < count) {
-        return false;
-    }
-
-    *offset = 0U;
-
-    return true;
-}
-
-/*
- * Periyodik yayin (COT 3): akim, enerji, yuk akimi ve RF haberlesme aileleri bu sirayla gider. Aralik 0 ise yayin
- * kapalidir.
+ * Periyodik yayin (COT 3): akim, enerji, yuk akimi ve RF haberlesme aileleri bu sirayla gider; aileleri
+ * iec104_get_publish_data() verir, bolmeyi ve kaldigi yeri kutuphane yonetir. Aralik 0 ise yayin kapalidir.
  */
 static void send_periodic_update(void)
 {
-    const uint8_t   cause      = IEC104_FRAME_COT_SPONTANEOUS;
-    const uint32_t  interval_s = station.config.periodical_send_interval;
-    send_cursor_t  *cursor     = &station.periodic;
+    const uint32_t interval_s = station.config.periodical_send_interval;
 
-    /* Adim 1: Yeni yayin aralik dolunca baslar; yarim kalan yayin araligi beklemeden surer. */
-    if ((interval_s == 0U) || (!cursor->is_active && (station.periodic_elapsed_s < interval_s))) {
+    /* Sayac aralikta durur ve yalniz yayin bitince sifirlanir; yarim kalan yayin bu yuzden beklemeden surer. */
+    if ((interval_s == 0U) || (station.periodic_elapsed_s < interval_s)) {
         return;
     }
 
-    if (!cursor->is_active) {
-        *cursor = (send_cursor_t){ .data_set = DATA_SET_CURRENT, .is_active = true };
-    }
-
-    /* Adim 2: Aileler sirayla gonderilir. Bir aile bitmeden sonrakine gecilmez; pencere dolarsa imlec o ailede
-     * ve nesnede bekler, sonraki tur buradan surer. */
-    if ((cursor->data_set == DATA_SET_CURRENT) && send_currents(cause, &cursor->offset)) {
-        cursor->data_set = DATA_SET_ENERGY;
-    }
-
-    if ((cursor->data_set == DATA_SET_ENERGY) && send_states(DATA_SET_ENERGY, cause, &cursor->offset)) {
-        cursor->data_set = DATA_SET_LOAD;
-    }
-
-    if ((cursor->data_set == DATA_SET_LOAD) && send_states(DATA_SET_LOAD, cause, &cursor->offset)) {
-        cursor->data_set = DATA_SET_RF;
-    }
-
-    /* Adim 3: Son aile de gidince yayin biter ve aralik yeniden sayilir. */
-    if ((cursor->data_set == DATA_SET_RF) && send_states(DATA_SET_RF, cause, &cursor->offset))
-    {
-        cursor->is_active          = false;
+    /* Yayin bitince (veya hatayla birakilinca) aralik yeniden sayilir; hatayi kutuphane loglar. */
+    if (iec104_publish(&station.periodic, PUBLISH_PERIODIC) != IEC104_PUBLISH_PENDING) {
         station.periodic_elapsed_s = 0U;
     }
 }
@@ -868,32 +807,15 @@ bool iec104_station_send_din_states(void)
 
 /*
  * kullanilan hatlarin RF haberlesme ve acma basarisiz durumlarini M_SP_TB_1 ile gonderir. Hepsi gidince
- * true doner; pencere dolarsa false doner ve sonraki cagri kaldigi nesneden surer.
+ * true doner; kapi kapaliysa veya pencere dolarsa false doner ve sonraki cagri kaldigi nesneden surer. Yayin
+ * hatayla birakilirsa da false doner; sonraki cagri bastan baslar.
  */
 bool iec104_station_send_rf_communication_states(void)
 {
     /* NOTE: Sira eski motordan farklidir (kullanici karari 2026-12-12, gecici): once butun RF, sonra butun acma
      * basarisiz noktalari gider. Eski motor faz basina RF ve acma basarisiz noktalarini art arda yazardi. Gercek
      * GSM/SCADA testlerinde sorun cikarsa eski siraya donulecektir; bkz. fill_currents() ustundeki not. */
-    const uint8_t  cot    = IEC104_FRAME_COT_SPONTANEOUS;
-    send_cursor_t *cursor = &station.rf_states;
-
-    if (!cursor->is_active) {
-        *cursor = (send_cursor_t){ .data_set = DATA_SET_RF, .is_active = true };
-    }
-
-    if ((cursor->data_set == DATA_SET_RF) && send_states(DATA_SET_RF, cot, &cursor->offset)) {
-        cursor->data_set = DATA_SET_TRIP_FAILED;
-    }
-
-    if ((cursor->data_set == DATA_SET_TRIP_FAILED) && send_states(DATA_SET_TRIP_FAILED, cot, &cursor->offset))
-    {
-        cursor->is_active = false;
-
-        return true;
-    }
-
-    return false;
+    return iec104_publish(&station.rf_states, PUBLISH_RF_STATES) == IEC104_PUBLISH_DONE;
 }
 
 /* ---- Kalici kayitlar: SCADA onayina bagli teslim ---- */
@@ -1270,8 +1192,8 @@ void iec104_station_reset(void)
     station.last_battery_siq   = 0U;
     station.is_transfer_started = false;
     station.periodic_elapsed_s  = 0U;
-    station.periodic            = (send_cursor_t){0};
-    station.rf_states           = (send_cursor_t){0};
+    station.periodic            = (iec104_publish_t){0};
+    station.rf_states           = (iec104_publish_t){0};
     /* Onay beklenen kayit geri cagri yapilmadan birakilir; kalici gunlukte gonderilmemis kalir ve replay yeniden
      * gonderir. */
     station.tracked_record      = (tracked_record_t){0};
@@ -1554,11 +1476,11 @@ static size_t fill_fault_states(uint8_t feeder, uint8_t phase, fault_log_type_t 
  * fazindaki kayitlarin tek alani, en yeni kayit once. Kullanilmayan hat ve kaydi olmayan faz bos kume doner.
  *
  */
-static iec104_interrogation_data_status_t get_fault_data(uint8_t qoi, size_t data_index,
-                                                         iec104_interrogation_data_t *data)
+static iec104_data_status_t get_fault_data(uint8_t qoi, size_t data_index,
+                                                         iec104_data_set_t *data)
 {
     if (data_index >= FAULT_DATA_SET_COUNT) {
-        return IEC104_INTERROGATION_DATA_END;
+        return IEC104_DATA_END;
     }
 
     /* Guvenli: data_index < hat * faz * alan sayisi; uc deger de kendi sinirinin altindadir. */
@@ -1569,9 +1491,9 @@ static iec104_interrogation_data_status_t get_fault_data(uint8_t qoi, size_t dat
                                                                         FAULT_LOG_TYPE_PERMANENT;
     const power_line_t    *line   = breaker_get_power_line_by_idx(feeder);
 
-    *data = (iec104_interrogation_data_t){ .objects = &station.data_objects };
+    *data = (iec104_data_set_t){ .objects = &station.data_objects };
     if ((line == NULL) || (line->iec104.in_use == 0U)) {
-        return IEC104_INTERROGATION_DATA_OK;
+        return IEC104_DATA_OK;
     }
 
     if ((field == FAULT_FIELD_CURRENT) || (field == FAULT_FIELD_DURATION))
@@ -1585,7 +1507,7 @@ static iec104_interrogation_data_status_t get_fault_data(uint8_t qoi, size_t dat
         data->object_count = fill_fault_states(feeder, phase, type, field);
     }
 
-    return IEC104_INTERROGATION_DATA_OK;
+    return IEC104_DATA_OK;
 }
 
 /* Istasyon sorgusu ile dort grup desteklenir: 1 akimlar, 2 anlik durumlar, 3 gecici, 4 kalici ariza kayitlari. */
@@ -1598,11 +1520,11 @@ bool iec104_is_interrogation_supported(uint8_t qoi)
  * Sorgunun data_index sirasindaki veri kumesini secer; basligi, kodlamayi ve bolmeyi kutuphane yapar. Sorguya
  * girmeyen veya verisi olmayan kume bos (object_count 0) doner ve kutuphane siradakini ister.
  */
-iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
-                                                                 iec104_interrogation_data_t *data)
+iec104_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                 iec104_data_set_t *data)
 {
     if (data == NULL) {
-        return IEC104_INTERROGATION_DATA_END;
+        return IEC104_DATA_END;
     }
 
     /* Ariza kaydi sorgulari ariza gunlugunden, digerleri anlik urun verisinden okunur. */
@@ -1611,7 +1533,7 @@ iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, si
     }
 
     if (data_index >= (size_t)DATA_SET_COUNT) {
-        return IEC104_INTERROGATION_DATA_END;
+        return IEC104_DATA_END;
     }
 
     /* Guvenli: data_index < DATA_SET_COUNT denetlendi. */
@@ -1619,9 +1541,9 @@ iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, si
     /* Eski motor: istasyon sorgusu (QOI 20) zaman etiketsiz, grup sorgulari zaman etiketli tip gonderir. */
     const bool       is_timed = (qoi != IEC104_FRAME_QOI_STATION);
 
-    *data = (iec104_interrogation_data_t){ .objects = &station.data_objects };
+    *data = (iec104_data_set_t){ .objects = &station.data_objects };
     if (!is_data_set_in_qoi(qoi, data_set)) {
-        return IEC104_INTERROGATION_DATA_OK;
+        return IEC104_DATA_OK;
     }
 
     switch (data_set)
@@ -1654,7 +1576,58 @@ iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, si
         break;
     }
 
-    return IEC104_INTERROGATION_DATA_OK;
+    return IEC104_DATA_OK;
+}
+
+/*
+ * Yayinin data_index sirasindaki ailesini secer; bolmeyi ve kaldigi yeri kutuphane yonetir. Yeni aile eklemek icin
+ * ilgili siraya bir satir eklenir. Islev yalniz veriyi okur; sayac veya bayrak degistirmez.
+ */
+iec104_data_status_t iec104_get_publish_data(uint8_t publish_id, size_t data_index, iec104_data_set_t *data)
+{
+    static const data_set_t periodic_sets[]  = { DATA_SET_CURRENT, DATA_SET_ENERGY, DATA_SET_LOAD, DATA_SET_RF };
+    static const data_set_t rf_states_sets[] = { DATA_SET_RF, DATA_SET_TRIP_FAILED };
+    const data_set_t       *sets             = NULL;
+    size_t                  set_count        = 0U;
+
+    if (data == NULL) {
+        return IEC104_DATA_ERROR;
+    }
+
+    switch (publish_id)
+    {
+        case PUBLISH_PERIODIC:
+            sets      = periodic_sets;
+            set_count = sizeof(periodic_sets) / sizeof(periodic_sets[0]);
+        break;
+
+        case PUBLISH_RF_STATES:
+            sets      = rf_states_sets;
+            set_count = sizeof(rf_states_sets) / sizeof(rf_states_sets[0]);
+        break;
+
+        default:
+            return IEC104_DATA_ERROR;
+    }
+
+    if (data_index >= set_count) {
+        return IEC104_DATA_END;
+    }
+
+    /* Yayinlar zaman etiketli tip kullanir: akim M_ME_TF_1, durum aileleri M_SP_TB_1. */
+    *data = (iec104_data_set_t){ .objects = &station.data_objects };
+    if (sets[data_index] == DATA_SET_CURRENT)
+    {
+        data->type_id      = IEC104_ASDU_TYPE_M_ME_TF_1;
+        data->object_count = fill_currents(true);
+    }
+    else
+    {
+        data->type_id      = IEC104_ASDU_TYPE_M_SP_TB_1;
+        data->object_count = fill_states(sets[data_index], true);
+    }
+
+    return IEC104_DATA_OK;
 }
 
 /*** end of file ***/

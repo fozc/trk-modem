@@ -199,7 +199,7 @@ static void iec104_replay_start_if_pending(void)
 	process_start(&iec104_replay_process, NULL);
 }
 
-static void record_acknowledged(uint16_t seq)
+static void record_done(uint16_t seq)
 {
     iec104_event_log_mark_sent(seq);
     (void)iec104_event_log_sync();
@@ -215,7 +215,7 @@ bool iec104_replay_send_record(const iec104_event_record_t *record,
                                uint16_t seq)
 {
     const bool accepted = iec104_station_send_event_record(
-        record, seq, record_acknowledged);
+        record, seq, record_done);
     if (iec104_station_is_link_active() &&
         !process_is_running(&iec104_replay_process))
     {

@@ -85,7 +85,7 @@ Derleme ve test yolları ek iş gerektirmez. `.cproject` Debug ve Release için 
    - Kümenin hangi QOI'de gideceği `is_data_set_in_qoi()` ile belirlenir.
    - Yeni bir grup (ör. QOI 25) desteklenecekse `iec104_is_interrogation_supported()` aralığı genişletilir ve grup `iec104_get_interrogation_data()` içinde yönlendirilir.
    - Sorguya girmeyen veya verisi olmayan küme `object_count = 0` ile döner; kütüphane sıradakini ister. Aynı `data_index` için nesne sırası ve sayısı çağrılar arasında değişmemelidir (`iec104_get_interrogation_data()` sözleşmesi).
-7. **Periyodik yayına bağlayın (gerekiyorsa).** `send_periodic_update()` aileleri sabit sırayla gönderir: akım, enerji, yük akımı, RF. Yeni aile bu zincire bir `if` adımı olarak eklenir. Adım `send_states()` veya `send_currents()` biçiminde olmalıdır: aile bitince `true` döner, pencere dolarsa imleç (`send_cursor_t`) aynı ailede ve nesnede bekler. Yayının bittiğini gösteren son adım (`is_active = false`, `periodic_elapsed_s = 0U`) zincirin sonunda kalmalıdır.
+7. **Periyodik yayına bağlayın (gerekiyorsa).** Periyodik yayının aileleri `iec104_get_publish_data()` içindeki `periodic_sets` dizisinde sırayla durur: akım, enerji, yük akımı, RF. Yeni aile bu diziye eklenir; aile `fill_states()` ile okunmuyorsa aynı işlevdeki tip ve okuma seçimine bir dal eklenir. Bölmeyi, pencereyi ve kaldığı yeri kütüphane (`iec104_publish()`) yönetir; istasyon ofset tutmaz. Port yalnız veriyi okumalıdır; sayaç veya bayrak değiştirmemelidir.
 8. **Kendiliğinden gönderime bağlayın (gerekiyorsa).**
    - Değişince gönderilecek tek nokta: `send_battery_warning()` örneği izlenir ve `iec104_station_poll()` Adım 6 içinde, `iec104_can_send_data()` kapısının altında çağrılır. Son değer yalnız gönderim nesneyi kabul edince güncellenir.
    - Ürünün çağırdığı istasyon işlevi: `iec104_station_send_din_states()` veya `iec104_station_send_rf_communication_states()` örneği izlenir.
@@ -115,9 +115,10 @@ Derleme ve test yolları ek iş gerektirmez. `.cproject` Debug ve Release için 
 
 - IOA `is_ioa_used()` listesine eklenmez; röle veya DIN ile çakışma komut anında yakalanmaz.
 - `data_set_t` değeri araya eklenir; QOI 20 yanıtının sırası sessizce değişir.
-- Küme için seçilen `type_id`, `send_interrogation_data()` içinde `case`'i olmayan bir tiptir; sorgu olumsuz ACT_TERM ile biter.
+- Küme için seçilen `type_id`, `send_data_set()` içinde `case`'i olmayan bir tiptir; sorgu olumsuz ACT_TERM ile biter.
 - Callback yokken nesne `{0}` ile doldurulur; SCADA geçersiz yerine geçerli 0 değeri görür.
-- Periyodik zincirde yeni adım, yayını bitiren son adımdan sonra eklenir ve hiç çalışmaz.
+- Yeni aile `iec104_get_publish_data()` içindeki `periodic_sets` dizisine eklenmez; aile sorguda görünür ama periyodik yayında hiç gitmez.
+- Yayın portu veri okumak dışında iş yapar (sayaç sıfırlar, bayrak kurar); pencere dolduğunda port aynı küme için yeniden çağrıldığından bu iş yinelenir.
 
 ## 5. Senaryo B: Yeni izleme tipi (Type ID)
 
@@ -242,7 +243,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
    ```
 
    `SIQ_QUALITY_MASK` (0xF0) aynı dosyada tanımlıdır. Tip SQ=1 ile de gerekiyorsa `iec104_asdu_build_m_sp_tb_1()` içindeki SQ dalı izlenir.
-3. **Tip başına gönderim işlevini yazın** (`iec104.c` bölüm 5). İşlev, `send_m_sp_tb_1()` işlevinin tip adları değiştirilmiş kopyasıdır ve aynı üç adımı izler: kodla (sığmazsa tek nesneye in), kodlanamayanı logla ve atla, I çerçevesi olarak gönder. `send_interrogation_data()` bölüm 6'da olduğu için bu işlev ondan önce, bölüm 5'te tanımlanır.
+3. **Tip başına gönderim işlevini yazın** (`iec104.c` bölüm 5). İşlev, `send_m_sp_tb_1()` işlevinin tip adları değiştirilmiş kopyasıdır ve aynı üç adımı izler: kodla (sığmazsa tek nesneye in), kodlanamayanı logla ve atla, I çerçevesi olarak gönder. `send_data_set()` bölüm 6'da olduğu için bu işlev ondan önce, bölüm 5'te tanımlanır.
 
    ```c
    /* Zaman etiketli cift nokta (M_DP_TB_1). */
@@ -290,7 +291,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
    ```
 
    Bölüm 5'in başındaki "Asagidaki dort islev" yorumu yeni işlev sayısına göre düzeltilir.
-4. **Sorguya bağlayın** (`iec104.c`, `send_interrogation_data()`). Bu `case` eklenmezse istasyonun bu tipte verdiği küme sorguyu olumsuz ACT_TERM ile bitirir.
+4. **Sorguya bağlayın** (`iec104.c`, `send_data_set()`). Bu `case` eklenmezse istasyonun bu tipte verdiği küme sorguyu olumsuz ACT_TERM ile bitirir.
 
    ```c
            case IEC104_ASDU_TYPE_M_DP_TB_1:
@@ -302,7 +303,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
            break;
    ```
 
-   `iec104_port.h` içindeki `iec104_interrogation_data_t` yorumunda `type_id` ve `objects` için izin verilen tip listesi güncellenir.
+   `iec104_port.h` içindeki `iec104_data_set_t` yorumunda `type_id` ve `objects` için izin verilen tip listesi güncellenir.
 5. **Genel gönderim işlevini ekleyin (yalnız kendiliğinden gönderim gerekiyorsa).** `M_ME_NC_1` yalnız sorguda kullanıldığı için genel işlevi yoktur; yeni tip de yalnız sorguda gerekiyorsa bu adım atlanır. Gerekiyorsa işlev `iec104.c` bölüm 9'da, `make_data_header()` sonrasında tanımlanır ve `iec104.h` içinde Doxygen ile bildirilir.
 
    ```c
@@ -344,7 +345,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 
 - [ ] En büyük sayı sabiti 243 baytlık gövdeden hesaplanıyor; testte sayısal değeri sabitleniyor.
 - [ ] Kodlayıcı hatada hedef tampona yazmıyor.
-- [ ] `send_m_<tip>()` bölüm 5'te, `send_interrogation_data()` içinde `case` var.
+- [ ] `send_m_<tip>()` bölüm 5'te, `send_data_set()` içinde `case` var.
 - [ ] `iec104_port.h` tip listesi yorumu güncel.
 - [ ] Genel işlev yalnız gerekiyorsa eklendi; eklendiyse başlıkta bildirildi.
 - [ ] İstasyon birleşimine üye eklendi (gerekiyorsa).
@@ -352,7 +353,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 
 ### B.4 Sık hatalar
 
-- `send_interrogation_data()` içine `case` eklenmez; kodlayıcı testleri geçer ama sorgu olumsuz ACT_TERM ile biter.
+- `send_data_set()` içine `case` eklenmez; kodlayıcı testleri geçer ama sorgu olumsuz ACT_TERM ile biter.
 - En büyük sayı SQ=1 düzenine göre hesaplanır, kodlayıcı SQ=0 yazar; ASDU 249 baytı aşar ve kodlama her parçada başarısız olur.
 - Tip numarası yerine nesne boyutu karıştırılır; `objects` dizisi yanlış tipe çevrilir. `type_id` ile `objects` tipi aynı `case` içinde eşleşmelidir.
 - Kodlayıcı nesneleri yazarken denetler; hatalı nesnede tamponda yarım ASDU kalır.

@@ -180,8 +180,8 @@ static bool is_c_sc_na_1_supported(uint32_t ioa, int call_count)
     return is_command_allowed && ((ioa == FIRST_IOA) || (ioa == SECOND_IOA) || (ioa == THIRD_IOA));
 }
 
-static iec104_interrogation_data_status_t get_interrogation_data(uint8_t qoi, size_t data_index,
-                                                                 iec104_interrogation_data_t *data, int call_count)
+static iec104_data_status_t get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                 iec104_data_set_t *data, int call_count)
 {
     static iec104_m_sp_na_1_t points[DATA_MAX_POINTS];
 
@@ -199,11 +199,11 @@ static iec104_interrogation_data_status_t get_interrogation_data(uint8_t qoi, si
         /* Hata sonrasi ilk olumsuz ACT_TERM denemesi TX'te reddedilsin. */
         transport.is_writable = !data_port.should_block_tx_on_error;
 
-        return IEC104_INTERROGATION_DATA_ERROR;
+        return IEC104_DATA_ERROR;
     }
 
     if (!data_port.is_endless && (data_index >= data_port.count)) {
-        return IEC104_INTERROGATION_DATA_END;
+        return IEC104_DATA_END;
     }
 
     /* Her kume points_per_set nokta tasir; ilk noktanin IOA'si kume sirasini, sonrakiler nesne sirasini gosterir. */
@@ -219,12 +219,12 @@ static iec104_interrogation_data_status_t get_interrogation_data(uint8_t qoi, si
         points[data_port.bad_object_index].ioa = DATA_UNENCODABLE_IOA;
     }
 
-    *data = (iec104_interrogation_data_t){
+    *data = (iec104_data_set_t){
         .type_id = data_port.type_id, .objects = data_port.has_null_objects ? NULL : points,
         .object_count = data_port.points_per_set
     };
 
-    return IEC104_INTERROGATION_DATA_OK;
+    return IEC104_DATA_OK;
 }
 
 /* Urun gibi yalniz istasyon ve grup 1..4 (QOI 20..24) desteklenir. */

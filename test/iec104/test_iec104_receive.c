@@ -88,15 +88,15 @@ static bool is_interrogation_supported(uint8_t qoi, int call_count)
 }
 
 /* Sorgu verisi yoktur; sorgu ACT_CON'dan sonra dogrudan ACT_TERM ile biter. */
-static iec104_interrogation_data_status_t get_interrogation_data(uint8_t qoi, size_t data_index,
-                                                                 iec104_interrogation_data_t *data, int call_count)
+static iec104_data_status_t get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                 iec104_data_set_t *data, int call_count)
 {
     (void)qoi;
     (void)data_index;
     (void)data;
     (void)call_count;
 
-    return IEC104_INTERROGATION_DATA_END;
+    return IEC104_DATA_END;
 }
 
 static void handle_event(iec104_port_event_t event, int call_count)

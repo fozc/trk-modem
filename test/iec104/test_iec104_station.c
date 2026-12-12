@@ -1969,6 +1969,71 @@ void test_periodic_update_resumes_after_tx_reject(void)
 }
 
 /**
+ * @brief Periyodik yayin ile RF durumu yayini ayri ilerler; biri digerinin kaldigi yeri bozmaz.
+ * On kosul: Aralik 1 s. Tasima M_SP_TB_1 cercevelerini reddediyor.
+ * Yontem:   Tick ve poll; RF durumu gonderimini dene; reddi kaldir, RF durumu gonderimini yinele; poll.
+ * Beklenen: Periyodik yayin akimi gonderip enerji ailesinde bekler. RF gonderimi once false doner, sonra RF ve
+ *           acma basarisiz ailelerini gonderip true doner. Ardindan periyodik yayin enerji ailesinden surer; akim
+ *           yinelenmez.
+ * Kaynak:   iec104_publish(): ayri yapilarla yurutulen yayinlar birbirinden bagimsiz ilerler.
+ */
+void test_periodic_and_rf_publish_progress_independently(void)
+{
+    init_station_with_data(1U);
+    start_with_data();
+    transport.rejected_type_id = 30U;
+
+    iec104_station_tick();
+    iec104_station_poll();
+    TEST_ASSERT_FALSE(iec104_station_send_rf_communication_states());
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 36U, 3U, 3U, CURRENT_IOA);
+
+    transport.rejected_type_id = 0U;
+    TEST_ASSERT_TRUE(iec104_station_send_rf_communication_states());
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    assert_data_frame(1U, 30U, 3U, 3U, RF_IOA);
+    assert_data_frame(2U, 30U, 3U, 3U, TRIP_FAILED_IOA);
+
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(6U, transport.frame_count);
+    assert_data_frame(3U, 30U, 3U, 3U, ENERGY_IOA);
+    assert_data_frame(4U, 30U, 3U, 3U, LOAD_IOA);
+    assert_data_frame(5U, 30U, 3U, 3U, RF_IOA);
+}
+
+/**
+ * @brief Soket resetinden sonra yarim kalan periyodik yayin surmez; yeni baglantida yayin bastan baslar.
+ * On kosul: Aralik 1 s. Tasima M_SP_TB_1 cercevelerini reddettigi icin yayin enerji ailesinde bekliyor.
+ * Yontem:   iec104_station_reset(); reddi kaldir; yeni STARTDT ve poll; tick ve poll.
+ * Beklenen: Yeni baglantinin ilk turunda veri cercevesi yok (sayac sifirlandi). Aralik dolunca dort aile akimdan
+ *           baslayarak gider.
+ * Kaynak:   iec104_publish_t notu: "cagiran baglanti kapandiginda yapiyi sifirlar".
+ */
+void test_reset_restarts_periodic_publish_from_first_data_set(void)
+{
+    init_station_with_data(1U);
+    start_with_data();
+    transport.rejected_type_id = 30U;
+    iec104_station_tick();
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+
+    iec104_station_reset();
+    transport.rejected_type_id = 0U;
+    start_with_data();
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+
+    iec104_station_tick();
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(4U, transport.frame_count);
+    assert_data_frame(0U, 36U, 3U, 3U, CURRENT_IOA);
+    assert_data_frame(1U, 30U, 3U, 3U, ENERGY_IOA);
+    assert_data_frame(3U, 30U, 3U, 3U, RF_IOA);
+}
+
+/**
  * @brief Aralik 0 ise periyodik yayin kapalidir.
  * On kosul: Hat 1 kullanimda, aralik 0, aktarim basladi.
  * Yontem:   Bes tick ve poll.
@@ -2331,6 +2396,48 @@ void test_din_record_delivery(void)
     record.payload.din.channel = IEC104_DIN_COUNT;
     TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
     TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+}
+
+/**
+ * @brief Periyodik yayin beklerken batarya uyarisi ve kalici kayit gonderimi onceligini korur.
+ * On kosul: Aralik 1 s. Tasima M_SP_TB_1 cercevelerini reddettigi icin periyodik yayin enerji ailesinde bekliyor.
+ * Yontem:   Batarya kalitesini degistir ve poll; ariza kaydini ver; reddi kaldir ve poll.
+ * Beklenen: Batarya uyarisi yayin bitmeden gider. Kaydin ilk ASDU'su (M_ME_TF_1) kabul edilir. Ret kalkinca once
+ *           kaydin ikinci ASDU'su, sonra periyodik yayinin enerji, yuk akimi ve RF aileleri gider.
+ * Kaynak:   iec104_station_poll() Adim 5 ve 6: bekleyen kayit, batarya, periyodik yayin sirasi; yayin kapiyi
+ *           kapatmaz.
+ */
+void test_battery_and_record_are_sent_while_periodic_publish_is_pending(void)
+{
+    iec104_event_record_t record = make_fault_record();
+
+    init_station_with_data(1U);
+    start_with_data();
+    transport.rejected_type_id = 30U;
+    iec104_station_tick();
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 36U, 3U, 3U, CURRENT_IOA);
+
+    product.power.valid_fields = 0U;
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    assert_data_frame(1U, 1U, 3U, 1U, BATTERY_IOA);
+
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    assert_data_frame(2U, 36U, 3U, 2U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_ariza_akimi_ioa(1U, 1U, 0U)));
+
+    transport.rejected_type_id = 0U;
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT(7U, transport.frame_count);
+    assert_data_frame(3U, 30U, 3U, 2U,
+                      iec104_ioa_3byte_to_uint32(iec104_get_feeder_temporary_fault_enerji_varyok_ioa(1U, 1U, 0U)));
+    assert_data_frame(4U, 30U, 3U, 3U, ENERGY_IOA);
+    assert_data_frame(5U, 30U, 3U, 3U, LOAD_IOA);
+    assert_data_frame(6U, 30U, 3U, 3U, RF_IOA);
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
 }
 
 /**

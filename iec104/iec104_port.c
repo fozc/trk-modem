@@ -73,14 +73,25 @@ IEC104_PORT_DEFAULT bool iec104_is_interrogation_supported(uint8_t qoi)
     return false;
 }
 
-IEC104_PORT_DEFAULT iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
-                                                                                     iec104_interrogation_data_t *data)
+IEC104_PORT_DEFAULT iec104_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                       iec104_data_set_t *data)
 {
     (void)qoi;
     (void)data_index;
     (void)data;
 
-    return IEC104_INTERROGATION_DATA_END;
+    return IEC104_DATA_END;
+}
+
+/* Varsayilan: yayinlanacak veri yok; iec104_publish() hicbir cerceve gondermeden biter. */
+IEC104_PORT_DEFAULT iec104_data_status_t iec104_get_publish_data(uint8_t publish_id, size_t data_index,
+                                                                 iec104_data_set_t *data)
+{
+    (void)publish_id;
+    (void)data_index;
+    (void)data;
+
+    return IEC104_DATA_END;
 }
 
 IEC104_PORT_DEFAULT void iec104_handle_event(iec104_port_event_t event)

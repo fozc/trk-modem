@@ -640,6 +640,14 @@ sınayan `test_iec104_protocol_scenario.c`, `test_iec104_fuzz_scenario.c`,
 kaldırıldı. Python SCADA ve cihaz koşusu
 [master süitinin kullanımına](system/iec104_master/README.md) göre yapılmalıdır.
 
+**Açık test işi (2026-12-12):** Güncel üretim yığınını (`iec104/` ve
+`iec104_station/`) host üzerinde gerçek TCP bağlantısıyla sınayan bir
+entegrasyon paketi yoktur. Kaldırılan `iec104_legacy` paketi eski motoru
+sınıyordu; `integration/iec104_stack` paketi ise firmware'e girmeyen
+`Application/iec104_stack` ve `Application/iec104_modem` kaynaklarını derler.
+Güncel yığının TCP düzeyindeki sınaması şimdilik yalnız cihaz koşusundadır.
+Yeni kütüphane için fuzz testi de yoktur.
+
 ## Bağımsız IEC104 kütüphanesi
 
 **Amaç:** `Application/iec104_stack` kütüphanesi ve ayrı

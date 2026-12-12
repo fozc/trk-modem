@@ -104,10 +104,24 @@ void test_unimplemented_clock_read_returns_invalid_source(void)
  */
 void test_unimplemented_interrogation_ports_support_nothing(void)
 {
-    iec104_interrogation_data_t data = {0};
+    iec104_data_set_t data = {0};
 
     TEST_ASSERT_FALSE(iec104_is_interrogation_supported(20U));
-    TEST_ASSERT_EQUAL(IEC104_INTERROGATION_DATA_END, iec104_get_interrogation_data(20U, 0U, &data));
+    TEST_ASSERT_EQUAL(IEC104_DATA_END, iec104_get_interrogation_data(20U, 0U, &data));
+}
+
+/**
+ * @brief Varsayilan yayin portu veri uretmez.
+ * On kosul: Zayif varsayilan derlenir.
+ * Yontem:   Herhangi bir yayin kimligi ve index=0 icin veri iste.
+ * Beklenen: END; iec104_publish() bu durumda cerceve gondermeden DONE doner.
+ * Kaynak:   iec104_port.h sozlesmesi; yayin kimliklerini uygulama tanimlar.
+ */
+void test_unimplemented_publish_port_has_no_data(void)
+{
+    iec104_data_set_t data = {0};
+
+    TEST_ASSERT_EQUAL(IEC104_DATA_END, iec104_get_publish_data(0U, 0U, &data));
 }
 
 /*** end of file ***/

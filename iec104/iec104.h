@@ -151,6 +151,39 @@ size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, si
  */
 size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, size_t value_count);
 
+/**
+ * @brief Birden fazla turda suren bir yayinin kaldigi yer.
+ * @note Yapiyi cagiran saklar, alanlarini yalniz kutuphane okur ve yazar. Sifirlanmis yapi yeni yayindir; cagiran
+ *       baglanti kapandiginda yapiyi sifirlar.
+ */
+typedef struct
+{
+    size_t  data_index;     /* Siradaki veri kumesi. */
+    size_t  offset;         /* O kumede islenmis nesne sayisi. */
+} iec104_publish_t;
+
+/** @brief iec104_publish() sonucu. */
+typedef enum
+{
+    IEC104_PUBLISH_PENDING = 0,     /* Yayin surecek; ayni yapi ve kimlikle yeniden cagrilir. */
+    IEC104_PUBLISH_DONE,            /* Butun veri kumeleri islendi; yapi sifirlandi. */
+    IEC104_PUBLISH_ERROR            /* Port hatasi veya gecersiz veri kumesi; yayin birakildi, yapi sifirlandi. */
+} iec104_publish_result_t;
+
+/**
+ * @brief Bir yayinin veri kumelerini iec104_get_publish_data() portundan sirayla alir ve COT 3 (kendiliginden)
+ *        ile gonderir; kumeleri gerekirse birden fazla I cercevesine boler.
+ * @param[in,out] publish Yayinin kaldigi yer; ilk cagrida sifirlanmis olmalidir.
+ * @param[in] publish_id Porta aynen verilen yayin kimligi; anlamini uygulama belirler.
+ * @return PENDING: iec104_can_send_data() false veya pencere doldu; yapi korunur ve sonraki cagri kaldigi nesneden
+ *         surer. DONE: port END dondu. ERROR: port ERROR dondu, nesne bildiren kume dizi vermedi, tip
+ *         gonderilemiyor veya IEC104_MAX_DATA_SET_COUNT asildi; publish NULL ise de ERROR doner.
+ * @note DONE, butun nesnelerin islendigini soyler: kodlanamayan nesne iec104_send_m_sp_na_1() ile ayni kuralla
+ *       loglanir, atlanir ve islenmis sayilir. SCADA onayi beklenmez.
+ * @note Kutuphane yayin durumu tutmaz; ayri yapilarla yurutulen yayinlar birbirinden bagimsiz ilerler.
+ */
+iec104_publish_result_t iec104_publish(iec104_publish_t *publish, uint8_t publish_id);
+
 #endif /* IEC104_H */
 
 /*** end of file ***/

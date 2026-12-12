@@ -57,8 +57,29 @@ static iec104_port_event_t  events[MAX_EVENTS];
 static size_t               event_count;
 static uint32_t             now_ms;
 static size_t               data_asdu_count;    /* Sorgu verisi portunun uretecegi ASDU sayisi. */
+static bool                 is_interrogation_endless;   /* Sorgu verisi portu hep bos kume verir, END donmez. */
+
+/* Yayin portu taklidi. Normal yayin uc kumedir: 70 nokta, bos kume, 1 nokta; IOA = kimlik * 1000 + kume * 100 + i. */
+#define PUBLISH_A               7U
+#define PUBLISH_B               9U
+#define PUBLISH_FIRST_COUNT     70U
+
+typedef enum
+{
+    PUBLISH_FAKE_NORMAL = 0,
+    PUBLISH_FAKE_ERROR_AT_LAST,     /* Son kume yerine ERROR doner. */
+    PUBLISH_FAKE_BAD_TYPE,          /* Ilk kume gonderilmeyen bir tip bildirir. */
+    PUBLISH_FAKE_NULL_OBJECTS,      /* Ilk kume nesne bildirir ama dizi vermez. */
+    PUBLISH_FAKE_NEVER_END,         /* Hep bos kume verir, END donmez. */
+    PUBLISH_FAKE_MAX_SETS           /* Sinirdaki son kume (255) tek nokta tasir, oncekiler bostur; 256 END doner. */
+} publish_fake_mode_t;
+
+static publish_fake_mode_t  publish_fake_mode;
+static size_t               publish_call_count;
+static iec104_m_sp_na_1_t   publish_points[PUBLISH_FIRST_COUNT];
 
 static const uint8_t startdt_act[] = {0x68U, 0x04U, 0x07U, 0x00U, 0x00U, 0x00U};
+static const uint8_t stopdt_act[]  = {0x68U, 0x04U, 0x13U, 0x00U, 0x00U, 0x00U};
 
 /* C_IC_NA_1: N(S)=0, N(R)=0, COT=6, OA=0, CA=5, IOA=0, QOI=20. */
 static const uint8_t interrogation[] = {
@@ -107,23 +128,97 @@ static bool is_interrogation_supported(uint8_t qoi, int call_count)
 }
 
 /* Her index icin tek noktali bir M_SP_NA_1 kumesi secer; data_asdu_count'tan sonra END doner. */
-static iec104_interrogation_data_status_t get_interrogation_data(uint8_t qoi, size_t data_index,
-                                                                 iec104_interrogation_data_t *data, int call_count)
+static iec104_data_status_t get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                 iec104_data_set_t *data, int call_count)
 {
     static iec104_m_sp_na_1_t point;
 
     (void)qoi;
     (void)call_count;
+    if (is_interrogation_endless)
+    {
+        *data = (iec104_data_set_t){0};
+
+        return IEC104_DATA_OK;
+    }
+
     if (data_index >= data_asdu_count) {
-        return IEC104_INTERROGATION_DATA_END;
+        return IEC104_DATA_END;
     }
 
     point = (iec104_m_sp_na_1_t){ .ioa = 1000U + (uint32_t)data_index, .value = true };
-    *data = (iec104_interrogation_data_t){
+    *data = (iec104_data_set_t){
         .type_id = IEC104_ASDU_TYPE_M_SP_NA_1, .objects = &point, .object_count = 1U
     };
 
-    return IEC104_INTERROGATION_DATA_OK;
+    return IEC104_DATA_OK;
+}
+
+static iec104_data_status_t get_publish_data(uint8_t publish_id, size_t data_index, iec104_data_set_t *data,
+                                             int call_count)
+{
+    const uint32_t base_ioa     = ((uint32_t)publish_id * 1000U) + ((uint32_t)data_index * 100U);
+    size_t         object_count = 0U;
+
+    (void)call_count;
+    publish_call_count++;
+    *data = (iec104_data_set_t){ .type_id = IEC104_ASDU_TYPE_M_SP_NA_1, .objects = publish_points };
+
+    if (publish_fake_mode == PUBLISH_FAKE_NEVER_END) {
+        return IEC104_DATA_OK;
+    }
+
+    if (publish_fake_mode == PUBLISH_FAKE_MAX_SETS)
+    {
+        if (data_index >= IEC104_MAX_DATA_SET_COUNT) {
+            return IEC104_DATA_END;
+        }
+
+        if (data_index == (IEC104_MAX_DATA_SET_COUNT - 1U))
+        {
+            publish_points[0]  = (iec104_m_sp_na_1_t){ .ioa = base_ioa, .value = true };
+            data->object_count = 1U;
+        }
+
+        return IEC104_DATA_OK;
+    }
+
+    switch (data_index)
+    {
+        case 0U:
+            object_count = PUBLISH_FIRST_COUNT;
+        break;
+
+        case 1U:
+            object_count = 0U;
+        break;
+
+        case 2U:
+            object_count = 1U;
+        break;
+
+        default:
+            return IEC104_DATA_END;
+    }
+
+    if ((publish_fake_mode == PUBLISH_FAKE_ERROR_AT_LAST) && (data_index == 2U)) {
+        return IEC104_DATA_ERROR;
+    }
+
+    for (size_t i = 0U; i < object_count; i++) {
+        publish_points[i] = (iec104_m_sp_na_1_t){ .ioa = base_ioa + (uint32_t)i, .value = true };
+    }
+
+    data->object_count = object_count;
+    if (publish_fake_mode == PUBLISH_FAKE_BAD_TYPE) {
+        data->type_id = 99U;
+    } else if (publish_fake_mode == PUBLISH_FAKE_NULL_OBJECTS) {
+        data->objects = NULL;
+    } else {
+        /* Normal kume. */
+    }
+
+    return IEC104_DATA_OK;
 }
 
 static iec104_protocol_config_t make_config(uint16_t k)
@@ -161,6 +256,50 @@ static void receive_s_ack(uint16_t receive_sequence)
     iec104_receive(s_frame, sizeof(s_frame));
 }
 
+/* Aktarim basladiktan sonra kaydedilen I cercevelerinin sayisi. */
+static size_t count_i_frames(void)
+{
+    size_t count = 0U;
+
+    for (size_t i = 0U; i < transport.frame_count; i++)
+    {
+        if ((transport.frame_lens[i] > IEC104_APCI_LEN) && ((transport.frames[i][2] & 0x01U) == 0U)) {
+            count++;
+        }
+    }
+
+    return count;
+}
+
+/* Gonderilen butun I cercevelerini onaylar: M_EI (N(S)=0) ve start() sonrasinda kaydedilenler. */
+static void acknowledge_all(void)
+{
+    /* Guvenli: testlerde en fazla MAX_TX_FRAMES cerceve kaydedilir. */
+    receive_s_ack((uint16_t)(count_i_frames() + 1U));
+}
+
+/* Ilk IOA'si verilen deger olan, kaydedilmis M_SP_NA_1 I cercevelerinin sayisi. */
+static size_t count_frames_with_first_ioa(uint32_t ioa)
+{
+    size_t count = 0U;
+
+    for (size_t i = 0U; i < transport.frame_count; i++)
+    {
+        const uint8_t *frame      = transport.frames[i];
+        const bool     is_i_frame = (transport.frame_lens[i] > IOA_OFFSET) && ((frame[2] & 0x01U) == 0U);
+        const uint32_t first_ioa  = (uint32_t)frame[IOA_OFFSET] | ((uint32_t)frame[IOA_OFFSET + 1U] << 8U) |
+                                    ((uint32_t)frame[IOA_OFFSET + 2U] << 16U);
+
+        if (is_i_frame && (frame[TYPE_OFFSET] == TYPE_M_SP_NA_1) && (frame[COT_OFFSET] == COT_SPONTANEOUS) &&
+            (first_ioa == ioa))
+        {
+            count++;
+        }
+    }
+
+    return count;
+}
+
 static uint32_t read_first_ioa(size_t frame_index)
 {
     const uint8_t *bytes = &transport.frames[frame_index][IOA_OFFSET];
@@ -173,6 +312,9 @@ void setUp(void)
     now_ms          = 0U;
     event_count     = 0U;
     data_asdu_count = 0U;
+    is_interrogation_endless = false;
+    publish_fake_mode        = PUBLISH_FAKE_NORMAL;
+    publish_call_count       = 0U;
     (void)memset(&transport, 0, sizeof(transport));
     iec104_send_frame_Stub(send_frame);
     iec104_get_uptime_ms_Stub(get_uptime_ms);
@@ -180,6 +322,7 @@ void setUp(void)
     iec104_is_type_supported_IgnoreAndReturn(true);
     iec104_is_interrogation_supported_Stub(is_interrogation_supported);
     iec104_get_interrogation_data_Stub(get_interrogation_data);
+    iec104_get_publish_data_Stub(get_publish_data);
 }
 
 void tearDown(void)
@@ -483,6 +626,369 @@ void test_send_skips_unencodable_point_and_continues(void)
     TEST_ASSERT_EQUAL_UINT8(60U, transport.frames[0][IEC104_APCI_LEN + 1U]);
     TEST_ASSERT_EQUAL_UINT32(161U, read_first_ioa(1U));
     TEST_ASSERT_EQUAL_UINT8(1U, transport.frames[1][IEC104_APCI_LEN + 1U]);
+}
+
+/* ---- Yayin: iec104_publish() ---- */
+
+/**
+ * @brief Yayin kumeleri sirayla COT 3 ile gonderir, bos kumeyi atlar ve bitince yapiyi sifirlar.
+ * On kosul: Aktarim basladi, pencere genis.
+ * Yontem:   Uc kumeli yayini (70 nokta, bos, 1 nokta) tek cagriyla yurut.
+ * Beklenen: DONE. Uc cerceve: 60 ve 10 nokta (ilk kume), sonra ucuncu kumenin tek noktasi. Port dort kez cagrilir
+ *           (uc kume ve END). Yapi sifirlanir.
+ * Kaynak:   iec104_publish() sozlesmesi; iec104_get_publish_data() "bos kume atlanir".
+ */
+void test_publish_sends_data_sets_in_order_and_resets_position(void)
+{
+    iec104_publish_t publish = {0};
+
+    start(12U);
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, iec104_publish(&publish, PUBLISH_A));
+
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT8(TYPE_M_SP_NA_1, transport.frames[0][TYPE_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(COT_SPONTANEOUS, transport.frames[0][COT_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(ORIGINATOR_ADDRESS, transport.frames[0][OA_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(60U, transport.frames[0][VSQ_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT32(7000U, read_first_ioa(0U));
+    TEST_ASSERT_EQUAL_UINT8(10U, transport.frames[1][VSQ_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT32(7060U, read_first_ioa(1U));
+    TEST_ASSERT_EQUAL_UINT8(1U, transport.frames[2][VSQ_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT32(7200U, read_first_ioa(2U));
+    TEST_ASSERT_EQUAL_UINT(4U, publish_call_count);
+    TEST_ASSERT_EQUAL_UINT(0U, publish.data_index);
+    TEST_ASSERT_EQUAL_UINT(0U, publish.offset);
+}
+
+/**
+ * @brief Pencere dolunca yayin bekler ve sonraki cagrida kaldigi nesneden surer; gonderilen nesne yinelenmez.
+ * On kosul: k=2; M_EI onaysiz oldugu icin pencerede bir yer var.
+ * Yontem:   Yayini yurut; yeniden cagir; S onayi ver; yeniden cagir.
+ * Beklenen: Ilk cagri PENDING ve 60 noktalik tek cerceve. Onaysiz ikinci cagri PENDING, cerceve yok. Onaydan
+ *           sonra DONE: 61. noktadan baslayan 10 noktalik cerceve ve ucuncu kumenin noktasi.
+ * Kaynak:   iec104_publish(): "pencere doldu; yapi korunur ve sonraki cagri kaldigi nesneden surer".
+ */
+void test_publish_continues_from_saved_position_when_window_fills(void)
+{
+    iec104_publish_t publish = {0};
+
+    start(2U);
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT8(60U, transport.frames[0][VSQ_OFFSET]);
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+
+    /* M_EI (N(S)=0) ve ilk veri cercevesi (N(S)=1) onaylanir. */
+    receive_s_ack(2U);
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT8(10U, transport.frames[1][VSQ_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT32(7060U, read_first_ioa(1U));
+    TEST_ASSERT_EQUAL_UINT32(7200U, read_first_ioa(2U));
+}
+
+/**
+ * @brief Kapi kapaliyken yayin bekler ve veri portu cagrilmaz.
+ * On kosul: Once oturum acik ama STARTDT yok; sonra aktarim basladi ve pencere dolu oldugu icin sorgu suruyor.
+ * Yontem:   Her durumda yayini yurut.
+ * Beklenen: PENDING; cerceve yok, port cagrilmaz, yapi degismez.
+ * Kaynak:   iec104_publish() Adim 1: kapi iec104_can_send_data() ile aynidir.
+ */
+void test_publish_waits_without_reading_data_when_gate_is_closed(void)
+{
+    const iec104_protocol_config_t config  = make_config(2U);
+    iec104_publish_t               publish = {0};
+
+    TEST_ASSERT_TRUE(iec104_init(&config));
+    TEST_ASSERT_TRUE(iec104_open());
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+
+    /* k=2: M_EI ve ACT_CON pencereyi doldurur, sorgu veri asamasinda bekler. */
+    data_asdu_count = 2U;
+    iec104_receive(startdt_act, sizeof(startdt_act));
+    iec104_receive(interrogation, sizeof(interrogation));
+    transport.frame_count = 0U;
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(0U, publish_call_count);
+    TEST_ASSERT_EQUAL_UINT(0U, publish.data_index);
+    TEST_ASSERT_EQUAL_UINT(0U, publish.offset);
+}
+
+/**
+ * @brief Port hatasi yayini ERROR ile bitirir ve yapiyi sifirlar; sonraki yayin bastan baslar.
+ * On kosul: Aktarim basladi, pencere genis. Port ucuncu kume yerine ERROR donuyor.
+ * Yontem:   Yayini yurut; portu duzelt ve ayni yapiyla yeniden yurut.
+ * Beklenen: Ilk cagri ERROR; ilk kumenin iki cercevesi gitmistir, yapi sifirdir. Ikinci cagri DONE ve ilk
+ *           kumenin ilk noktasindan baslar.
+ * Kaynak:   iec104_publish_result_t: "ERROR: yayin birakildi, yapi sifirlandi".
+ */
+void test_publish_reports_port_error_and_restarts_from_first_data_set(void)
+{
+    iec104_publish_t publish = {0};
+
+    start(12U);
+    publish_fake_mode = PUBLISH_FAKE_ERROR_AT_LAST;
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_ERROR, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(0U, publish.data_index);
+    TEST_ASSERT_EQUAL_UINT(0U, publish.offset);
+
+    publish_fake_mode = PUBLISH_FAKE_NORMAL;
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(7000U, read_first_ioa(2U));
+}
+
+/**
+ * @brief Gecersiz veri kumesi ve NULL yapi basari olarak bildirilmez.
+ * On kosul: Aktarim basladi, pencere genis.
+ * Yontem:   Gonderilmeyen tip bildiren kume, nesne bildirip dizi vermeyen kume ve NULL yapi ile yayini yurut.
+ * Beklenen: Ucunde de ERROR; cerceve yok; yapi sifirlanir.
+ * Kaynak:   iec104_publish(): "nesne bildiren kume dizi vermedi, tip gonderilemiyor ... publish NULL".
+ */
+void test_publish_rejects_invalid_data_set(void)
+{
+    iec104_publish_t publish = { .data_index = 0U, .offset = 5U };
+
+    start(12U);
+
+    publish_fake_mode = PUBLISH_FAKE_BAD_TYPE;
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_ERROR, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(0U, publish.offset);
+
+    publish_fake_mode = PUBLISH_FAKE_NULL_OBJECTS;
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_ERROR, iec104_publish(&publish, PUBLISH_A));
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_ERROR, iec104_publish(NULL, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+}
+
+/**
+ * @brief Hic END donmeyen port yayini kilitlemez; kume siniri asilinca yayin ERROR ile biter.
+ * On kosul: Aktarim basladi. Port her sira icin bos kume veriyor.
+ * Yontem:   Yayini yurut.
+ * Beklenen: ERROR. Port IEC104_MAX_DATA_SET_COUNT + 1 kez cagrilir: sinirdaki cagri END icin son firsattir.
+ *           Cerceve yok, yapi sifirlanir.
+ * Kaynak:   IEC104_MAX_DATA_SET_COUNT notu: "bu sinirda END donmeyen port hatali sayilir".
+ */
+void test_publish_stops_when_port_never_ends(void)
+{
+    iec104_publish_t publish = {0};
+
+    start(12U);
+    publish_fake_mode = PUBLISH_FAKE_NEVER_END;
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_ERROR, iec104_publish(&publish, PUBLISH_A));
+
+    TEST_ASSERT_EQUAL_UINT(IEC104_MAX_DATA_SET_COUNT + 1U, publish_call_count);
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(0U, publish.data_index);
+}
+
+/**
+ * @brief Ayri yapilarla yurutulen iki yayin birbirinin kaldigi yeri bozmaz.
+ * On kosul: k=2; M_EI onaysiz oldugu icin pencerede bir yer var.
+ * Yontem:   A ve B yayinlarini donusumlu yurut; aralarda S onayi ver.
+ * Beklenen: A ilk 60 noktasini gonderir ve bekler. Onaydan sonra B iki cercevesini gonderir; A cagrisi cerceve
+ *           uretmez ve A'nin yeri korunur. Sonraki onayda A 61. noktasindan surer ve biter; son onayda B biter.
+ * Kaynak:   iec104_publish(): "Kutuphane yayin durumu tutmaz; ayri yapilarla yurutulen yayinlar bagimsiz ilerler".
+ */
+void test_two_publishes_progress_independently(void)
+{
+    iec104_publish_t publish_a = {0};
+    iec104_publish_t publish_b = {0};
+
+    start(2U);
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish_a, PUBLISH_A));
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish_b, PUBLISH_B));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(7000U, read_first_ioa(0U));
+
+    receive_s_ack(2U);
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish_b, PUBLISH_B));
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish_a, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(9000U, read_first_ioa(1U));
+    TEST_ASSERT_EQUAL_UINT32(9060U, read_first_ioa(2U));
+
+    receive_s_ack(4U);
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, iec104_publish(&publish_a, PUBLISH_A));
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish_b, PUBLISH_B));
+    TEST_ASSERT_EQUAL_UINT(5U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(7060U, read_first_ioa(3U));
+    TEST_ASSERT_EQUAL_UINT32(7200U, read_first_ioa(4U));
+
+    receive_s_ack(6U);
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, iec104_publish(&publish_b, PUBLISH_B));
+    TEST_ASSERT_EQUAL_UINT(6U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(9200U, read_first_ioa(5U));
+}
+
+/**
+ * @brief k=1 iken cok parcali yayin her onayda bir cerceve ilerler; nesne atlanmaz ve yinelenmez.
+ * On kosul: k=1; M_EI onaysiz oldugu icin pencere dolu.
+ * Yontem:   Yayini yurut; her adimda gonderilenleri onayla ve yeniden yurut.
+ * Beklenen: Onaysiz cagri PENDING ve cerceve yok. Sonra sirayla 60 noktalik, 10 noktalik ve tek noktalik cerceve;
+ *           ilk ikisinde PENDING, sonuncusunda DONE.
+ * Kaynak:   iec104_publish(): her cagri en fazla k penceresi kadar ASDU gonderir, kaldigi yer yapida durur.
+ */
+void test_publish_advances_one_frame_per_ack_with_single_window(void)
+{
+    iec104_publish_t publish = {0};
+
+    start(1U);
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+
+    receive_s_ack(1U);
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(7000U, read_first_ioa(0U));
+    TEST_ASSERT_EQUAL_UINT8(60U, transport.frames[0][VSQ_OFFSET]);
+
+    receive_s_ack(2U);
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(7060U, read_first_ioa(1U));
+    TEST_ASSERT_EQUAL_UINT8(10U, transport.frames[1][VSQ_OFFSET]);
+
+    receive_s_ack(3U);
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(3U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(7200U, read_first_ioa(2U));
+}
+
+/**
+ * @brief Yarim kalan yayin STOPDT sirasinda bekler ve STARTDT'den sonra kaldigi nesneden surer.
+ * On kosul: k=2; yayin ilk 60 noktasini gonderdi ve pencere doldugu icin bekliyor.
+ * Yontem:   STOPDT ver, gonderilenleri onayla ve yayini yurut; STARTDT ver ve yayini yurut.
+ * Beklenen: STOPDT sirasinda PENDING; port cagrilmaz, veri cercevesi cikmaz. STARTDT'den sonra DONE: 61. noktadan
+ *           baslayan cerceve ve ucuncu kumenin noktasi birer kez gider; ilk 60 nokta yinelenmez.
+ * Kaynak:   iec104_publish() Adim 1: kapi kapaliyken yapi korunur.
+ */
+void test_pending_publish_resumes_after_stopdt_and_startdt(void)
+{
+    iec104_publish_t publish = {0};
+
+    start(2U);
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(1U, count_i_frames());
+
+    iec104_receive(stopdt_act, sizeof(stopdt_act));
+    acknowledge_all();
+    iec104_poll();
+    TEST_ASSERT_FALSE(iec104_can_send_data());
+
+    const size_t calls_before_stop = publish_call_count;
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(calls_before_stop, publish_call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, count_i_frames());
+
+    iec104_receive(startdt_act, sizeof(startdt_act));
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(3U, count_i_frames());
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7000U));
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7060U));
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7200U));
+}
+
+/**
+ * @brief Yarim kalan yayin sorgu surerken bekler ve sorgu bitince kaldigi nesneden surer.
+ * On kosul: k=2; yayin ilk 60 noktasini gonderdi ve bekliyor. Sorgu verisi tek kumedir.
+ * Yontem:   QOI 20 sorgusu ver ve yayini yurut; sorgu bitene kadar onayla ve poll cagir; yayini bitene kadar
+ *           onaylayarak yurut.
+ * Beklenen: Sorgu surerken PENDING ve port cagrilmaz. Sorgu ACT_TERM ile bittikten sonra yayin DONE olur; ilk 60
+ *           nokta yinelenmez, 61. noktadan baslayan cerceve ve ucuncu kumenin noktasi birer kez gider.
+ * Kaynak:   iec104_can_send_data(): sorgu izleme verisinden once gider; yayin kapiyi beklerken yerini korur.
+ */
+void test_pending_publish_resumes_after_interrogation(void)
+{
+    iec104_publish_t        publish = {0};
+    iec104_publish_result_t result  = IEC104_PUBLISH_PENDING;
+
+    start(2U);
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+
+    const size_t calls_before_interrogation = publish_call_count;
+
+    data_asdu_count = 1U;
+    iec104_receive(interrogation, sizeof(interrogation));
+    TEST_ASSERT_FALSE(iec104_can_send_data());
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_PENDING, iec104_publish(&publish, PUBLISH_A));
+    TEST_ASSERT_EQUAL_UINT(calls_before_interrogation, publish_call_count);
+
+    /* Sorgu: ACT_CON, bir veri ASDU'su ve ACT_TERM; k=2 oldugu icin onaylarla ilerler. */
+    for (uint8_t i = 0U; (i < 4U) && !iec104_can_send_data(); i++)
+    {
+        acknowledge_all();
+        iec104_poll();
+    }
+
+    TEST_ASSERT_TRUE(iec104_can_send_data());
+    TEST_ASSERT_EQUAL_UINT8(COT_ACT_TERM, transport.frames[transport.frame_count - 1U][COT_OFFSET]);
+
+    for (uint8_t i = 0U; (i < 4U) && (result == IEC104_PUBLISH_PENDING); i++)
+    {
+        acknowledge_all();
+        result = iec104_publish(&publish, PUBLISH_A);
+    }
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, result);
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7000U));
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7060U));
+    TEST_ASSERT_EQUAL_UINT(1U, count_frames_with_first_ioa(7200U));
+}
+
+/**
+ * @brief Kume sinirini tam dolduran yayin basariyla biter.
+ * On kosul: Aktarim basladi. Port 256 kume verir: ilk 255'i bos, sonuncusu tek nokta; 257. cagrida END doner.
+ * Yontem:   Yayini yurut.
+ * Beklenen: DONE; son kumenin noktasi gider; port IEC104_MAX_DATA_SET_COUNT + 1 kez cagrilir.
+ * Kaynak:   IEC104_MAX_DATA_SET_COUNT notu: portlar 0..sinir-1 icin kume verebilir, sinirda END donmelidir.
+ */
+void test_publish_accepts_exactly_max_data_sets(void)
+{
+    iec104_publish_t publish = {0};
+
+    start(12U);
+    publish_fake_mode = PUBLISH_FAKE_MAX_SETS;
+
+    TEST_ASSERT_EQUAL(IEC104_PUBLISH_DONE, iec104_publish(&publish, PUBLISH_A));
+
+    TEST_ASSERT_EQUAL_UINT(IEC104_MAX_DATA_SET_COUNT + 1U, publish_call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT32(7000U + ((IEC104_MAX_DATA_SET_COUNT - 1U) * 100U), read_first_ioa(0U));
+}
+
+/**
+ * @brief Hic END donmeyen sorgu verisi portu sorguyu kilitlemez; sorgu olumsuz ACT_TERM ile biter.
+ * On kosul: Aktarim basladi, pencere genis. Sorgu verisi portu her sira icin bos kume veriyor.
+ * Yontem:   QOI 20 sorgusu ver ve poll cagir.
+ * Beklenen: Iki cerceve: olumlu ACT_CON ve P/N=1 tasiyan ACT_TERM. Kapi yeniden acilir.
+ * Kaynak:   run_interrogation() Adim 2: kume sirasi sinirinda END donmeyen port hatadir.
+ */
+void test_interrogation_ends_negative_when_port_never_ends(void)
+{
+    start(12U);
+    is_interrogation_endless = true;
+
+    iec104_receive(interrogation, sizeof(interrogation));
+    iec104_poll();
+
+    TEST_ASSERT_EQUAL_UINT(2U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT8(COT_ACT_CON, transport.frames[0][COT_OFFSET]);
+    TEST_ASSERT_EQUAL_UINT8(0x40U | COT_ACT_TERM, transport.frames[1][COT_OFFSET]);
+    TEST_ASSERT_TRUE(iec104_can_send_data());
 }
 
 /*** end of file ***/

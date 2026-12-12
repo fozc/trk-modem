@@ -24,7 +24,7 @@
  *         send_reply()                  [2] Yanit ASDU'su oturumun yanit yuvasina verilir.
  *     run_interrogation()               [6] Kabul edilen sorgu: ACT_CON, veri, ACT_TERM.
  *       iec104_get_interrogation_data()     Uygulama siradaki veri kumesini secer.
- *       send_interrogation_data()       [6] Kume, tipinin gonderim isleviyle gonderilir.
+ *       send_data_set()                 [6] Kume, tipinin gonderim isleviyle gonderilir.
  *     handle_session_changes()          [4] Aktarim basladi (M_EI), reset onaylandi, oturum kapandi.
  *
  *   iec104_poll()                     [8] Uygulama her turda cagirir:
@@ -37,6 +37,11 @@
  *     iec104_can_send_data()                Kapi: aktarim acik, M_EI gitti, sorgu ve bekleyen yanit yok.
  *     send_m_sp_na_1() ve digerleri     [5] Dizi ASDU'lara bolunur, kodlanir, I cercevesi olarak gonderilir.
  *     iec104_track_ack()                    Istenirse: gonderilen son cercevenin SCADA onayi izlenir.
+ *
+ *   iec104_publish()                    [9] Uygulama cok kumeli bir yayini yurutur (kaldigi yer cagirandadir):
+ *     iec104_can_send_data()                Ayni kapi.
+ *     iec104_get_publish_data()             Uygulama siradaki veri kumesini secer.
+ *     send_data_set()                   [6] Kume gonderilir; pencere dolarsa sonraki cagri kaldigi nesneden surer.
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
@@ -935,11 +940,22 @@ static bool send_interrogation_frame(uint8_t cause, bool is_negative)
 
 /*
  * Uygulamanin sectigi veri kumesini, offset'ten itibaren tipinin gonderim isleviyle gonderir. *sent_count islenen
- * nesne sayisidir. Kutuphanenin gondermedigi tipte false doner.
+ * nesne sayisidir; pencere dolarsa kalan nesne sayisindan kucuk olur. Gonderilecek nesne kalmadiysa (bos kume
+ * dahil) hicbir sey gondermeden true doner. Nesne bildirip dizi vermeyen kumede ve kutuphanenin gondermedigi tipte
+ * false doner.
  */
-static bool send_interrogation_data(const iec104_asdu_header_result_t *header,
-                                    const iec104_interrogation_data_t *data, size_t offset, size_t *sent_count)
+static bool send_data_set(const iec104_asdu_header_result_t *header, const iec104_data_set_t *data, size_t offset,
+                          size_t *sent_count)
 {
+    *sent_count = 0U;
+    if (offset >= data->object_count) {
+        return true;
+    }
+
+    if (data->objects == NULL) {
+        return false;
+    }
+
     const size_t count        = data->object_count - offset;
     bool         is_supported = true;
 
@@ -1030,23 +1046,25 @@ static void run_interrogation(void)
             .originator_address = interrogation->originator_address,
             .common_address     = context.config.common_address
         };
-        iec104_interrogation_data_t        data        = {0};
+        iec104_data_set_t        data        = {0};
         size_t                             sent_count  = 0U;
-        iec104_interrogation_data_status_t data_status =
+        iec104_data_status_t data_status =
             iec104_get_interrogation_data(interrogation->qoi, interrogation->index, &data);
 
         /* Kumenin kalan nesneleri gonderilir. Bos kume (object_count 0) atlanir; nesne bildirip dizi vermeyen
-         * veya gonderilmeyen tip hatadir. */
-        if ((data_status == IEC104_INTERROGATION_DATA_OK) && (interrogation->offset < data.object_count) &&
-            ((data.objects == NULL) || !send_interrogation_data(&header, &data, interrogation->offset, &sent_count)))
+         * veya gonderilmeyen tip hatadir. Kume sirasi sinirinda hala END donmeyen port da hatadir; bu sinir
+         * surekli bos kume veren portun turu kilitlemesini onler. */
+        if ((data_status == IEC104_DATA_OK) &&
+            ((interrogation->index >= IEC104_MAX_DATA_SET_COUNT) ||
+             !send_data_set(&header, &data, interrogation->offset, &sent_count)))
         {
-            data_status = IEC104_INTERROGATION_DATA_ERROR;
+            data_status = IEC104_DATA_ERROR;
         }
 
-        if (data_status != IEC104_INTERROGATION_DATA_OK)
+        if (data_status != IEC104_DATA_OK)
         {
             interrogation->stage            = INTERROGATION_TERMINATE;
-            interrogation->is_negative_term = (data_status != IEC104_INTERROGATION_DATA_END);
+            interrogation->is_negative_term = (data_status != IEC104_DATA_END);
         }
         else
         {
@@ -1380,6 +1398,66 @@ size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, si
     const iec104_asdu_header_result_t header = make_data_header(cause);
 
     return send_m_me_tf_1(&header, values, value_count);
+}
+
+/*
+ * Yayin: veri kumeleri porttan sirayla alinir ve gonderilir. Kaldigi yer cagiranin yapisinda durur; kutuphane yayin
+ * durumu tutmaz. Kume gonderimi sorgu ile ayni yardimciyi (send_data_set) kullanir.
+ */
+iec104_publish_result_t iec104_publish(iec104_publish_t *publish, uint8_t publish_id)
+{
+    if (publish == NULL) {
+        return IEC104_PUBLISH_ERROR;
+    }
+
+    /* Adim 1: Kapi kapaliyken urun verisi okunmaz; yayin kaldigi yerde bekler. */
+    if (!iec104_can_send_data()) {
+        return IEC104_PUBLISH_PENDING;
+    }
+
+    const iec104_asdu_header_result_t header = make_data_header(IEC104_FRAME_COT_SPONTANEOUS);
+    iec104_publish_result_t           result = IEC104_PUBLISH_PENDING;
+
+    /* Adim 2: Kumeler sirayla gonderilir. Her tur en fazla k penceresi kadar ASDU gider. */
+    while (result == IEC104_PUBLISH_PENDING)
+    {
+        iec104_data_set_t          data        = {0};
+        size_t                     sent_count  = 0U;
+        const iec104_data_status_t data_status = iec104_get_publish_data(publish_id, publish->data_index, &data);
+
+        if (data_status == IEC104_DATA_END)
+        {
+            result = IEC104_PUBLISH_DONE;
+        }
+        else if ((data_status != IEC104_DATA_OK) || (publish->data_index >= IEC104_MAX_DATA_SET_COUNT) ||
+                 !send_data_set(&header, &data, publish->offset, &sent_count))
+        {
+            /* Port hatasi, END donmeyen port, dizi vermeyen kume veya gonderilmeyen tip. */
+            result = IEC104_PUBLISH_ERROR;
+        }
+        else
+        {
+            publish->offset += sent_count;
+
+            /* Pencere doldu; kalan nesneler sonraki cagrida ayni kumeden surer. */
+            if (publish->offset < data.object_count) {
+                return IEC104_PUBLISH_PENDING;
+            }
+
+            publish->data_index++;
+            publish->offset = 0U;
+        }
+    }
+
+    /* Adim 3: Yayin bitti veya birakildi; yapi yeni yayin icin sifirlanir. */
+    if (result == IEC104_PUBLISH_ERROR) {
+        CSLOG_ERR("IEC104: Yayin birakildi, kimlik=%u kume=%u\r\n", (unsigned int)publish_id,
+                  (unsigned int)publish->data_index);
+    }
+
+    *publish = (iec104_publish_t){0};
+
+    return result;
 }
 
 /*** end of file ***/

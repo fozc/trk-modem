@@ -123,16 +123,23 @@ bool iec104_is_c_rp_na_1_supported(uint32_t ioa);
  */
 bool iec104_is_interrogation_supported(uint8_t qoi);
 
-/** @brief Sorgu verisi portunun sonucu. */
+/**
+ * @brief Bir sorguda veya yayinda istenebilecek en fazla veri kumesi sayisi.
+ * @note Veri portlari data_index 0..IEC104_MAX_DATA_SET_COUNT-1 icin kume verebilir; bu sinirda END donmeyen
+ *       port hatali sayilir. Sinir, hic END donmeyen veya surekli bos kume veren portun turu kilitlemesini onler.
+ */
+#define IEC104_MAX_DATA_SET_COUNT    256U
+
+/** @brief Veri portlarinin (sorgu ve yayin) sonucu. */
 typedef enum
 {
-    IEC104_INTERROGATION_DATA_OK = 0,   /* Veri kumesi dolduruldu; bos olabilir. */
-    IEC104_INTERROGATION_DATA_END,      /* Bu QOI icin gonderilecek veri kalmadi. */
-    IEC104_INTERROGATION_DATA_ERROR     /* Veri okunamadi; sorgu olumsuz ACT_TERM ile biter. */
-} iec104_interrogation_data_status_t;
+    IEC104_DATA_OK = 0,   /* Veri kumesi dolduruldu; bos olabilir. */
+    IEC104_DATA_END,      /* Gonderilecek veri kumesi kalmadi. */
+    IEC104_DATA_ERROR     /* Veri okunamadi; sorgu olumsuz ACT_TERM ile, yayin IEC104_PUBLISH_ERROR ile biter. */
+} iec104_data_status_t;
 
 /**
- * @brief Sorgu verisi portunun sectigi veri kumesi: ayni tipte nesnelerden olusan bir dizi.
+ * @brief Veri portunun sectigi veri kumesi: ayni tipte nesnelerden olusan bir dizi.
  * @note Dizi uygulamanin bellegindedir ve portun bir sonraki cagrisina kadar gecerli kalir.
  */
 typedef struct
@@ -140,7 +147,7 @@ typedef struct
     uint8_t      type_id;       /* IEC104_ASDU_TYPE_M_SP_NA_1, _M_SP_TB_1, _M_ME_NC_1 veya _M_ME_TF_1 */
     const void  *objects;       /* Tipe gore iec104_m_sp_na_1_t, _m_sp_tb_1_t, _m_me_nc_1_t veya _m_me_tf_1_t dizisi. */
     size_t       object_count;  /* Dizideki nesne sayisi; tek ASDU'ya sigmasi gerekmez. 0: bu kumede veri yok. */
-} iec104_interrogation_data_t;
+} iec104_data_set_t;
 
 /**
  * @brief C_IC_NA_1 (genel/grup sorgusu): sorgunun data_index sirasindaki veri kumesini secer. Bu islevi
@@ -156,11 +163,25 @@ typedef struct
  *       nesneden surdurur; bu yuzden ayni data_index icin nesnelerin sirasi ve sayisi degismemelidir.
  * @note OK ile object_count 0 ise kume atlanir ve siradaki data_index istenir; sorgu END gelince biter.
  *       Nesne bildirip NULL dizi veren veya gonderilmeyen tip bildiren kume ERROR sayilir.
+ *       data_index IEC104_MAX_DATA_SET_COUNT oldugunda END donmeyen port da ERROR sayilir.
  * @note Aktarim durmusken (STOPDT) veya yanit yuvasi doluyken cagrilmaz.
  * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
  */
-iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
-                                                                 iec104_interrogation_data_t *data);
+iec104_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index, iec104_data_set_t *data);
+
+/**
+ * @brief iec104_publish() ile yurutulen yayinin data_index sirasindaki veri kumesini secer. Bu islevi
+ *        uygulamanin portu saglar.
+ * @param[in] publish_id Yayini secen kimlik; degerlerini ve anlamini uygulama belirler.
+ * @param[in] data_index Bu yayindaki veri kumesi sirasi, 0'dan baslar.
+ * @param[out] data OK ile doldurulan tip, dizi ve nesne sayisi.
+ * @return OK, END veya ERROR.
+ * @note Sozlesme iec104_get_interrogation_data() ile aynidir: cagri veriyi tuketmez; pencere dolarsa ayni
+ *       publish_id ve data_index tekrar istenir, bu yuzden nesnelerin sirasi ve sayisi degismemelidir. Bos kume
+ *       atlanir. Islev yalniz veriyi secer; sayac, bayrak gibi baska durumu degistirmez.
+ * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
+ */
+iec104_data_status_t iec104_get_publish_data(uint8_t publish_id, size_t data_index, iec104_data_set_t *data);
 
 /** @brief Kutuphanenin uygulamaya bildirdigi olaylar. */
 typedef enum
