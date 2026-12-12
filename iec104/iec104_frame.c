@@ -159,9 +159,9 @@ iec104_apci_result_t iec104_frame_parse_apci(const uint8_t *apdu, size_t apdu_le
     return result;
 }
 
-iec104_asdu_header_result_t iec104_frame_parse_asdu_header(const uint8_t *asdu, size_t asdu_len)
+iec104_asdu_header_t iec104_frame_parse_asdu_header(const uint8_t *asdu, size_t asdu_len)
 {
-    iec104_asdu_header_result_t result = { .status = IEC104_ASDU_HEADER_INVALID_ARGUMENT };
+    iec104_asdu_header_t result = { .status = IEC104_ASDU_HEADER_INVALID_ARGUMENT };
 
     if (asdu == NULL) {
         return result;
@@ -209,7 +209,7 @@ iec104_asdu_header_result_t iec104_frame_parse_asdu_header(const uint8_t *asdu, 
     return result;
 }
 
-bool iec104_frame_build_asdu(const iec104_asdu_header_result_t *header, uint8_t *asdu, size_t asdu_size,
+bool iec104_frame_build_asdu(const iec104_asdu_header_t *header, uint8_t *asdu, size_t asdu_size,
                              size_t *asdu_len)
 {
     if ((header == NULL) || (asdu == NULL) || (asdu_len == NULL)) {

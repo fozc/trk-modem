@@ -51,7 +51,7 @@ static bool is_point_encodable(uint32_t ioa, uint8_t quality, uint32_t first_ioa
 
 /* Boy sinirlarini denetler ve basligi yazar. Donen deger ilk nesnenin konumudur; hatada 0 doner ve hedef
  * tampona yazilmaz. */
-static size_t start_asdu(const iec104_asdu_header_result_t *fields, size_t body_len, uint8_t *asdu,
+static size_t start_asdu(const iec104_asdu_header_t *fields, size_t body_len, uint8_t *asdu,
                          size_t asdu_size)
 {
     size_t header_len = 0U;
@@ -96,7 +96,7 @@ static void write_float_little_endian(uint8_t *data, float value)
     data[3] = (uint8_t)((bits >> 24U) & 0xFFU);
 }
 
-size_t iec104_asdu_build_m_sp_na_1(const iec104_asdu_header_result_t *header,
+size_t iec104_asdu_build_m_sp_na_1(const iec104_asdu_header_t *header,
                                        const iec104_m_sp_na_1_t *points, size_t point_count,
                                        uint8_t *asdu, size_t asdu_size)
 {
@@ -119,7 +119,7 @@ size_t iec104_asdu_build_m_sp_na_1(const iec104_asdu_header_result_t *header,
 
     /* Adim 2: Baslik yazilir. SQ=1 icin IOA bir kez, SQ=0 icin her SIQ'dan once gelir. */
     size_t ioa_bytes = header->is_sequence ? IEC104_IOA_LEN : (point_count * IEC104_IOA_LEN);
-    iec104_asdu_header_result_t fields = *header;
+    iec104_asdu_header_t fields = *header;
 
     fields.type_id      = IEC104_ASDU_TYPE_M_SP_NA_1;
     fields.object_count = (uint8_t)point_count;   /* 1..127 araligi yukarida denetlendi. */
@@ -151,7 +151,7 @@ size_t iec104_asdu_build_m_sp_na_1(const iec104_asdu_header_result_t *header,
     return byte_index;
 }
 
-size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_result_t *header,
+size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_t *header,
                                              const iec104_m_sp_tb_1_t *points, size_t point_count,
                                              uint8_t *asdu, size_t asdu_size)
 {
@@ -180,7 +180,7 @@ size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_result_t *header,
 
     /* Adim 2: Baslik yazilir. SQ yalniz IOA'yi etkiler; her noktanin zaman etiketi ayri yazilir. */
     size_t ioa_bytes = header->is_sequence ? IEC104_IOA_LEN : (point_count * IEC104_IOA_LEN);
-    iec104_asdu_header_result_t fields = *header;
+    iec104_asdu_header_t fields = *header;
 
     fields.type_id      = IEC104_ASDU_TYPE_M_SP_TB_1;
     fields.object_count = (uint8_t)point_count;   /* 1..127 araligi yukarida denetlendi. */
@@ -215,7 +215,7 @@ size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_result_t *header,
     return byte_index;
 }
 
-size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_result_t *header,
+size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_t *header,
                                                const iec104_m_me_tf_1_t *values, size_t value_count,
                                                uint8_t *asdu, size_t asdu_size)
 {
@@ -258,8 +258,8 @@ size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_result_t *header,
     }
 
     /* Adim 3: Baslik yazilir. SQ yalniz IOA'yi etkiler; her olcumun zaman etiketi ayri yazilir. */
-    iec104_asdu_header_result_t fields     = *header;
-    size_t                      byte_index = 0U;
+    iec104_asdu_header_t fields     = *header;
+    size_t               byte_index = 0U;
 
     fields.type_id      = IEC104_ASDU_TYPE_M_ME_TF_1;
     fields.object_count = (uint8_t)value_count;   /* Boy siniri en fazla 20 olcume izin verir. */
@@ -293,7 +293,7 @@ size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_result_t *header,
     return byte_index;
 }
 
-size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_result_t *header, const iec104_m_me_nc_1_t *values,
+size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_t *header, const iec104_m_me_nc_1_t *values,
                                    size_t value_count, uint8_t *asdu, size_t asdu_size)
 {
     if ((header == NULL) || (values == NULL) || (asdu == NULL) || (value_count == 0U)) {
@@ -332,8 +332,8 @@ size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_result_t *header, co
     }
 
     /* Adim 3: Baslik yazilir; bu tip yalniz SQ=0 ile kodlanir. */
-    iec104_asdu_header_result_t fields     = *header;
-    size_t                      byte_index = 0U;
+    iec104_asdu_header_t fields     = *header;
+    size_t               byte_index = 0U;
 
     fields.type_id      = IEC104_ASDU_TYPE_M_ME_NC_1;
     fields.is_sequence  = false;

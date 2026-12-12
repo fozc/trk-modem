@@ -311,7 +311,7 @@ static bool get_command_rule(uint8_t type_id, command_rule_t *rule)
  * baglantiyi INVALID_FRAME ile kapatir. Komut tipinde tek nesne olmalidir. C_TS_TA_1 icin ayrica SQ=0 ve 12 bayt
  * govde gerekir. Bilinmeyen tip burada reddedilmez; oturum kabulunden sonra COT=44 alir.
  */
-static bool is_command_header_valid(const iec104_asdu_header_result_t *header)
+static bool is_command_header_valid(const iec104_asdu_header_t *header)
 {
     command_rule_t rule;
 
@@ -348,7 +348,7 @@ static bool is_command_header_valid(const iec104_asdu_header_result_t *header)
 
 /* Istek basligindan kopyalanan yanit, verilen COT ve P/N ile kodlanip oturumun yanit yuvasina verilir. Govde
  * istekteki gibi doner. */
-static bool send_reply(iec104_asdu_header_result_t *reply, uint8_t cause, bool is_negative,
+static bool send_reply(iec104_asdu_header_t *reply, uint8_t cause, bool is_negative,
                        bool should_send_act_term)
 {
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
@@ -453,7 +453,7 @@ static bool take_select(uint32_t ioa, uint8_t originator_address, bool value)
 
 /* C_SC_NA_1 (tek komut, select veya execute). Govde: IOA[3], SCO[1]. Sira: IOA (port tanimiyorsa COT=47), QU,
  * SBO, uygulama cagrisi. Yalniz uygulamanin kabul ettigi execute ACT_CON sonrasinda ACT_TERM ile tamamlanir. */
-static void handle_c_sc_na_1(iec104_asdu_header_result_t *reply, uint32_t now_ms)
+static void handle_c_sc_na_1(iec104_asdu_header_t *reply, uint32_t now_ms)
 {
     const uint32_t ioa             = iec104_frame_read_ioa(reply->payload);
     const uint8_t  sco             = reply->payload[IEC104_IOA_LEN];
@@ -503,7 +503,7 @@ static void handle_c_sc_na_1(iec104_asdu_header_result_t *reply, uint32_t now_ms
 
 /* C_CS_NA_1 (saat senkronu). Govde: IOA[3], CP56Time2a[7]. IV=1 veya hatali takvim alaninda saat portu cagrilmaz;
  * yalniz P/N sonucu gosterir. ACT_TERM yoktur. */
-static void handle_c_cs_na_1(iec104_asdu_header_result_t *reply)
+static void handle_c_cs_na_1(iec104_asdu_header_t *reply)
 {
     const iec104_cp56time2a_t time         = iec104_frame_parse_cp56time2a(&reply->payload[IEC104_IOA_LEN]);
     bool                      is_clock_set = (time.status == IEC104_CP56TIME2A_VALID) && iec104_set_clock(&time);
@@ -518,7 +518,7 @@ static void handle_c_cs_na_1(iec104_asdu_header_result_t *reply)
 /* C_RP_NA_1 (reset). Govde: IOA[3], QRP[1]. Eski urunle ayni: IOA 0 veya yapilandirilmis reset IOA'si olmali,
  * aksi halde 47 degil olumsuz ACT_CON. Yalniz QRP=1 kabul edilir. Reset, olumlu ACT_CON yanit yuvasindan
  * ciktiktan sonra uygulamaya bildirilir (notify_reset_when_confirmed). */
-static void handle_c_rp_na_1(iec104_asdu_header_result_t *reply)
+static void handle_c_rp_na_1(iec104_asdu_header_t *reply)
 {
     const uint32_t ioa         = iec104_frame_read_ioa(reply->payload);
     const uint8_t  qrp         = reply->payload[IEC104_IOA_LEN];
@@ -534,7 +534,7 @@ static void handle_c_rp_na_1(iec104_asdu_header_result_t *reply)
 /* C_IC_NA_1 (genel veya grup sorgusu). Govde: IOA[3], QOI[1]. Desteklenmeyen QOI veya ikinci sorgu yanit
  * yuvasindan olumsuz ACT_CON alir. Kabul edilen sorgu burada cerceve gondermez; ACT_CON, veri ve ACT_TERM
  * run_interrogation() icinden, M_EI gonderildikten sonra cikar. */
-static void handle_c_ic_na_1(iec104_asdu_header_result_t *reply)
+static void handle_c_ic_na_1(iec104_asdu_header_t *reply)
 {
     const uint8_t qoi          = reply->payload[IEC104_IOA_LEN];
     bool          is_supported = (qoi >= (uint8_t)IEC104_FRAME_QOI_STATION) &&
@@ -565,12 +565,12 @@ static void handle_c_ic_na_1(iec104_asdu_header_result_t *reply)
  * Oturumun kabul ettigi I cercevesindeki ASDU: ortak ret sirasi, sonra tipe gore isleyici. Yeni komut tipi
  * get_command_rule() icine kuralini ve buradaki Adim 3'e isleyicisini ekler.
  */
-static void handle_command(const iec104_asdu_header_result_t *request, uint32_t now_ms)
+static void handle_command(const iec104_asdu_header_t *request, uint32_t now_ms)
 {
-    iec104_asdu_header_result_t reply             = *request;
-    command_rule_t              rule              = {0};
-    bool                        is_type_supported = false;
-    uint8_t                     reject_cause      = NO_REJECT;
+    iec104_asdu_header_t reply             = *request;
+    command_rule_t       rule              = {0};
+    bool                 is_type_supported = false;
+    uint8_t              reject_cause      = NO_REJECT;
 
     /* Adim 1: Tipin kurallari. Kutuphanenin isledigi tipi urunun kullanip kullanmadigini uygulama soyler. */
     is_type_supported = get_command_rule(request->type_id, &rule) && iec104_is_type_supported(request->type_id);
@@ -643,7 +643,7 @@ static void handle_command(const iec104_asdu_header_result_t *request, uint32_t 
 static void send_end_of_initialization(void)
 {
     const uint8_t body[IEC104_IOA_LEN + 1U] = {0U, 0U, 0U, COI_LOCAL_POWER_ON};
-    const iec104_asdu_header_result_t header = {
+    const iec104_asdu_header_t header = {
         .type_id            = IEC104_ASDU_TYPE_M_EI_NA_1,
         .object_count       = 1U,
         .cause              = IEC104_FRAME_COT_INITIALIZED,
@@ -747,7 +747,7 @@ static void log_skipped_object(uint8_t type_id, size_t object_index)
 }
 
 /* Tek nokta (M_SP_NA_1). */
-static size_t send_m_sp_na_1(const iec104_asdu_header_result_t *header, const iec104_m_sp_na_1_t *points,
+static size_t send_m_sp_na_1(const iec104_asdu_header_t *header, const iec104_m_sp_na_1_t *points,
                              size_t point_count)
 {
     size_t done_count = 0U;
@@ -790,7 +790,7 @@ static size_t send_m_sp_na_1(const iec104_asdu_header_result_t *header, const ie
 }
 
 /* Zaman etiketli tek nokta (M_SP_TB_1). */
-static size_t send_m_sp_tb_1(const iec104_asdu_header_result_t *header, const iec104_m_sp_tb_1_t *points,
+static size_t send_m_sp_tb_1(const iec104_asdu_header_t *header, const iec104_m_sp_tb_1_t *points,
                              size_t point_count)
 {
     size_t done_count = 0U;
@@ -833,7 +833,7 @@ static size_t send_m_sp_tb_1(const iec104_asdu_header_result_t *header, const ie
 }
 
 /* Kisa kayan noktali olcum (M_ME_NC_1). */
-static size_t send_m_me_nc_1(const iec104_asdu_header_result_t *header, const iec104_m_me_nc_1_t *values,
+static size_t send_m_me_nc_1(const iec104_asdu_header_t *header, const iec104_m_me_nc_1_t *values,
                              size_t value_count)
 {
     size_t done_count = 0U;
@@ -876,7 +876,7 @@ static size_t send_m_me_nc_1(const iec104_asdu_header_result_t *header, const ie
 }
 
 /* Zaman etiketli kisa kayan noktali olcum (M_ME_TF_1). */
-static size_t send_m_me_tf_1(const iec104_asdu_header_result_t *header, const iec104_m_me_tf_1_t *values,
+static size_t send_m_me_tf_1(const iec104_asdu_header_t *header, const iec104_m_me_tf_1_t *values,
                              size_t value_count)
 {
     size_t done_count = 0U;
@@ -924,7 +924,7 @@ static size_t send_m_me_tf_1(const iec104_asdu_header_result_t *header, const ie
 static bool send_interrogation_frame(uint8_t cause, bool is_negative)
 {
     const uint8_t body[IEC104_IOA_LEN + 1U] = {0U, 0U, 0U, context.interrogation.qoi};
-    const iec104_asdu_header_result_t header = {
+    const iec104_asdu_header_t header = {
         .type_id            = IEC104_ASDU_TYPE_C_IC_NA_1,
         .object_count       = 1U,
         .cause              = cause,
@@ -948,7 +948,7 @@ static bool send_interrogation_frame(uint8_t cause, bool is_negative)
  * dahil) hicbir sey gondermeden true doner. Nesne bildirip dizi vermeyen kumede ve kutuphanenin gondermedigi tipte
  * false doner.
  */
-static bool send_data_set(const iec104_asdu_header_result_t *header, const iec104_data_set_t *data, size_t offset,
+static bool send_data_set(const iec104_asdu_header_t *header, const iec104_data_set_t *data, size_t offset,
                           size_t *sent_count)
 {
     *sent_count = 0U;
@@ -1045,7 +1045,7 @@ static void run_interrogation(void)
     while (interrogation->stage == INTERROGATION_DATA)
     {
         /* Sorgu yanitinin COT'u QOI ile ayni sayidir (20 istasyon, 21..36 grup 1..16); OA sorgudan alinir. */
-        const iec104_asdu_header_result_t header = {
+        const iec104_asdu_header_t header = {
             .cause              = interrogation->qoi,
             .originator_address = interrogation->originator_address,
             .common_address     = context.config.common_address
@@ -1104,9 +1104,9 @@ static void process_apdu(size_t apdu_len)
 {
     /* Adim 1: Kontrol alani ve I cercevesinde ASDU basligi cozulur. Komut basligi, oturum alim sirasini
      * ilerletmeden once dogrulanir. */
-    const iec104_apci_result_t  apci       = iec104_frame_parse_apci(context.rx_buffer, apdu_len);
-    const bool                  is_i_frame = (apci.status == IEC104_APCI_OK) && (apci.format == IEC104_APCI_I);
-    iec104_asdu_header_result_t header     = { .status = IEC104_ASDU_HEADER_INVALID_ARGUMENT };
+    const iec104_apci_result_t apci       = iec104_frame_parse_apci(context.rx_buffer, apdu_len);
+    const bool                 is_i_frame = (apci.status == IEC104_APCI_OK) && (apci.format == IEC104_APCI_I);
+    iec104_asdu_header_t       header     = { .status = IEC104_ASDU_HEADER_INVALID_ARGUMENT };
 
     if (is_i_frame)
     {
@@ -1362,9 +1362,9 @@ bool iec104_can_send_data(void)
 }
 
 /* Veri ASDU'larinin ortak basligi; tipi ve nesne sayisini kodlayici yazar. */
-static iec104_asdu_header_result_t make_data_header(uint8_t cause)
+static iec104_asdu_header_t make_data_header(uint8_t cause)
 {
-    return (iec104_asdu_header_result_t){
+    return (iec104_asdu_header_t){
         .cause              = cause,
         .originator_address = context.config.originator_address,
         .common_address     = context.config.common_address
@@ -1377,7 +1377,7 @@ size_t iec104_send_m_sp_na_1(uint8_t cause, const iec104_m_sp_na_1_t *points, si
         return 0U;
     }
 
-    const iec104_asdu_header_result_t header = make_data_header(cause);
+    const iec104_asdu_header_t header = make_data_header(cause);
 
     return send_m_sp_na_1(&header, points, point_count);
 }
@@ -1388,7 +1388,7 @@ size_t iec104_send_m_sp_tb_1(uint8_t cause, const iec104_m_sp_tb_1_t *points, si
         return 0U;
     }
 
-    const iec104_asdu_header_result_t header = make_data_header(cause);
+    const iec104_asdu_header_t header = make_data_header(cause);
 
     return send_m_sp_tb_1(&header, points, point_count);
 }
@@ -1399,7 +1399,7 @@ size_t iec104_send_m_me_tf_1(uint8_t cause, const iec104_m_me_tf_1_t *values, si
         return 0U;
     }
 
-    const iec104_asdu_header_result_t header = make_data_header(cause);
+    const iec104_asdu_header_t header = make_data_header(cause);
 
     return send_m_me_tf_1(&header, values, value_count);
 }
@@ -1419,8 +1419,8 @@ iec104_publish_result_t iec104_publish(iec104_publish_t *publish, uint8_t publis
         return IEC104_PUBLISH_PENDING;
     }
 
-    const iec104_asdu_header_result_t header = make_data_header(IEC104_FRAME_COT_SPONTANEOUS);
-    iec104_publish_result_t           result = IEC104_PUBLISH_PENDING;
+    const iec104_asdu_header_t header = make_data_header(IEC104_FRAME_COT_SPONTANEOUS);
+    iec104_publish_result_t    result = IEC104_PUBLISH_PENDING;
 
     /* Adim 2: Kumeler sirayla gonderilir. Her tur en fazla k penceresi kadar ASDU gider. */
     while (result == IEC104_PUBLISH_PENDING)

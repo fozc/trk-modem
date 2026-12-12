@@ -153,7 +153,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
     * @param[in] asdu_size Hedef tamponun bayt sayisi.
     * @return Yazilan ASDU bayt sayisi. Hatada 0 doner ve hedef tampona yazilmaz.
     */
-   size_t iec104_asdu_build_m_dp_tb_1(const iec104_asdu_header_result_t *header, const iec104_m_dp_tb_1_t *points,
+   size_t iec104_asdu_build_m_dp_tb_1(const iec104_asdu_header_t *header, const iec104_m_dp_tb_1_t *points,
                                       size_t point_count, uint8_t *asdu, size_t asdu_size);
    ```
 
@@ -165,7 +165,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
    #define DIQ_LEN             1U
    #define DIQ_VALUE_MASK      0x03U
 
-   size_t iec104_asdu_build_m_dp_tb_1(const iec104_asdu_header_result_t *header, const iec104_m_dp_tb_1_t *points,
+   size_t iec104_asdu_build_m_dp_tb_1(const iec104_asdu_header_t *header, const iec104_m_dp_tb_1_t *points,
                                       size_t point_count, uint8_t *asdu, size_t asdu_size)
    {
        if ((header == NULL) || (points == NULL) || (asdu == NULL) || (point_count == 0U)) {
@@ -211,8 +211,8 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
        }
 
        /* Adim 3: Baslik yazilir; bu tip yalniz SQ=0 ile kodlanir. */
-       iec104_asdu_header_result_t fields     = *header;
-       size_t                      byte_index = 0U;
+       iec104_asdu_header_t fields     = *header;
+       size_t               byte_index = 0U;
 
        fields.type_id      = IEC104_ASDU_TYPE_M_DP_TB_1;
        fields.is_sequence  = false;
@@ -247,7 +247,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 
    ```c
    /* Zaman etiketli cift nokta (M_DP_TB_1). */
-   static size_t send_m_dp_tb_1(const iec104_asdu_header_result_t *header, const iec104_m_dp_tb_1_t *points,
+   static size_t send_m_dp_tb_1(const iec104_asdu_header_t *header, const iec104_m_dp_tb_1_t *points,
                                 size_t point_count)
    {
        size_t done_count = 0U;
@@ -313,7 +313,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
            return 0U;
        }
 
-       const iec104_asdu_header_result_t header = make_data_header(cause);
+       const iec104_asdu_header_t header = make_data_header(cause);
 
        return send_m_dp_tb_1(&header, points, point_count);
    }
@@ -384,7 +384,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
    #define DCS_OFF                 1U
    #define DCS_ON                  2U
 
-   static void handle_c_dc_na_1(iec104_asdu_header_result_t *reply, uint32_t now_ms)
+   static void handle_c_dc_na_1(iec104_asdu_header_t *reply, uint32_t now_ms)
    {
        const uint32_t ioa         = iec104_frame_read_ioa(reply->payload);
        const uint8_t  dco         = reply->payload[IEC104_IOA_LEN];

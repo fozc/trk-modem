@@ -17,9 +17,9 @@
 #include <string.h>
 
 /* Kodlayici testleri icin baslik alanlari: COT=3, OA=2, CA=0x0102. */
-static iec104_asdu_header_result_t make_build_header(bool is_sequence, uint8_t cause)
+static iec104_asdu_header_t make_build_header(bool is_sequence, uint8_t cause)
 {
-    iec104_asdu_header_result_t header = {
+    iec104_asdu_header_t header = {
         .cause = cause, .is_sequence = is_sequence, .originator_address = 2U, .common_address = 0x0102U
     };
 
@@ -37,7 +37,7 @@ void test_m_sp_na_1_sq0_writes_each_ioa_and_siq(void)
 {
     const iec104_m_sp_na_1_t points[] = {{0x011234U, true, 0x80U}, {120U, false, 0x20U}};
     const uint8_t expected[] = {1U, 2U, 3U, 2U, 0x02U, 0x01U, 0x34U, 0x12U, 0x01U, 0x81U, 120U, 0U, 0U, 0x20U};
-    iec104_asdu_header_result_t header = make_build_header(false, IEC104_FRAME_COT_SPONTANEOUS);
+    iec104_asdu_header_t header = make_build_header(false, IEC104_FRAME_COT_SPONTANEOUS);
     uint8_t asdu[IEC104_ASDU_MAX_LEN] = {0};
 
     TEST_ASSERT_EQUAL_UINT(sizeof(expected), iec104_asdu_build_m_sp_na_1(&header, points, 2U, asdu, sizeof(asdu)));
@@ -55,7 +55,7 @@ void test_m_sp_na_1_sq1_writes_first_ioa_once(void)
 {
     const iec104_m_sp_na_1_t points[] = {{100U, true, 0U}, {101U, false, 0x10U}, {102U, true, 0x40U}};
     const uint8_t expected[] = {1U, 0x83U, 20U, 2U, 0x02U, 0x01U, 100U, 0U, 0U, 0x01U, 0x10U, 0x41U};
-    iec104_asdu_header_result_t header = make_build_header(true, IEC104_FRAME_COT_INTERROGATED_STATION);
+    iec104_asdu_header_t header = make_build_header(true, IEC104_FRAME_COT_INTERROGATED_STATION);
     uint8_t asdu[IEC104_ASDU_MAX_LEN] = {0};
 
     size_t asdu_len = iec104_asdu_build_m_sp_na_1(&header, points, 3U, asdu, sizeof(asdu));
@@ -76,7 +76,7 @@ void test_m_sp_na_1_sq1_writes_first_ioa_once(void)
 void test_m_sp_na_1_rejects_invalid_points_without_writing(void)
 {
     iec104_m_sp_na_1_t points[3] = {{100U, true, 0U}, {101U, true, 0U}, {103U, true, 0U}};
-    iec104_asdu_header_result_t header = make_build_header(true, IEC104_FRAME_COT_SPONTANEOUS);
+    iec104_asdu_header_t header = make_build_header(true, IEC104_FRAME_COT_SPONTANEOUS);
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
     uint8_t untouched[IEC104_ASDU_MAX_LEN];
 
@@ -109,7 +109,7 @@ void test_m_sp_na_1_rejects_invalid_points_without_writing(void)
 void test_m_sp_na_1_object_count_limits(void)
 {
     static iec104_m_sp_na_1_t points[128];
-    iec104_asdu_header_result_t header = make_build_header(false, IEC104_FRAME_COT_INTERROGATED_STATION);
+    iec104_asdu_header_t header = make_build_header(false, IEC104_FRAME_COT_INTERROGATED_STATION);
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
 
     for (size_t i = 0U; i < 128U; i++) {
@@ -155,7 +155,7 @@ void test_m_sp_tb_1_sq0_writes_each_ioa_siq_and_time(void)
         { 0x011234U, true, 0x80U, { IEC104_CP56TIME2A_VALID, 1000U, 34U, 12U, 29U, 4U, 2U, 24U, true } },
         { 120U, false, 0x20U, { IEC104_CP56TIME2A_VALID, 42U, 5U, 6U, 31U, 0U, 12U, 25U, false } }
     };
-    iec104_asdu_header_result_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
+    iec104_asdu_header_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN] = {0};
 
     TEST_ASSERT_EQUAL_UINT(sizeof(expected),
@@ -174,8 +174,8 @@ void test_m_sp_tb_1_source_invalid_writes_fixed_tag(void)
 {
     const uint8_t invalid_tag[] = {0U, 0U, 0x80U, 0U, 0U, 0U, 0U};
     iec104_m_sp_tb_1_t points[2] = {make_timed_point(500U), make_timed_point(501U)};
-    iec104_asdu_header_result_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .is_sequence = true,
-                                           .common_address = 1U };
+    iec104_asdu_header_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .is_sequence = true,
+                                    .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN] = {0};
 
     points[0].timestamp.status      = IEC104_CP56TIME2A_SOURCE_INVALID;
@@ -213,7 +213,7 @@ void test_m_sp_tb_1_source_invalid_writes_fixed_tag(void)
 void test_m_sp_tb_1_rejects_bad_last_time_without_writing(void)
 {
     iec104_m_sp_tb_1_t points[3] = {make_timed_point(1U), make_timed_point(2U), make_timed_point(3U)};
-    iec104_asdu_header_result_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
+    iec104_asdu_header_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
     uint8_t untouched[IEC104_ASDU_MAX_LEN];
 
@@ -245,7 +245,7 @@ void test_m_sp_tb_1_rejects_bad_last_time_without_writing(void)
 void test_m_sp_tb_1_object_count_limits(void)
 {
     static iec104_m_sp_tb_1_t points[31];
-    iec104_asdu_header_result_t header = { .cause = IEC104_FRAME_COT_INTERROGATED_STATION, .common_address = 1U };
+    iec104_asdu_header_t header = { .cause = IEC104_FRAME_COT_INTERROGATED_STATION, .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
 
     for (size_t i = 0U; i < 31U; i++) {
@@ -303,7 +303,7 @@ void test_m_me_tf_1_sq0_writes_float_qds_and_time(void)
           { IEC104_CP56TIME2A_VALID, 1000U, 34U, 12U, 29U, 4U, 2U, 24U, true } },
         { 120U, -1.0F, IEC104_QDS_INVALID, { IEC104_CP56TIME2A_VALID, 42U, 5U, 6U, 31U, 0U, 12U, 25U, false } }
     };
-    iec104_asdu_header_result_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
+    iec104_asdu_header_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN] = {0};
 
     TEST_ASSERT_EQUAL_UINT(sizeof(expected),
@@ -324,8 +324,8 @@ void test_m_me_tf_1_sq1_writes_single_ioa_and_fixed_invalid_tag(void)
     const uint8_t invalid_tag[] = {0U, 0U, 0x80U, 0U, 0U, 0U, 0U};
     const uint8_t one[]         = {0x00U, 0x00U, 0x80U, 0x3FU};    /* 1.0 */
     iec104_m_me_tf_1_t values[2] = {make_value(500U), make_value(501U)};
-    iec104_asdu_header_result_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .is_sequence = true,
-                                           .common_address = 1U };
+    iec104_asdu_header_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .is_sequence = true,
+                                    .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN] = {0};
 
     values[0].timestamp.status = IEC104_CP56TIME2A_SOURCE_INVALID;
@@ -352,7 +352,7 @@ void test_m_me_tf_1_sq1_writes_single_ioa_and_fixed_invalid_tag(void)
 void test_m_me_tf_1_rejects_bad_last_value_without_writing(void)
 {
     iec104_m_me_tf_1_t values[3] = {make_value(10U), make_value(11U), make_value(12U)};
-    iec104_asdu_header_result_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
+    iec104_asdu_header_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
     uint8_t untouched[IEC104_ASDU_MAX_LEN];
 
@@ -387,7 +387,7 @@ void test_m_me_tf_1_rejects_bad_last_value_without_writing(void)
 void test_m_me_tf_1_object_count_limits(void)
 {
     iec104_m_me_tf_1_t values[SQ1_MAX_VALUES + 1U];
-    iec104_asdu_header_result_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
+    iec104_asdu_header_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
 
     for (size_t i = 0U; i < (sizeof(values) / sizeof(values[0])); i++) {
@@ -425,9 +425,9 @@ void test_m_me_tf_1_object_count_limits(void)
 void test_m_me_tf_1_rejects_count_that_wraps_body_length(void)
 {
     const iec104_m_me_tf_1_t value  = make_value(1U);
-    const size_t                        count  = (SIZE_MAX / 4U) + 1U;
-    iec104_asdu_header_result_t         header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .is_sequence = true,
-                                                   .common_address = 1U };
+    const size_t             count  = (SIZE_MAX / 4U) + 1U;
+    iec104_asdu_header_t     header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .is_sequence = true,
+                                        .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
     uint8_t untouched[IEC104_ASDU_MAX_LEN];
 
@@ -448,7 +448,7 @@ void test_m_me_tf_1_rejects_count_that_wraps_body_length(void)
 void test_m_me_tf_1_rejects_invalid_arguments(void)
 {
     const iec104_m_me_tf_1_t value = make_value(1U);
-    const iec104_asdu_header_result_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
+    const iec104_asdu_header_t header = { .cause = IEC104_FRAME_COT_SPONTANEOUS, .common_address = 1U };
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
 
     TEST_ASSERT_EQUAL_UINT(0U, iec104_asdu_build_m_me_tf_1(NULL, &value, 1U, asdu, sizeof(asdu)));
@@ -466,7 +466,7 @@ void test_m_me_tf_1_rejects_invalid_arguments(void)
  */
 void test_m_me_nc_1_writes_ioa_float_and_qds(void)
 {
-    const iec104_asdu_header_result_t header = { .cause = 20U, .originator_address = 7U, .common_address = 1U };
+    const iec104_asdu_header_t header = { .cause = 20U, .originator_address = 7U, .common_address = 1U };
     const iec104_m_me_nc_1_t values[2] = {
         { .ioa = 0x010203U, .value = 1.0f },
         { .ioa = 0x000004U, .value = 0.0f, .quality = IEC104_QDS_INVALID }
@@ -493,7 +493,7 @@ void test_m_me_nc_1_writes_ioa_float_and_qds(void)
  */
 void test_m_me_nc_1_rejects_invalid_input_without_writing(void)
 {
-    const iec104_asdu_header_result_t header = { .cause = 20U, .common_address = 1U };
+    const iec104_asdu_header_t header = { .cause = 20U, .common_address = 1U };
     iec104_m_me_nc_1_t values[IEC104_M_ME_NC_1_MAX_VALUES + 1U];
     uint8_t asdu[IEC104_ASDU_MAX_LEN];
     uint8_t untouched[IEC104_ASDU_MAX_LEN];

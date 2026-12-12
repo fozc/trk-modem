@@ -74,7 +74,7 @@ typedef struct
  *       SQ=1 ile 127 nokta tasir. Butun noktalar dogrulandiktan sonra yazmaya baslanir.
  * @note COT secimi (ornegin 3 kendiliginden, 20 istasyon sorgusu) cagirana aittir.
  */
-size_t iec104_asdu_build_m_sp_na_1(const iec104_asdu_header_result_t *header,
+size_t iec104_asdu_build_m_sp_na_1(const iec104_asdu_header_t *header,
                                        const iec104_m_sp_na_1_t *points, size_t point_count,
                                        uint8_t *asdu, size_t asdu_size);
 
@@ -90,7 +90,7 @@ size_t iec104_asdu_build_m_sp_na_1(const iec104_asdu_header_result_t *header,
  *       kullanilmaz, etiket 00 00 80 00 00 00 00 olarak yazilir. INVALID_FIELDS reddedilir.
  * @note SQ=1 icin IOA'lar ardisik olmalidir. Tek ASDU en fazla SQ=0 ile 22, SQ=1 ile 30 nokta tasir.
  */
-size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_result_t *header,
+size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_t *header,
                                              const iec104_m_sp_tb_1_t *points, size_t point_count,
                                              uint8_t *asdu, size_t asdu_size);
 
@@ -109,7 +109,7 @@ size_t iec104_asdu_build_m_sp_tb_1(const iec104_asdu_header_result_t *header,
  *       olcum tasir. Butun olcumler dogrulandiktan sonra yazmaya baslanir.
  * @note COT secimi (ornegin 3 kendiliginden) cagirana aittir.
  */
-size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_result_t *header,
+size_t iec104_asdu_build_m_me_tf_1(const iec104_asdu_header_t *header,
                                                const iec104_m_me_tf_1_t *values, size_t value_count,
                                                uint8_t *asdu, size_t asdu_size);
 
@@ -133,7 +133,7 @@ typedef struct
  * @note QDS'nin ayrilmis bitleri (0x0E) set ise veya IOA 24 biti asiyorsa olcum reddedilir. Butun olcumler
  *       dogrulandiktan sonra yazmaya baslanir.
  */
-size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_result_t *header, const iec104_m_me_nc_1_t *values,
+size_t iec104_asdu_build_m_me_nc_1(const iec104_asdu_header_t *header, const iec104_m_me_nc_1_t *values,
                                    size_t value_count, uint8_t *asdu, size_t asdu_size);
 
 #endif /* IEC104_ASDU_BUILDER_H */

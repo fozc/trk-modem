@@ -267,7 +267,7 @@ typedef struct
     uint16_t                   common_address;
     const uint8_t              *payload;
     size_t                     payload_len;
-} iec104_asdu_header_result_t;
+} iec104_asdu_header_t;
 
 /**
  * @brief I cercevesinden ayrilan ASDU'nun ilk alti baytini cozer.
@@ -277,7 +277,7 @@ typedef struct
  * @note payload giris tamponunu gosterir. Giris tamponu yeniden kullanilmadan okunmalidir.
  * @note Bilgi nesnelerinin boyu ve icerigi, ASDU tipini isleyen katmanda dogrulanir.
  */
-iec104_asdu_header_result_t iec104_frame_parse_asdu_header(const uint8_t *asdu, size_t asdu_len);
+iec104_asdu_header_t iec104_frame_parse_asdu_header(const uint8_t *asdu, size_t asdu_len);
 
 /**
  * @brief ASDU basligini verilen alanlardan kodlar ve govdeyi arkasina kopyalar.
@@ -291,7 +291,7 @@ iec104_asdu_header_result_t iec104_frame_parse_asdu_header(const uint8_t *asdu, 
  * @note Yanitin COT, P/N ve CA degerlerine cagiran karar verir. Cozulen istek basligi
  *       kopyalanip bu alanlari degistirilerek ayni govdeyle geri gonderilebilir.
  */
-bool iec104_frame_build_asdu(const iec104_asdu_header_result_t *header, uint8_t *asdu, size_t asdu_size,
+bool iec104_frame_build_asdu(const iec104_asdu_header_t *header, uint8_t *asdu, size_t asdu_size,
                              size_t *asdu_len);
 
 /**
