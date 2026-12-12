@@ -19,9 +19,9 @@
  *   add(S)              -> aralik bossa low = S; her durumda high = S
  *   mark_sent(high)     -> high bir geri cekilir (aralik bosalabilir)
  *
- * Aralik NVRAM'de tutulur (iec104_evtlog_state_t). Kayit basina degil,
- * yalnizca hat kapaliyken kayit eklendiginde ve replay bitiminde senkronlanir;
- * nvram_sync() 8 KB'lik bolgeyi yeniden yazar.
+ * Aralik NVRAM'de tutulur (iec104_evtlog_state_t). Her kayit eklenirken
+ * (yazimdan once) ve SCADA onayiyla tuketilirken senkronlanir; nvram_sync()
+ * 8 KB'lik bolgeyi yeniden yazar.
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
@@ -217,6 +217,32 @@ static bool add_record(iec104_event_record_t *record, uint16_t *seq_out)
     return true;
 }
 
+static bool add_durable_record(iec104_event_record_t *record, uint16_t *seq_out)
+{
+    if (!s_initialized)
+    {
+        return false;
+    }
+    /* Butun kalici kayit turleri bu sirayi kullanir: once replay araligi
+     * NVRAM'de ayrilir, sonra kayit Flash'a yazilir. Ters sirada, yazim ile
+     * senkronizasyon arasinda enerji kesilirse kayit Flash'ta kalir ama
+     * replay araligina girmezdi. Guc kesintisinde eksik kalan (ayrilmis ama
+     * yazilmamis) kayit tarama sirasinda atlanir. */
+    const iec104_evtlog_state_t previous = *s_state;
+    unsent_extend((uint16_t)log_get_next_seq(&s_log));
+    if (iec104_event_log_sync() != 0)
+    {
+        *s_state = previous;
+        return false;
+    }
+    if (!add_record(record, seq_out))
+    {
+        *s_state = previous;
+        return false;
+    }
+    return true;
+}
+
 bool iec104_event_log_add(const fault_log_t *entry, uint16_t *seq_out)
 {
     if (NULL == entry)
@@ -225,7 +251,7 @@ bool iec104_event_log_add(const fault_log_t *entry, uint16_t *seq_out)
     }
     iec104_event_record_t record = {.kind = IEC104_EVENT_FAULT};
     record.payload.fault = *entry;
-    return add_record(&record, seq_out);
+    return add_durable_record(&record, seq_out);
 }
 
 bool iec104_event_log_add_alarm(const iec104_alarm_record_t *entry,
@@ -238,7 +264,7 @@ bool iec104_event_log_add_alarm(const iec104_alarm_record_t *entry,
     }
     iec104_event_record_t record = {.kind = IEC104_EVENT_TRIP_FAILURE};
     record.payload.alarm = *entry;
-    return add_record(&record, seq_out);
+    return add_durable_record(&record, seq_out);
 }
 
 uint16_t iec104_event_log_get_unsent_count(void)
@@ -258,29 +284,6 @@ uint16_t iec104_event_log_get_unsent_count(void)
     }
 
     return count;
-}
-
-static bool add_durable_record(iec104_event_record_t *record, uint16_t *seq_out)
-{
-    if (!s_initialized)
-    {
-        return false;
-    }
-    /* Kayit yazilmadan once replay araligi kalici hale getirilir.
-     * Guc kesintisinde eksik kayit tarama sirasinda atlanir. */
-    const iec104_evtlog_state_t previous = *s_state;
-    unsent_extend((uint16_t)log_get_next_seq(&s_log));
-    if (iec104_event_log_sync() != 0)
-    {
-        *s_state = previous;
-        return false;
-    }
-    if (!add_record(record, seq_out))
-    {
-        *s_state = previous;
-        return false;
-    }
-    return true;
 }
 
 bool iec104_event_log_add_alarm_ack(const iec104_alarm_ack_record_t *entry, uint16_t *seq_out)

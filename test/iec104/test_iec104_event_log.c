@@ -557,4 +557,111 @@ void test_read_error_during_write_verification_rejects_record_and_keeps_range(vo
     TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
 }
 
+/* Ariza ve alarm kaydi da once araligi NVRAM'de ayirir: uretici ayrica senkronlamadan enerji kesilse bile kayit
+ * replay araliginda kalir. */
+void test_fault_and_alarm_records_survive_power_loss_without_caller_sync(void)
+{
+    const fault_log_t fault = {.fault_duration_ms = 77U};
+    const iec104_alarm_record_t alarm = {.feeder = 1U, .phase = 2U, .active = 1U};
+    iec104_event_record_t stored;
+    uint16_t fault_seq;
+    uint16_t alarm_seq;
+    uint16_t seq = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&fault, &fault_seq));
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_TRUE(iec104_event_log_add_alarm(&alarm, &alarm_seq));
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(alarm_seq, seq);
+    TEST_ASSERT_EQUAL_UINT8(IEC104_EVENT_TRIP_FAILURE, stored.kind);
+    iec104_event_log_mark_sent(alarm_seq);
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(fault_seq, seq);
+    TEST_ASSERT_EQUAL_UINT32(77U, stored.payload.fault.fault_duration_ms);
+}
+
+/* Aralik NVRAM'e yazilamazsa kayit Flash'a hic yazilmaz; onceki kayitlar korunur. */
+void test_fault_record_is_not_written_when_range_reservation_fails(void)
+{
+    const fault_log_t fault = {0};
+    uint16_t seq = 123U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&fault, NULL));
+    const uint32_t writes = program_calls;
+    sync_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_add(&fault, &seq));
+    TEST_ASSERT_EQUAL_UINT32(writes, program_calls);
+    TEST_ASSERT_EQUAL_UINT16(123U, seq);
+    sync_fails = false;
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+}
+
+/* Aralik ayrildiktan sonra Flash yazimi basarisiz olursa (veya o anda enerji kesilirse) hayalet kayit gonderilmez;
+ * cihaz kapanmadan yapilan yeniden deneme tek kayit olusturur. */
+void test_failed_fault_write_leaves_no_phantom_and_retry_adds_one_record(void)
+{
+    const fault_log_t fault = {.fault_duration_ms = 55U};
+    iec104_event_record_t stored;
+    uint16_t seq = 0U;
+    program_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_add(&fault, &seq));
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+    reboot_fixture();
+    TEST_ASSERT_FALSE(iec104_event_log_read_newest_unsent(&stored, &seq));
+
+    TEST_ASSERT_FALSE(iec104_event_log_add(&fault, &seq));
+    program_fails = false;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&fault, &seq));
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT32(55U, stored.payload.fault.fault_duration_ms);
+}
+
+/* Flash yazimi basarili ama dogrulama okumasi basarisizsa kayit reddedilir. Bos aralikta yeniden deneme tek kayit
+ * birakir: ilk yazim araligin disinda kalir ve gonderilmez. */
+void test_verification_failure_then_retry_on_empty_range_replays_one_record(void)
+{
+    const fault_log_t fault = {.fault_duration_ms = 66U};
+    iec104_event_record_t stored;
+    uint16_t seq = 0U;
+    read_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_add(&fault, &seq));
+    read_fails = false;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&fault, &seq));
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    iec104_event_log_mark_sent(seq);
+    TEST_ASSERT_FALSE(iec104_event_log_read_newest_unsent(&stored, &seq));
+}
+
+/* Ayni durum bekleyen kayit varken olursa ilk yazim aralikta kalir ve olay iki kez gonderilir: kayip yok, kopya
+ * var (en az bir kez teslim). */
+void test_verification_failure_then_retry_with_pending_records_never_loses_a_record(void)
+{
+    fault_log_t fault = {.fault_duration_ms = 1U};
+    iec104_event_record_t stored;
+    uint16_t seq = 0U;
+    uint32_t replayed = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&fault, &seq));
+    fault.fault_duration_ms = 2U;
+    read_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_add(&fault, &seq));
+    read_fails = false;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&fault, &seq));
+    reboot_fixture();
+    while (iec104_event_log_read_newest_unsent(&stored, &seq) && (replayed < 10U))
+    {
+        replayed++;
+        iec104_event_log_mark_sent(seq);
+    }
+    TEST_ASSERT_EQUAL_UINT32(3U, replayed);
+    TEST_ASSERT_EQUAL_UINT32(1U, stored.payload.fault.fault_duration_ms);
+}
+
 /*** end of file ***/
