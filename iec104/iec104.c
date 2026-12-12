@@ -259,6 +259,53 @@ static apdu_result_t assemble_apdu(const uint8_t *data, size_t length)
     return result;
 }
 
+/* Kutuphanenin isledigi komut tipinin kurallarini verir; tipi islemiyorsa false doner. Yeni komut tipi buraya ve
+ * handle_command() Adim 3'e eklenir. */
+static bool get_command_rule(uint8_t type_id, command_rule_t *rule)
+{
+    bool is_handled = true;
+
+    *rule = (command_rule_t){0};
+
+    switch (type_id)
+    {
+        case IEC104_ASDU_TYPE_C_SC_NA_1:
+            /* IOA'yi uygulama tanir (handle_c_sc_na_1). */
+            rule->body_len = C_SC_NA_1_BODY_LEN;
+        break;
+
+        case IEC104_ASDU_TYPE_C_IC_NA_1:
+            rule->body_len          = C_IC_NA_1_BODY_LEN;
+            rule->accepts_broadcast = true;
+            rule->needs_zero_ioa    = true;
+        break;
+
+        case IEC104_ASDU_TYPE_C_CS_NA_1:
+            rule->body_len          = C_CS_NA_1_BODY_LEN;
+            rule->accepts_broadcast = true;
+            rule->needs_zero_ioa    = true;
+        break;
+
+        case IEC104_ASDU_TYPE_C_RP_NA_1:
+            /* IOA kurali 47 ile degil, handle_c_rp_na_1 icinde olumsuz ACT_CON ile uygulanir. */
+            rule->body_len          = C_RP_NA_1_BODY_LEN;
+            rule->accepts_broadcast = true;
+        break;
+
+        case IEC104_ASDU_TYPE_C_TS_TA_1:
+            /* Govde boyu oturumdan once denetlendi (is_command_header_valid). */
+            rule->body_len       = C_TS_TA_1_BODY_LEN;
+            rule->needs_zero_ioa = true;
+        break;
+
+        default:
+            is_handled = false;
+        break;
+    }
+
+    return is_handled;
+}
+
 /*
  * I cercevesinin yapisal ASDU kosullari, oturum alim sirasini ilerletmeden once denetlenir; hatali cerceve
  * baglantiyi INVALID_FRAME ile kapatir. Komut tipinde tek nesne olmalidir. C_TS_TA_1 icin ayrica SQ=0 ve 12 bayt
@@ -266,22 +313,16 @@ static apdu_result_t assemble_apdu(const uint8_t *data, size_t length)
  */
 static bool is_command_header_valid(const iec104_asdu_header_result_t *header)
 {
+    command_rule_t rule;
+
     if (header->status != IEC104_ASDU_HEADER_OK) {
         return false;
     }
 
-    switch (header->type_id)
-    {
-        case IEC104_ASDU_TYPE_C_SC_NA_1:
-        case IEC104_ASDU_TYPE_C_DC_NA_1:
-        case IEC104_ASDU_TYPE_C_IC_NA_1:
-        case IEC104_ASDU_TYPE_C_CS_NA_1:
-        case IEC104_ASDU_TYPE_C_RP_NA_1:
-        case IEC104_ASDU_TYPE_C_TS_TA_1:
-        break;
-
-        default:
-            return true;
+    /* Tek nesne kurali kutuphanenin isledigi komutlara ve C_DC_NA_1'e uygulanir. C_DC_NA_1 islenmez (COT 44
+     * alir), ama cok nesneli gelirse diger komutlar gibi oturumdan once reddedilir. Diger tipler buradan gecer. */
+    if (!get_command_rule(header->type_id, &rule) && (header->type_id != IEC104_ASDU_TYPE_C_DC_NA_1)) {
+        return true;
     }
 
     if (header->object_count != 1U)
@@ -522,54 +563,17 @@ static void handle_c_ic_na_1(iec104_asdu_header_result_t *reply)
 
 /*
  * Oturumun kabul ettigi I cercevesindeki ASDU: ortak ret sirasi, sonra tipe gore isleyici. Yeni komut tipi
- * buradaki iki switch'e ve is_command_header_valid() icindeki tip listesine birer case ekler.
+ * get_command_rule() icine kuralini ve buradaki Adim 3'e isleyicisini ekler.
  */
 static void handle_command(const iec104_asdu_header_result_t *request, uint32_t now_ms)
 {
     iec104_asdu_header_result_t reply             = *request;
     command_rule_t              rule              = {0};
-    bool                        is_type_supported = true;
+    bool                        is_type_supported = false;
     uint8_t                     reject_cause      = NO_REJECT;
 
-    /* Adim 1: Tipin kurallari. */
-    switch (request->type_id)
-    {
-        case IEC104_ASDU_TYPE_C_SC_NA_1:
-            /* IOA'yi uygulama tanir (handle_c_sc_na_1). */
-            rule.body_len = C_SC_NA_1_BODY_LEN;
-        break;
-
-        case IEC104_ASDU_TYPE_C_IC_NA_1:
-            rule.body_len          = C_IC_NA_1_BODY_LEN;
-            rule.accepts_broadcast = true;
-            rule.needs_zero_ioa    = true;
-        break;
-
-        case IEC104_ASDU_TYPE_C_CS_NA_1:
-            rule.body_len          = C_CS_NA_1_BODY_LEN;
-            rule.accepts_broadcast = true;
-            rule.needs_zero_ioa    = true;
-        break;
-
-        case IEC104_ASDU_TYPE_C_RP_NA_1:
-            /* IOA kurali 47 ile degil, handle_c_rp_na_1 icinde olumsuz ACT_CON ile uygulanir. */
-            rule.body_len          = C_RP_NA_1_BODY_LEN;
-            rule.accepts_broadcast = true;
-        break;
-
-        case IEC104_ASDU_TYPE_C_TS_TA_1:
-            /* Govde boyu oturumdan once denetlendi (is_command_header_valid). */
-            rule.body_len       = C_TS_TA_1_BODY_LEN;
-            rule.needs_zero_ioa = true;
-        break;
-
-        default:
-            is_type_supported = false;
-        break;
-    }
-
-    /* Kutuphanenin isleyebildigi tipi urunun kullanip kullanmadigini uygulama soyler. */
-    is_type_supported = is_type_supported && iec104_is_type_supported(request->type_id);
+    /* Adim 1: Tipin kurallari. Kutuphanenin isledigi tipi urunun kullanip kullanmadigini uygulama soyler. */
+    is_type_supported = get_command_rule(request->type_id, &rule) && iec104_is_type_supported(request->type_id);
 
     /* Adim 2: Eski urunle ayni ret sirasi: tip (44), CA (46), govde boyu (44), COT (45), T veya P/N (olumsuz
      * ACT_CON), IOA (47). Kabul edilen komutun yanitinda istasyon adresi kullanilir; ret yaniti istekteki CA'yi

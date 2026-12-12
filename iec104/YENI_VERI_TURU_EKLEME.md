@@ -365,13 +365,13 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 ### C.1 Adımlar
 
 0. **Tipi ürünün destek listesine ekleyin.** `iec104_station.c` içindeki `iec104_is_type_supported()` `switch`'ine `case` eklenir. Eklenmezse kütüphane tipi işleyebilse de komut COT 44 ile reddedilir.
-1. **Yapısal başlık denetimini kontrol edin.** `is_command_header_valid()` listedeki komut tiplerinde tek nesne şartını oturum kabulünden önce uygular; ihlal bağlantıyı `INVALID_FRAME` ile kapatır. `C_DC_NA_1` bu listede zaten vardır. `C_SE_NC_1` gibi listede olmayan tip `case` olarak eklenmelidir.
-2. **Komut kuralını ekleyin** (`handle_command()` Adım 1). Gövde boyu sabiti dosya başındaki gruba eklenir: `#define C_DC_NA_1_BODY_LEN (IEC104_IOA_LEN + 1U)`. Genel adres (65535) kabul edilmeyecekse `accepts_broadcast` false kalır; tek komutta da böyledir.
+1. **Yapısal başlık denetimini kontrol edin.** `is_command_header_valid()` tek nesne şartını oturum kabulünden önce uygular; ihlal bağlantıyı `INVALID_FRAME` ile kapatır. Şart, `get_command_rule()` içinde kuralı olan tiplere kendiliğinden uygulanır; ayrı liste yoktur. `C_DC_NA_1` kuralı eklenene kadar bu işlevde adıyla geçer; kural eklenince o koşul kaldırılır.
+2. **Komut kuralını ekleyin** (`get_command_rule()`). Gövde boyu sabiti dosya başındaki gruba eklenir: `#define C_DC_NA_1_BODY_LEN (IEC104_IOA_LEN + 1U)`. Genel adres (65535) kabul edilmeyecekse `accepts_broadcast` false kalır; tek komutta da böyledir.
 
    ```c
            case IEC104_ASDU_TYPE_C_DC_NA_1:
                /* IOA'yi uygulama tanir (handle_c_dc_na_1). */
-               rule.body_len = C_DC_NA_1_BODY_LEN;
+               rule->body_len = C_DC_NA_1_BODY_LEN;
            break;
    ```
 
