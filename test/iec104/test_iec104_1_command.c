@@ -84,6 +84,7 @@ static transport_t          transport;
 static command_port_t      command_port;
 static clock_port_t        clock_port;
 static bool                 is_command_allowed;
+static uint8_t              unsupported_type_id;    /* 0: uygulama butun tipleri destekler. */
 static bool                 should_ack_replies;
 static uint32_t             now_ms;
 static uint16_t             scada_send_sequence;
@@ -152,6 +153,22 @@ static bool execute_c_sc_na_1(uint32_t ioa, bool value, int call_count)
     }
 
     return command_port.is_accepted;
+}
+
+/* Uygulamanin destekledigi komut tipleri: unsupported_type_id disindaki butun tipler. */
+static bool is_type_supported(uint8_t type_id, int call_count)
+{
+    (void)call_count;
+
+    return type_id != unsupported_type_id;
+}
+
+/* Uygulama reset istegini IOA=0 veya RESET_IOA ile kabul eder. */
+static bool is_c_rp_na_1_supported(uint32_t ioa, int call_count)
+{
+    (void)call_count;
+
+    return (ioa == 0U) || (ioa == RESET_IOA);
 }
 
 /* Uygulamanin nokta listesi: IOA=100, 200 ve 250 tek komut olarak tanimli. */
@@ -248,6 +265,7 @@ void setUp(void)
     reset_event_count   = 0U;
     close_event_count   = 0U;
     is_command_allowed  = true;
+    unsupported_type_id = 0U;
     should_ack_replies  = true;
     memset(&transport, 0, sizeof(transport));
     memset(&command_port, 0, sizeof(command_port));
@@ -263,6 +281,8 @@ void setUp(void)
     iec104_send_frame_Stub(send_frame);
     iec104_get_uptime_ms_Stub(get_time_ms);
     iec104_execute_c_sc_na_1_Stub(execute_c_sc_na_1);
+    iec104_is_type_supported_Stub(is_type_supported);
+    iec104_is_c_rp_na_1_supported_Stub(is_c_rp_na_1_supported);
     iec104_is_c_sc_na_1_supported_Stub(is_c_sc_na_1_supported);
     iec104_set_clock_Stub(set_clock);
     iec104_get_interrogation_data_Stub(get_interrogation_data);
@@ -313,8 +333,7 @@ static void start(uint16_t k, bool is_sbo_active)
         .t2_ms             = 500U,
         .t3_ms             = 0U,
         .is_sbo_active     = is_sbo_active,
-        .select_timeout_ms = SELECT_TIMEOUT_MS,
-        .reset_ioa         = RESET_IOA
+        .select_timeout_ms = SELECT_TIMEOUT_MS
     };
 
     scada_send_sequence = 0U;
@@ -1137,8 +1156,32 @@ void test_reset_general_request_is_confirmed(void)
 }
 
 /**
- * @brief Reset IOA'si 0 veya yapilandirilmis IOA olmalidir; baska IOA olumsuz ACT_CON alir.
- * On kosul: reset_ioa yapilandirildi.
+ * @brief Uygulamanin desteklemedigi komut tipi bilinmeyen tip olarak reddedilir.
+ * On kosul: Uygulama portu C_SC_NA_1 icin false, diger tipler icin true doner.
+ * Yontem:   Tanimli IOA'ya gecerli bir tek komut, sonra bir reset komutu gonder.
+ * Beklenen: Tek komut COT=44 ve P/N=1 alir, IOA ve execute portu cagrilmaz. Reset islenir.
+ * Kaynak:   iec104_port.h: iec104_is_type_supported() false ise komut COT=44 ile reddedilir.
+ */
+void test_type_not_supported_by_application_is_rejected_as_unknown_type(void)
+{
+    uint8_t asdu[COMMAND_ASDU_LEN];
+
+    start(12U, false);
+    unsupported_type_id = 45U;
+    make_single_command(asdu, FIRST_IOA, SCO_EXECUTE_ON);
+    receive_asdu(asdu, sizeof(asdu));
+
+    assert_reply(0U, asdu, sizeof(asdu), 0x40U | 44U);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.supported_call_count);
+    TEST_ASSERT_EQUAL_UINT32(0U, command_port.call_count);
+
+    receive_asdu(reset_request, sizeof(reset_request));
+    TEST_ASSERT_EQUAL_UINT32(1U, reset_event_count);
+}
+
+/**
+ * @brief Reset istegini uygulama kabul eder; kabul etmedigi IOA olumsuz ACT_CON alir.
+ * On kosul: Uygulama portu IOA=0 ve RESET_IOA icin true doner.
  * Yontem:   IOA=RESET_IOA, sonra IOA=1 ile gonder.
  * Beklenen: Ilki RESET_REQUEST; ikincisi REPLIED ve olumsuz ACT_CON (47 degil).
  * Kaynak:   Eski iec104.c: ioa_modem_reset kabul edilir, gecersiz IOA icin P/N=1.
@@ -1792,8 +1835,8 @@ void test_t1_expiring_within_turn_lets_reply_complete(void)
 /**
  * @brief Gecersiz komut ayarlari reddedilir ve basarisiz init sonrasinda baglanti acilmaz.
  * On kosul: Gecerli oturum ayarlari.
- * Yontem:   CA=0, CA=65535, SBO acik ve sure 0, reset IOA'si 24 biti asan ayarlari ver; sonra komut gonder.
- * Beklenen: Hepsi false; SBO kapaliyken sure 0 ve en buyuk reset IOA'si kabul edilir; basarisiz init sonrasi
+ * Yontem:   CA=0, CA=65535, SBO acik ve sure 0 ayarlarini ver; sonra komut gonder.
+ * Beklenen: Hepsi false; SBO kapaliyken sure 0 kabul edilir; basarisiz init sonrasi
  *           iec104_open() false doner, komut islenmez ve yanit gitmez.
  * Kaynak:   iec104_init_1() ayar denetimi.
  */
@@ -1815,11 +1858,6 @@ void test_init_rejects_invalid_config(void)
     config.is_sbo_active = true;
     TEST_ASSERT_FALSE(iec104_init_1(&config));
     config.is_sbo_active = false;
-
-    config.reset_ioa = IEC104_IOA_MAX + 1U;
-    TEST_ASSERT_FALSE(iec104_init_1(&config));
-    config.reset_ioa = IEC104_IOA_MAX;
-    TEST_ASSERT_TRUE(iec104_init_1(&config));
 
     TEST_ASSERT_FALSE(iec104_init_1(NULL));
     TEST_ASSERT_FALSE(iec104_open());

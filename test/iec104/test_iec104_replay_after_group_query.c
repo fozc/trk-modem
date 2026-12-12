@@ -225,6 +225,8 @@ void setUp(void)
     static iec104_local_io_config_t local_io = IEC104_LOCAL_IO_DEFAULTS;
     nvram_get_ioa_io_IgnoreAndReturn(&local_io);
     power_board_get_snapshot_IgnoreAndReturn(false);
+    /* Replay, DIN kaydindan sonra anlik giris durumlarini da gonderir (iec104_send_din_states()). */
+    digital_input_get_all_IgnoreAndReturn(0U);
     config_apply_pending = false;
     reset_fixture();
     now               = 0U;

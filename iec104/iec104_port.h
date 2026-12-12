@@ -18,6 +18,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/*
+ * Zorunlu portlar: iec104_send_frame() ve iec104_get_uptime_ms(). Varsayilanlari yoktur; uygulama saglamazsa
+ * baglama (link) hatasi olusur.
+ *
+ * Istege bagli portlar: digerlerinin hepsi. iec104_port.c bunlar icin zayif (weak) varsayilan tanim verir; varsayilan
+ * hicbir komut tipini, IOA'yi ve sorguyu desteklemez, saati ayarlamaz, veri uretmez. Uygulama ayni adla kendi
+ * islevini yazdiginda varsayilanin yerini alir. Zayif tanim yalniz ELF hedefinde etkindir; baska nesne biciminde
+ * iec104_port.c, portlarini kendisi yazan uygulamayla birlikte derlenmez.
+ */
+
 /**
  * @brief Butun bir APDU'yu tasimaya sunar. Bu islevi uygulamanin portu saglar.
  * @param[in] frame Gonderilecek APDU'nun ilk bayti. Adres cagri boyunca gecerlidir.
@@ -34,6 +44,19 @@ bool iec104_send_frame(const uint8_t *frame, size_t frame_len);
  *       Islevi uygulamanin portu saglar. RTC ayarlari sayaci etkilemez.
  */
 uint32_t iec104_get_uptime_ms(void);
+
+/**
+ * @brief Kontrol yonundeki bir komut tipinin bu urunde desteklenip desteklenmedigini bildirir.
+ * @param[in] type_id Komutun tip numarasi (IEC104_ASDU_TYPE_C_SC_NA_1, _C_IC_NA_1, _C_CS_NA_1, _C_RP_NA_1,
+ *                    _C_TS_TA_1).
+ * @return true tip islenir. false ise komut bilinmeyen tip (COT=44) ile reddedilir.
+ * @note Yalniz kutuphanenin isleyebildigi tipler sorulur; kutuphanenin tanimadigi tip sorulmadan COT=44 alir.
+ *       Tipin protokol kurallari (govde boyu, CA, COT, IOA, SBO, yanit) kutuphanededir; uygulama yalniz urunun
+ *       o tipi kullanip kullanmadigini soyler.
+ * @note Varsayilan: hicbir tip desteklenmez.
+ * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
+ */
+bool iec104_is_type_supported(uint8_t type_id);
 
 /**
  * @brief C_SC_NA_1 (tek komut): IOA'nin bu istasyonda tanimli ve su an izinli olup olmadigini sorar.
@@ -77,6 +100,18 @@ iec104_cp56time2a_t iec104_get_clock(void);
  * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
  */
 bool iec104_set_clock(const iec104_cp56time2a_t *time);
+
+/**
+ * @brief C_RP_NA_1 (reset process): bu IOA ile gelen genel reset isteginin kabul edilip edilmeyecegini sorar.
+ * @param[in] ioa Komuttaki bilgi nesnesi adresi (0 dahil).
+ * @return true istek kabul edilir, olumlu ACT_CON gider. false ise olumsuz ACT_CON gider (COT=47 degil).
+ * @note Bu islev reseti uygulamaz. Olumlu ACT_CON gonderildikten sonra IEC104_PORT_EVENT_RESET_CONFIRMED
+ *       olayi gelir; fiziksel reset o olayda uygulanir. Genel reset disindaki QRP degerleri bu isleve sorulmadan
+ *       reddedilir.
+ * @note Varsayilan: hicbir reset istegi kabul edilmez.
+ * @pre Islev beklemeden doner. Cagri icinden ayni IEC 104 oturumuna girilmez.
+ */
+bool iec104_is_c_rp_na_1_supported(uint32_t ioa);
 
 /**
  * @brief Istasyon veya grup sorgusunun bu urunde desteklenip desteklenmedigini bildirir. Bu islevi uygulamanin

@@ -140,6 +140,7 @@ void setUp(void)
 {
     iec104_send_frame_Stub(send_frame);
     iec104_get_uptime_ms_Stub(get_uptime_ms);
+    iec104_is_type_supported_IgnoreAndReturn(true);
     iec104_is_c_sc_na_1_supported_Stub(is_c_sc_na_1_supported);
     iec104_execute_c_sc_na_1_Stub(execute_c_sc_na_1);
     iec104_is_interrogation_supported_Stub(is_interrogation_supported);

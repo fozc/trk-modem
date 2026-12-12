@@ -177,6 +177,7 @@ void setUp(void)
     iec104_send_frame_Stub(send_frame);
     iec104_get_uptime_ms_Stub(get_uptime_ms);
     iec104_handle_event_Stub(handle_event);
+    iec104_is_type_supported_IgnoreAndReturn(true);
     iec104_is_interrogation_supported_Stub(is_interrogation_supported);
     iec104_get_interrogation_data_Stub(get_interrogation_data);
 }

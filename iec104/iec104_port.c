@@ -5,36 +5,39 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Tasima, zaman ve tek komut portunun uygulamaya uyarlanacak baslangic islevleri. Sablon dosyadir; firmware
- * derlemesinde yer almaz, portlari iec104_station gercekler.
+ * Istege bagli portlarin zayif (weak) varsayilan tanimlari. Varsayilan uygulama hicbir komut tipini, IOA'yi ve
+ * sorguyu desteklemez, saati ayarlamaz, veri uretmez. Uygulama ayni adla kendi islevini yazdiginda onun tanimi
+ * kullanilir. Zorunlu portlarin (iec104_send_frame, iec104_get_uptime_ms) varsayilani yoktur.
  */
 
 #include "iec104_port.h"
 
-bool iec104_send_frame(const uint8_t *frame, size_t frame_len)
+/*
+ * Baglayici, ayni adla guclu tanim varsa onu secer. Zayif tanim ELF hedefinde (firmware) kullanilir. Windows host
+ * derleyicisi (PE/COFF) ayri nesne dosyasindaki zayif tanimi baglamadigi icin host testinde tanimlar normaldir;
+ * bu dosya orada yalniz varsayilanlari sinayan testle birlikte derlenir.
+ */
+#if defined(__ELF__)
+#   define IEC104_PORT_DEFAULT    __attribute__((weak))
+#else
+#   define IEC104_PORT_DEFAULT
+#endif
+
+IEC104_PORT_DEFAULT bool iec104_is_type_supported(uint8_t type_id)
 {
-    (void)frame;
-    (void)frame_len;
+    (void)type_id;
 
     return false;
 }
 
-/* Bu govde port edilirken monoton milisaniye sayacina baglanir. */
-uint32_t iec104_get_uptime_ms(void)
-{
-    return 0U;
-}
-
-/* Bu govde port edilirken uygulamanin tek komut IOA listesine ve cakisma denetimine baglanir. */
-bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
+IEC104_PORT_DEFAULT bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
 {
     (void)ioa;
 
     return false;
 }
 
-/* Bu govde port edilirken IOA'ya gore role, dijital cikis veya diger islemlere baglanir. */
-bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value)
+IEC104_PORT_DEFAULT bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value)
 {
     (void)ioa;
     (void)value;
@@ -42,33 +45,36 @@ bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value)
     return false;
 }
 
-/* Bu govde port edilirken urunun RTC okumasina (cp56time2a_now ile ayni kaynak) baglanir. */
-iec104_cp56time2a_t iec104_get_clock(void)
+IEC104_PORT_DEFAULT iec104_cp56time2a_t iec104_get_clock(void)
 {
     iec104_cp56time2a_t time = { .status = IEC104_CP56TIME2A_SOURCE_INVALID };
 
     return time;
 }
 
-/* Bu govde port edilirken urunun RTC esitleme islevine (rtc_sync_with_source) baglanir. */
-bool iec104_set_clock(const iec104_cp56time2a_t *time)
+IEC104_PORT_DEFAULT bool iec104_set_clock(const iec104_cp56time2a_t *time)
 {
     (void)time;
 
     return false;
 }
 
-/* Bu govde port edilirken urunun destekledigi sorgu gruplarina baglanir. Sablon hicbir grubu desteklemez. */
-bool iec104_is_interrogation_supported(uint8_t qoi)
+IEC104_PORT_DEFAULT bool iec104_is_c_rp_na_1_supported(uint32_t ioa)
+{
+    (void)ioa;
+
+    return false;
+}
+
+IEC104_PORT_DEFAULT bool iec104_is_interrogation_supported(uint8_t qoi)
 {
     (void)qoi;
 
     return false;
 }
 
-/* Bu govde port edilirken urunun destekledigi gruplarin veri kumelerine baglanir. Sablon veri gondermez. */
-iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
-                                                                 iec104_interrogation_data_t *data)
+IEC104_PORT_DEFAULT iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, size_t data_index,
+                                                                                     iec104_interrogation_data_t *data)
 {
     (void)qoi;
     (void)data_index;
@@ -77,11 +83,9 @@ iec104_interrogation_data_status_t iec104_get_interrogation_data(uint8_t qoi, si
     return IEC104_INTERROGATION_DATA_END;
 }
 
-/* Bu govde port edilirken urunun baglanti olaylarina (soket kapatma, reset, replay sayaci) baglanir. */
-void iec104_handle_event(iec104_port_event_t event)
+IEC104_PORT_DEFAULT void iec104_handle_event(iec104_port_event_t event)
 {
     (void)event;
 }
 
 /*** end of file ***/
-

@@ -31,16 +31,16 @@ Yeni tip, yeni bir veri ailesiyle birlikte geliyorsa önce B, sonra A uygulanır
 | `iec104/iec104_1.c` | Alım, komut denetimi ve işleyicileri, sorgu (`run_interrogation()`), tip başına gönderim işlevleri (`send_m_sp_na_1()` vb.) | B, C |
 | `iec104/iec104_1.h` | Uygulamaya açık kütüphane arayüzü; genel gönderim işlevleri (`iec104_send_m_sp_na_1()` vb.) | B (gerekirse), C (gerekirse) |
 | `iec104/iec104_port.h` | Uygulamanın gerçeklediği portlar: taşıma, saat, komut, sorgu verisi, olaylar | B (tip listesi yorumu), C |
-| `iec104/iec104_port.c` | Port şablonu. Firmware'de derlenmez (`.cproject` dışlar); yalnız `test_iec104_port.c` ile sınanır | C |
+| `iec104/iec104_port.c` | İsteğe bağlı portların zayıf (weak) varsayılanları. Firmware'de derlenir; istasyon modülünün aynı adlı işlevi varsayılanın yerini alır. `test_iec104_port.c` ile sınanır | C |
 | `iec104_station/iec104_station.c` | Ürün tarafı: veri kümelerini doldurur, portları gerçekler, periyodik ve kendiliğinden gönderim yapar, kalıcı kayıtları teslim eder | A, B (gerekirse), C, D |
-| `Application/libiec104/iec104.h` | Eski API: `iec104_io_t` callback'leri ve ürünün çağırdığı adlar | A, C (yeni callback gerekirse) |
-| `Application/iec104_process.c` | `iec104_io_t` callback'lerini ürün servislerine bağlar | A, C (yeni callback gerekirse) |
+| `Application/libiec104/iec104.h` | Eski API: ürünün çağırdığı adlar. `iec104_io_t` içinden yalnız `send` ve `on_event` kullanılır | Genellikle değişmez |
+| `Application/iec104_process.c` | Süreç, TX tamponu ve ayar uygulama. Ürün verisi okumaz | Genellikle değişmez |
 | `Application/types.h` | IOA ayarları: hat başına `iec104_line_config_t`, istasyon `iec104_config_t`, yerel IO `iec104_local_io_config_t`; hepsi `nvram_t` içindedir | A (yeni IOA alanı gerekirse) |
 | `Application/web-server/json_config.c` | Web'den gelen IOA ayarlarının okunması ve `validate_iec_addresses()` çakışma denetimi | A (yeni IOA alanı gerekirse) |
 | `Application/libiec104/iec104_event_log.h/.c` | Kalıcı olay günlüğü kaydı (`iec104_event_record_t`) ve kayıt ekleme işlevleri | D |
 | `Application/iec104_replay.c` | Replay süreci ve kayıt üreten `iec104_report_*()` işlevleri | D |
 
-Derleme ve test yolları ek iş gerektirmez. `.cproject` Debug ve Release için `iec104/` ve `iec104_station/` dizinlerini kaynak yolu olarak kapsar (`iec104_port.c` dışlanmıştır). `test/project.yml` `../iec104` ve `../iec104_station` dizinlerini kaynak ve include yolu olarak kapsar. Bu dizinlere eklenen yeni `.c` dosyası iki tarafta da otomatik görülür.
+Derleme ve test yolları ek iş gerektirmez. `.cproject` Debug ve Release için `iec104/` ve `iec104_station/` dizinlerini kaynak yolu olarak kapsar (`iec104_port.c` dahil). `test/project.yml` `../iec104` ve `../iec104_station` dizinlerini kaynak ve include yolu olarak kapsar. Bu dizinlere eklenen yeni `.c` dosyası iki tarafta da otomatik görülür.
 
 ## 3. Ortak kurallar
 
@@ -72,7 +72,7 @@ Derleme ve test yolları ek iş gerektirmez. `.cproject` Debug ve Release için 
 
    Var olan alan yetmiyorsa yeni alan bu yapılara eklenir. Üç yapı da `nvram_t` içindedir; kural 3.2 uygulanır. Web tarafında alanın okunması ve `validate_iec_addresses()` içindeki çakışma listesine eklenmesi gerekir.
 2. **IOA çakışma denetimine ekleyin.** `is_ioa_used()` istasyon modülünün kullandığı bütün IOA'ları bilir; röle/DIN çakışması (`is_relay_or_din_ioa_used()`) ve alarm onayı aralığı (`iec104_alarm_ack_range_available()`) bu işlevi kullanır. İstasyon başına IOA işlevin başındaki eşitlik denetimine, hat başına IOA `points[]` dizisine eklenir. Ardışık blok kaplayan IOA (arıza kayıtları gibi) `ioa_in_range()` ile denetlenir.
-3. **Veriyi okuyacak callback'i belirleyin.** Ürün verisi `iec104_io_t` callback'lerinden okunur (`Application/libiec104/iec104.h`; bağlantı `Application/iec104_process.c` içinde). Yeni callback eski API değişikliğidir (kural 3.1). Callback yoksa veya alanı doldurmazsa nokta geçersiz kaliteyle (IV=1) gönderilir; yeni aile de `fill_states()` içindeki `{ .invalid = 1U }` başlangıcını izlemelidir.
+3. **Veriyi okuyacak servisi belirleyin.** İstasyon modülü ürün verisini servislerden doğrudan okur: hat verisi `rf_get_phase_data()`, batarya `power_board_get_snapshot()`, dijital girişler `digital_input_get_all()`. Yeni nokta da ilgili servisin mevcut işlevinden okunur; donanıma servis sınırından erişilir. Veri yoksa nokta geçersiz kaliteyle (IV=1) gönderilir; yeni aile de `read_state()` içindeki `IEC104_QDS_INVALID` başlangıcını ve ailenin kendi kalite kuralını izlemelidir.
 4. **Veri kümesini ekleyin.**
    - Hat başına durum ailesi: `data_set_t` enum'una yeni değer, `get_state_ioas()` ve `fill_states()` içindeki `switch`'lere birer `case`. `fill_states()` zaman etiketli ve etiketsiz nesneyi `is_timed` ile seçer.
    - Hat başına ölçüm ailesi: `fill_currents()` örneği izlenerek yeni bir `fill_<aile>()` yazılır.
@@ -96,7 +96,7 @@ Derleme ve test yolları ek iş gerektirmez. `.cproject` Debug ve Release için 
 `test/iec104/test_iec104_station.c` gerçek kütüphaneyle (`iec104_1.c`, oturum, kodlayıcı) ve sahte platformla (`iec104_platform_fake.c`) çalışır; doğrulama hattaki çerçeveler üzerinden yapılır.
 
 - Sorgu: ilgili QOI ile sorgu gönderilir; yeni kümenin doğru sırada, doğru tip, COT, nesne sayısı ve ilk IOA ile gittiği denetlenir (`test_station_interrogation_sends_all_data_sets_untimed` örneği). Kümeye girmemesi gereken QOI ayrıca denetlenir.
-- Eksik veri: callback yokken nokta IV=1 ile mi gidiyor, yoksa küme boş mu dönüyor; hangisi seçildiyse o denetlenir (`test_missing_callback_and_bad_time_are_sent_as_invalid` örneği).
+- Eksik veri: servis veri vermediğinde nokta IV=1 ile mi gidiyor, yoksa küme boş mu dönüyor; hangisi seçildiyse o denetlenir.
 - Çakışma: yeni IOA bir röle veya DIN IOA'sıyla aynıyken iki rölenin de reddedildiği denetlenir (`test_relay_used_as_line_point_rejects_both_relays` örneği).
 - Periyodik yayın: aralık dolunca yeni ailenin sırasıyla gittiği ve pencere dolunca kaldığı nesneden sürdüğü denetlenir (`test_periodic_update_resumes_after_tx_reject` örneği).
 - Sınır: en fazla nesneli kümede tamponun taşmadığı ve kümenin birden çok ASDU'ya bölündüğü denetlenir.
@@ -363,6 +363,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 
 ### C.1 Adımlar
 
+0. **Tipi ürünün destek listesine ekleyin.** `iec104_station.c` içindeki `iec104_is_type_supported()` `switch`'ine `case` eklenir. Eklenmezse kütüphane tipi işleyebilse de komut COT 44 ile reddedilir.
 1. **Yapısal başlık denetimini kontrol edin.** `is_command_header_valid()` listedeki komut tiplerinde tek nesne şartını oturum kabulünden önce uygular; ihlal bağlantıyı `INVALID_FRAME` ile kapatır. `C_DC_NA_1` bu listede zaten vardır. `C_SE_NC_1` gibi listede olmayan tip `case` olarak eklenmelidir.
 2. **Komut kuralını ekleyin** (`handle_command()` Adım 1). Gövde boyu sabiti dosya başındaki gruba eklenir: `#define C_DC_NA_1_BODY_LEN (IEC104_IOA_LEN + 1U)`. Genel adres (65535) kabul edilmeyecekse `accepts_broadcast` false kalır; tek komutta da böyledir.
 
@@ -441,7 +442,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
            break;
    ```
 
-   `handle_command()` üstündeki yorum "iki switch" der; yeni tip için `is_command_header_valid()` de denetlenmelidir (adım 1). İşlev 150 satır sınırına yaklaşırsa kural tablosu ayrı bir `static` işleve alınır.
+   Yeni tip için `is_command_header_valid()` de denetlenmelidir (adım 1). İşlev 150 satır sınırına yaklaşırsa kural tablosu ayrı bir `static` işleve alınır.
 5. **Yanıtı doğru seçin.** Yanıt her zaman `send_reply()` ile yanıt yuvasından gider; yuva doluyken gelen yeni I çerçevesi bağlantıyı `REPLY_OVERLOAD` ile kapatır.
    - Kabul: `COT 7` (ACT_CON), P/N=0.
    - Uygulama veya niteleyici reddi: `COT 7`, P/N=1.
@@ -455,7 +456,7 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
    ```
 
    Port sözleşmesi değişikliğidir (kural 3.1).
-7. **Şablonu güncelleyin** (`iec104/iec104_port.c`). Şablon firmware'de derlenmez; yeni işlevler `false` döndüren gövdeyle ve port edilirken neye bağlanacağını anlatan tek satırlık yorumla eklenir.
+7. **Varsayılanı ekleyin** (`iec104/iec104_port.c`). Yeni port işlevi `IEC104_PORT_DEFAULT` ile, `false` döndüren gövdeyle ve port edilirken neye bağlanacağını anlatan tek satırlık yorumla eklenir.
 8. **İstasyonda gerçekleyin** (`iec104_station.c`, "iec104_port.h gerceklemesi" bölümü). `iec104_is_c_sc_na_1_supported()` örneği izlenir: IOA 0 kullanılmıyor sayılır, IOA yerel ayarda tanımlı olmalıdır, `is_relay_or_din_ioa_used()` benzeri çakışma denetimi yapılır, uygulama callback'i (`iec104_io_t`) yoksa `false` döner. Yeni callback eski API değişikliğidir. Komutun IOA'sı Senaryo A adım 1-2 ile ayar yapısına ve `is_ioa_used()` listesine eklenir.
 9. **Akış haritalarını ve belgeleri güncelleyin.** `iec104_1.c` akış haritasındaki `handle_command()` altına yeni işleyici, `iec104_station.c` akış haritasındaki port listesine yeni port eklenir. Tasarım belgesine komut için bölüm 3.5 veya 3.7 benzeri bir alt bölüm eklenir (kural 3.9).
 
@@ -472,8 +473,8 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 - `test/iec104/test_iec104_1_command.c`: `setUp` içindeki port `_Stub` listesine yeni port işlevleri eklenir; eklenmezse CMock beklenmeyen çağrıda testi düşürür. Kabul (ACT_CON ve ACT_TERM), uygulama reddi (olumsuz ACT_CON, ACT_TERM yok), tanımsız IOA (COT 47, port execute çağrılmaz), DCS 0 ve 3, desteklenmeyen QU, SBO açıkken select/execute eşleşmesi ve süre dolumu denetlenir (`test_select_then_execute_runs_command_once_when_sbo_on`, `test_unsupported_qualifier_and_reserved_bit_are_rejected` örnekleri).
 - Aynı dosyada ret sırası: tip, CA, gövde boyu, COT, T/P/N ve IOA hatalarından birden fazlası aynı anda varken ilk kuralın COT'u döner (`test_clock_sync_reject_order`, `test_reset_reject_order` örnekleri).
 - Çok nesneli istek: bağlantı `INVALID_FRAME` ile kapanır (adım 1 uygulandıysa).
-- `test/iec104/test_iec104_port.c`: Şablonun yeni işlevleri reddettiği denetlenir (`test_unimplemented_single_command_port_rejects_commands` örneği).
-- `test/iec104/test_iec104_station.c`: Gerçek port gerçeklemesiyle tanımsız IOA, IOA 0 ve IOA çakışmasında komutun reddedildiği, geçerli IOA'da callback'in doğru kanal ve değerle çağrıldığı denetlenir (`test_relay_overlap_rejects_both_relays`, `test_unconfigured_relay_is_not_driven_by_ioa_zero` örnekleri).
+- `test/iec104/test_iec104_port.c`: Varsayılanın yeni işlevleri reddettiği denetlenir (`test_unimplemented_single_command_port_rejects_commands` örneği).
+- `test/iec104/test_iec104_station.c`: Gerçek port gerçeklemesiyle tanımsız IOA, IOA 0 ve IOA çakışmasında komutun reddedildiği, geçerli IOA'da servisin (`relay_set()`) doğru kanal ve değerle çağrıldığı denetlenir (`test_relay_overlap_rejects_both_relays`, `test_unconfigured_relay_is_not_driven_by_ioa_zero` örnekleri).
 
 ### C.4 Kontrol listesi
 
@@ -481,7 +482,8 @@ Gerçek örnek `M_ME_NC_1` kodlayıcısıdır: `3c240d2` kodlayıcıyı, nesne t
 - [ ] Gövde boyu sabiti dosya başındaki grupta.
 - [ ] ACT_TERM, SBO ve genel adres davranışı için onay alındı.
 - [ ] Select kaydının tip veya değer ayrımı gerekip gerekmediği değerlendirildi.
-- [ ] Port bildirimi, şablon gövdesi ve istasyon gerçeklemesi eklendi; `setUp` stub'ları güncel.
+- [ ] Tip `iec104_is_type_supported()` listesinde.
+- [ ] Port bildirimi, zayıf varsayılan ve istasyon gerçeklemesi eklendi; `setUp` stub'ları güncel.
 - [ ] Akış haritaları ve tasarım belgesi güncellendi.
 
 ### C.5 Sık hatalar

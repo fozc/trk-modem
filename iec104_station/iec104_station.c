@@ -6,8 +6,9 @@
  *              fatihozcan@gmail.com
  *
  * Kontrollu istasyonun (RTU) urun tarafi: eski libiec104 API'sini yeni iec104 kutuphanesine baglar ve kutuphane
- * portlarini urun servisleriyle (io callback'leri, RTC, tick, IOA haritasi) gercekler. Protokol akisi
- * kutuphanededir (iec104_1.c).
+ * portlarini urun servisleriyle (RF, guc karti, role, dijital giris, RTC, tick, IOA haritasi) gercekler. Urun
+ * verisi servislerden dogrudan okunur; eski iec104_io_t yapisindan yalniz send ve on_event kullanilir. Protokol
+ * akisi kutuphanededir (iec104_1.c).
  *
  * Akis haritasi (urun sureci bu uc girisi cagirir):
  *
@@ -30,8 +31,10 @@
  *
  *   iec104_send_frame()                 Hazir APDU GSM'e yazilir.
  *   iec104_handle_event()               Aktarim basladi, reset onaylandi, oturum kapandi.
+ *   iec104_is_type_supported()          Urunun destekledigi komut tipleri (tek switch).
  *   iec104_is_c_sc_na_1_supported()     Komut IOA'si bir roleye ait mi?
- *   iec104_execute_c_sc_na_1()          Role surulur.
+ *   iec104_is_c_rp_na_1_supported()     Reset istegi bu IOA ile kabul edilir mi?
+ *   iec104_execute_c_sc_na_1()          Role surulur: relay_set().
  *   iec104_get_clock(), _set_clock()    RTC.
  *   iec104_get_interrogation_data()     Sorgunun siradaki veri kumesi. QOI 20, 21, 22: fill_currents(),
  *                                       fill_states(), fill_din_states(), read_battery_point(). QOI 23, 24:
@@ -52,6 +55,10 @@
 #include "console_logger_config.h"
 
 #include "bsp.h"
+#include "digital_input.h"
+#include "power_board_scp.h"
+#include "relay.h"
+#include "rf.h"
 #include "rtc.h"
 
 #include <string.h>
@@ -61,7 +68,15 @@
 
 /* Batarya uyarisi SIQ'su: bit 0 deger (SPI), bitler 4-7 kalite (BL, SB, NT, IV). Bitler 1-3 ayrilmistir. */
 #define SIQ_VALUE_BIT        0x01U
-#define SIQ_QUALITY_MASK     0xF0U
+
+/* RF canli verisindeki durum bitleri (rf_scp_live_t.flags). */
+#define RF_FLAG_ENERGY       UINT8_C(0x01)
+#define RF_FLAG_LOAD         UINT8_C(0x02)
+
+/* Batarya uyarisini olusturan guc karti alarm bitleri. Modbus 50000 ile ayni kume; diger guc alarmlari haric. */
+#define BATTERY_ALARM_MASK   ((UINT32_C(1) << 0U) | (UINT32_C(1) << 2U) | (UINT32_C(1) << 3U) |  \
+                              (UINT32_C(1) << 4U) | (UINT32_C(1) << 5U) | (UINT32_C(1) << 7U) |  \
+                              (UINT32_C(1) << 8U) | (UINT32_C(1) << 18U) | (UINT32_C(1) << 20U))
 
 #define MS_PER_SECOND        1000U
 
@@ -162,7 +177,8 @@ typedef union
  */
 typedef struct
 {
-    iec104_io_t                 io;
+    int                       (*send)(const uint8_t *data, uint16_t length);   /* Eski io.send: 0 basari. */
+    void                      (*on_event)(iec104_event_t evt);
     iec104_config_t             config;
     iec104_local_io_config_t    local_io;
     uint8_t                     rx_buffer[RX_BUFFER_SIZE];
@@ -185,8 +201,8 @@ static station_t station;
 
 static void notify_event(iec104_event_t event)
 {
-    if (station.io.on_event != NULL) {
-        station.io.on_event(event);
+    if (station.on_event != NULL) {
+        station.on_event(event);
     }
 }
 
@@ -272,8 +288,7 @@ static iec104_config_1_t make_library_config(const iec104_config_t *config)
         .t2_ms              = (uint32_t)config->t2_max * MS_PER_SECOND,
         .t3_ms              = (uint32_t)config->t3_max * MS_PER_SECOND,
         .is_sbo_active      = (config->is_sbo_active != 0U),
-        .select_timeout_ms  = select_timeout_s * MS_PER_SECOND,
-        .reset_ioa          = iec104_ioa_3byte_to_uint32(config->ioa_modem_reset)
+        .select_timeout_ms  = select_timeout_s * MS_PER_SECOND
     };
 }
 
@@ -301,7 +316,9 @@ static void apply_config(void)
 
 void iec104_init(const iec104_io_t *io_cfg, const iec104_config_t *iec104_config)
 {
-    station.io       = (io_cfg != NULL) ? *io_cfg : (iec104_io_t){0};
+    /* Eski yapidan yalniz tasima ve olay islevleri kullanilir; urun verisi servislerden dogrudan okunur. */
+    station.send     = (io_cfg != NULL) ? io_cfg->send : NULL;
+    station.on_event = (io_cfg != NULL) ? io_cfg->on_event : NULL;
     station.local_io = (iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS;
     station.config   = (iec104_config_t){
         .t1_max              = DEFAULT_T1_SECONDS,
@@ -384,38 +401,28 @@ void iec104_data_received(const uint8_t *data, uint16_t length)
     station.rx_buffer_len += length;
 }
 
-/* Eski SIQ bit alanini hattaki bayta cevirir; ayrilmis bitler 1-3 temizlenir. */
-static uint8_t siq_to_byte(const siq_t *siq)
-{
-    uint8_t siq_byte = 0U;
-
-    (void)memcpy(&siq_byte, siq, sizeof(siq_byte));
-
-    return (uint8_t)(siq_byte & (SIQ_VALUE_BIT | SIQ_QUALITY_MASK));
-}
-
 /*
- * Batarya uyarisi noktasini okur. Callback veya IOA tanimli degilse false doner. Callback alani doldurmazsa
- * SCADA'ya gecersiz (IV=1) gider.
+ * Batarya uyarisi noktasini guc karti ozetinden okur. IOA tanimli degilse false doner. Ozet yoksa veya alarm alani
+ * gecerli degilse nokta SCADA'ya gecersiz (IV=1) gider.
  */
 static bool read_battery_point(iec104_m_sp_na_1_t *point)
 {
     const uint32_t ioa = iec104_ioa_3byte_to_uint32(station.config.ioa_aku_uyarisi);
 
-    if ((station.io.get_battery_warning == NULL) || (ioa == 0U)) {
+    if (ioa == 0U) {
         return false;
     }
 
-    siq_t siq = { .invalid = 1U };
-    (void)station.io.get_battery_warning(&siq);
+    power_board_snapshot_t power = {0};
 
-    const uint8_t siq_byte = siq_to_byte(&siq);
+    *point = (iec104_m_sp_na_1_t){ .ioa = ioa, .quality = IEC104_QDS_INVALID };
 
-    *point = (iec104_m_sp_na_1_t){
-        .ioa     = ioa,
-        .value   = (siq_byte & SIQ_VALUE_BIT) != 0U,
-        .quality = (uint8_t)(siq_byte & SIQ_QUALITY_MASK)
-    };
+    if (power_board_get_snapshot(bsp_get_tick(), &power) && power.has_summary &&
+        ((power.valid_fields & POWER_VALID_ALARMS) != 0U))
+    {
+        point->value   = (power.active_alarms & BATTERY_ALARM_MASK) != 0U;
+        point->quality = 0U;
+    }
 
     return true;
 }
@@ -532,18 +539,6 @@ static bool is_relay_or_din_ioa_used(void)
     return false;
 }
 
-/* Eski QDS bit alanini hattaki bayta cevirir; ayrilmis bitler 1-3 temizlenir. */
-static uint8_t qds_to_byte(const qds_t *quality)
-{
-    uint8_t qds_byte = 0U;
-
-    _Static_assert(sizeof(*quality) == sizeof(qds_byte), "qds_t teldeki tek bayt olmali");
-    (void)memcpy(&qds_byte, quality, sizeof(qds_byte));
-
-    return (uint8_t)(qds_byte & (IEC104_QDS_OVERFLOW | IEC104_QDS_BLOCKED | IEC104_QDS_SUBSTITUTED |
-                                 IEC104_QDS_NOT_TOPICAL | IEC104_QDS_INVALID));
-}
-
 /*
  * Eski zaman etiketini kutuphane tipine cevirir. Alanlari bozuk etiket kodlanamaz ve nesne atlanirdi; nesne
  * kaybolmasin diye boyle etiket kaynagi gecersiz (IV=1) olarak gonderilir.
@@ -572,10 +567,14 @@ static iec104_cp56time2a_t convert_timestamp(const cp56time2a_t *timestamp)
  * iec104_send_rf_communication_states() bu iki islevi kullanir.
  */
 
-/* Kullanilan hatlarin anlik akimlarini veri kumesi tamponuna yazar; nesne sayisini dondurur. */
+/*
+ * Kullanilan hatlarin anlik akimlarini RF servisinden okur ve veri kumesi tamponuna yazar; nesne sayisini dondurur.
+ * Canli veri yoksa deger 0, kalite ve zaman gecersizdir (IV=1). Zaman, RTU'nun veriyi aldigi andir.
+ */
 static size_t fill_currents(bool is_timed)
 {
-    size_t count = 0U;
+    const uint32_t now_ms = bsp_get_tick();
+    size_t         count  = 0U;
 
     for (uint32_t line_index = 0U; line_index < MAX_POWER_LINE_COUNT; line_index++)
     {
@@ -586,28 +585,37 @@ static size_t fill_currents(bool is_timed)
 
         for (uint8_t phase = 0U; phase < (uint8_t)PHASE_MAX; phase++)
         {
-            /* Callback yoksa veya alani doldurmazsa SCADA'ya gecersiz (IV=1) gider. */
-            float        value     = 0.0f;
-            qds_t        quality   = { .invalid = 1U };
-            cp56time2a_t timestamp = { .iv_bit = 1U };
+            rf_phase_data_t    data  = {0};
+            iec104_m_me_tf_1_t point = {
+                .ioa       = iec104_ioa_3byte_to_uint32(line->iec104.anlik_akim[phase]),
+                .quality   = IEC104_QDS_INVALID,
+                .timestamp = { .status = IEC104_CP56TIME2A_SOURCE_INVALID }
+            };
 
-            if (station.io.get_anlik_akim != NULL) {
-                (void)station.io.get_anlik_akim(line_index, phase, &value, &quality, &timestamp);
+            if (rf_get_phase_data(line_index, (phase_id_t)phase, now_ms, &data) && data.has_live)
+            {
+                /* Olcum gecersizse deger 0 gider; cevrim disi sensorun degeri ayrica guncel degildir (NT). */
+                point.value     = data.current_valid ? data.live.current_amps : 0.0f;
+                point.timestamp = convert_timestamp(&data.received_time);
+                point.quality   = 0U;
+
+                if (!data.current_valid || !data.is_online) {
+                    point.quality |= IEC104_QDS_INVALID;
+                }
+
+                if (!data.is_online) {
+                    point.quality |= IEC104_QDS_NOT_TOPICAL;
+                }
             }
-
-            const uint32_t ioa = iec104_ioa_3byte_to_uint32(line->iec104.anlik_akim[phase]);
 
             if (is_timed)
             {
-                station.data_objects.m_me_tf_1[count] = (iec104_m_me_tf_1_t){
-                    .ioa = ioa, .value = value, .quality = qds_to_byte(&quality),
-                    .timestamp = convert_timestamp(&timestamp)
-                };
+                station.data_objects.m_me_tf_1[count] = point;
             }
             else
             {
                 station.data_objects.m_me_nc_1[count] = (iec104_m_me_nc_1_t){
-                    .ioa = ioa, .value = value, .quality = qds_to_byte(&quality)
+                    .ioa = point.ioa, .value = point.value, .quality = point.quality
                 };
             }
 
@@ -645,36 +653,70 @@ static const ioa_3byte_t *get_state_ioas(const power_line_t *line, data_set_t da
     return ioas;
 }
 
+/*
+ * Bir fazin durum noktasini RF servisinden okur: deger, kalite ve zaman. IOA'yi cagiran yazar. Veri yoksa nokta
+ * gecersizdir (IV=1). Ailelerin kalite kurallari farklidir ve eski urunle aynidir:
+ *   Enerji, yuk akimi: canli veri bayragi; sayac duraksadiysa (uptime_stalled) IV, cevrim disiysa IV ve NT.
+ *   RF haberlesme:     deger cevrim ici bilgisidir; cevrim disiysa yalniz NT (IV degil).
+ *   Acma basarisiz:    canli veri gerekmez; canli veri yoksa zaman RTU saatidir ve kalite o saatin gecerliligidir.
+ */
+static iec104_m_sp_tb_1_t read_state(data_set_t data_set, uint32_t line_index, uint8_t phase, uint32_t now_ms)
+{
+    rf_phase_data_t    data  = {0};
+    iec104_m_sp_tb_1_t point = {
+        .quality   = IEC104_QDS_INVALID,
+        .timestamp = { .status = IEC104_CP56TIME2A_SOURCE_INVALID }
+    };
+    const bool has_data = rf_get_phase_data(line_index, (phase_id_t)phase, now_ms, &data);
+
+    if (data_set == DATA_SET_TRIP_FAILED)
+    {
+        if (has_data)
+        {
+            const cp56time2a_t time = data.has_live ? data.received_time : cp56time2a_now();
+
+            point.value     = data.trip_failed;
+            point.quality   = (time.iv_bit != 0U) ? IEC104_QDS_INVALID : 0U;
+            point.timestamp = convert_timestamp(&time);
+        }
+    }
+    else if (has_data && data.has_live)
+    {
+        point.timestamp = convert_timestamp(&data.received_time);
+        point.quality   = 0U;
+
+        if (data_set == DATA_SET_RF)
+        {
+            point.value = data.is_online;
+        }
+        else
+        {
+            const uint8_t flag = (data_set == DATA_SET_ENERGY) ? RF_FLAG_ENERGY : RF_FLAG_LOAD;
+
+            point.value = (data.live.flags & flag) != 0U;
+
+            if (data.uptime_stalled || !data.is_online) {
+                point.quality |= IEC104_QDS_INVALID;
+            }
+        }
+
+        if (!data.is_online) {
+            point.quality |= IEC104_QDS_NOT_TOPICAL;
+        }
+    }
+    else
+    {
+        /* Canli veri yok: nokta gecersiz kalir. */
+    }
+
+    return point;
+}
+
 /* Kullanilan hatlarin bir durum ailesini (enerji, yuk akimi, RF, acma basarisiz) veri kumesi tamponuna yazar. */
 static size_t fill_states(data_set_t data_set, bool is_timed)
 {
-    /* int donusu eski iec104_io_t callback sozlesmesidir. */
-    int  (*get_state)(uint32_t power_line_index, uint8_t phase, siq_t *value, cp56time2a_t *timestamp) = NULL;
-    size_t count = 0U;
-
-    switch (data_set)
-    {
-        case DATA_SET_ENERGY:
-            get_state = station.io.get_enerji_varyok;
-        break;
-
-        case DATA_SET_LOAD:
-            get_state = station.io.get_yuk_akimi_varyok;
-        break;
-
-        case DATA_SET_RF:
-            get_state = station.io.get_rf_haberlesme_varyok;
-        break;
-
-        default:
-            get_state = station.io.get_trip_failed;
-        break;
-    }
-
-    /* Eski motor gibi acma basarisiz ailesi callback yoksa hic gonderilmez; digerleri gecersiz kaliteyle gider. */
-    if ((data_set == DATA_SET_TRIP_FAILED) && (get_state == NULL)) {
-        return 0U;
-    }
+    const uint32_t now_ms = bsp_get_tick();
+    size_t         count  = 0U;
 
     for (uint32_t line_index = 0U; line_index < MAX_POWER_LINE_COUNT; line_index++)
     {
@@ -687,28 +729,18 @@ static size_t fill_states(data_set_t data_set, bool is_timed)
 
         for (uint8_t phase = 0U; phase < (uint8_t)PHASE_MAX; phase++)
         {
-            siq_t        siq       = { .invalid = 1U };
-            cp56time2a_t timestamp = { .iv_bit = 1U };
+            iec104_m_sp_tb_1_t point = read_state(data_set, line_index, phase, now_ms);
 
-            if (get_state != NULL) {
-                (void)get_state(line_index, phase, &siq, &timestamp);
-            }
-
-            const uint8_t  siq_byte = siq_to_byte(&siq);
-            const uint32_t ioa      = iec104_ioa_3byte_to_uint32(ioas[phase]);
-            const bool     value    = (siq_byte & SIQ_VALUE_BIT) != 0U;
-            const uint8_t  quality  = (uint8_t)(siq_byte & SIQ_QUALITY_MASK);
+            point.ioa = iec104_ioa_3byte_to_uint32(ioas[phase]);
 
             if (is_timed)
             {
-                station.data_objects.m_sp_tb_1[count] = (iec104_m_sp_tb_1_t){
-                    .ioa = ioa, .value = value, .quality = quality, .timestamp = convert_timestamp(&timestamp)
-                };
+                station.data_objects.m_sp_tb_1[count] = point;
             }
             else
             {
                 station.data_objects.m_sp_na_1[count] = (iec104_m_sp_na_1_t){
-                    .ioa = ioa, .value = value, .quality = quality
+                    .ioa = point.ioa, .value = point.value, .quality = point.quality
                 };
             }
 
@@ -719,14 +751,14 @@ static size_t fill_states(data_set_t data_set, bool is_timed)
     return count;
 }
 
-/* Dijital giris durumlarini yazar. Callback yoksa veya role/DIN IOA'lari cakisiyorsa DIN gonderilmez. */
+/* Dijital giris durumlarini yazar. Role/DIN IOA'lari baska noktalarla cakisiyorsa DIN gonderilmez. */
 static size_t fill_din_states(void)
 {
-    if ((station.io.get_din_states == NULL) || is_relay_or_din_ioa_used()) {
+    if (is_relay_or_din_ioa_used()) {
         return 0U;
     }
 
-    const uint8_t states = station.io.get_din_states();
+    const uint8_t states = digital_input_get_all();
 
     for (size_t channel = 0U; channel < IEC104_DIN_COUNT; channel++)
     {
@@ -1074,9 +1106,11 @@ bool iec104_event_ack_pending(void)
 }
 
 /*
- * Eski API: kalici bir kaydi gonderir ve SCADA onayini izler. true: kayit kabul edildi; on_ack, kaydin son
- * cercevesini kapsayan onay gelince (veya kayit atlandiysa hemen) cagrilir. false: simdi gonderilemedi, cagiran
- * yeniden dener; hatta hicbir sey gitmemistir.
+ * Eski API: kalici bir kaydi gonderir ve SCADA onayini izler. true: kayit kabul edildi. on_ack iki durumda
+ * cagrilir ve ikisinde de "kalici gunluk ilerleyebilir" anlamina gelir: kaydin son cercevesini kapsayan SCADA
+ * onayi geldiginde, veya kayit yapisal olarak gecersiz oldugu icin hicbir cerceve gonderilmeden atlandiginda
+ * (RECORD_SKIP; hemen cagrilir). Atlanan kayit SCADA'ya ulasmamistir; fark yalniz uyari logunda gorunur.
+ * false: simdi gonderilemedi, cagiran yeniden dener; hatta hicbir sey gitmemistir.
  */
 bool iec104_emit_event_record_tracked(const iec104_event_record_t *record, uint16_t record_id,
                                       iec104_event_ack_fn_t on_ack)
@@ -1301,11 +1335,11 @@ bool iec104_send_frame(const uint8_t *frame, size_t frame_len)
 {
 
     /* Eski io.send sozlesmesi: 0 basari, -1 ret. APDU en fazla 255 bayt oldugu icin uint16_t'ye sigar. */
-    if ((station.io.send == NULL) || (frame == NULL) || (frame_len == 0U) || (frame_len > IEC104_APDU_MAX_LEN)) {
+    if ((station.send == NULL) || (frame == NULL) || (frame_len == 0U) || (frame_len > IEC104_APDU_MAX_LEN)) {
         return false;
     }
 
-    return station.io.send(frame, (uint16_t)frame_len) == 0;
+    return station.send(frame, (uint16_t)frame_len) == 0;
 }
 
 uint32_t iec104_get_uptime_ms(void)
@@ -1313,12 +1347,42 @@ uint32_t iec104_get_uptime_ms(void)
     return bsp_get_tick();
 }
 
+/* Urunun destekledigi komut tipleri. Yeni komut tipi buraya eklenmeden kutuphane onu COT=44 ile reddeder. */
+bool iec104_is_type_supported(uint8_t type_id)
+{
+    bool is_supported = false;
+
+    switch (type_id)
+    {
+        case IEC104_ASDU_TYPE_C_SC_NA_1:    /* Role komutu. */
+        case IEC104_ASDU_TYPE_C_IC_NA_1:    /* Istasyon ve grup sorgusu. */
+        case IEC104_ASDU_TYPE_C_CS_NA_1:    /* Saat esitleme. */
+        case IEC104_ASDU_TYPE_C_RP_NA_1:    /* Modem reseti. */
+        case IEC104_ASDU_TYPE_C_TS_TA_1:    /* Test komutu. */
+            is_supported = true;
+        break;
+
+        default:
+            is_supported = false;
+        break;
+    }
+
+    return is_supported;
+}
+
+/* Reset istegi IOA=0 veya yapilandirilmis modem reset IOA'si ile kabul edilir. Reset burada uygulanmaz; olumlu
+ * ACT_CON gittikten sonra IEC104_PORT_EVENT_RESET_CONFIRMED olayinda uygulanir. */
+bool iec104_is_c_rp_na_1_supported(uint32_t ioa)
+{
+    return (ioa == 0U) || (ioa == iec104_ioa_3byte_to_uint32(station.config.ioa_modem_reset));
+}
+
 bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
 {
     /* IOA 0 "kullanilmiyor" demektir; IOA'si 0 birakilmis role IOA=0 komutuyla surulmez. */
     bool is_relay = (ioa != 0U) && ((ioa == station.local_io.relay[0]) || (ioa == station.local_io.relay[1]));
 
-    if (!is_relay || (station.io.set_relay == NULL)) {
+    if (!is_relay) {
         return false;
     }
 
@@ -1336,13 +1400,13 @@ bool iec104_is_c_sc_na_1_supported(uint32_t ioa)
 bool iec104_execute_c_sc_na_1(uint32_t ioa, bool value)
 {
     /* iec104_is_c_sc_na_1_supported() IOA'nin iki roleden biri oldugunu dogruladi. */
-    uint8_t channel = 1U;
+    relay_channel_t channel = RELAY_CH_2;
 
     if (ioa == station.local_io.relay[0]) {
-        channel = 0U;
+        channel = RELAY_CH_1;
     }
 
-    return (station.io.set_relay != NULL) && station.io.set_relay(channel, value);
+    return relay_set(channel, value);
 }
 
 /* Eski cp56time2a_t kablodaki 7 baytlik duzenle aynidir (eski motor _Static_assert ile denetler). */
@@ -1357,32 +1421,23 @@ iec104_cp56time2a_t iec104_get_clock(void)
     return iec104_frame_parse_cp56time2a(bytes);
 }
 
-/* Eski apply_clock_time() ile ayni yol: dogrulanan zaman RTC'ye RTC_SOURCE_IEC104 kaynagiyla yazilir. */
+/* Kutuphane zamani cozmus ve takvim olarak dogrulamistir (status VALID). Alanlar dogrudan RTC'ye yazilir; urunun
+ * tarih kabul kurali (2026 alt siniri) rtc_sync_with_source() icindedir. Eski motor: apply_clock_time(). */
 bool iec104_set_clock(const iec104_cp56time2a_t *time)
 {
-    uint8_t      bytes[IEC104_CP56TIME2A_LEN];
-    cp56time2a_t timestamp;
-
-    if (time == NULL) {
+    if ((time == NULL) || (time->status != IEC104_CP56TIME2A_VALID)) {
         return false;
     }
 
-    iec104_frame_write_cp56time2a(time, bytes);
-    (void)memcpy(&timestamp, bytes, sizeof(timestamp));
-
-    if (!cp56time2a_is_valid(&timestamp)) {
-        return false;
-    }
-
-    const bsp_rtc_t decoded  = cp56time2a_to_rtc(&timestamp);
-    const rtc_t     new_time = {
-        .millisec = decoded.millisec,
-        .second   = decoded.second,
-        .minute   = decoded.minute,
-        .hour     = decoded.hour,
-        .day      = decoded.day,
-        .month    = decoded.month,
-        .year     = decoded.year
+    const rtc_t new_time = {
+        .millisec = (uint16_t)(time->milliseconds % MS_PER_SECOND),
+        /* Guvenli: milliseconds en fazla 59999 oldugu icin bolum 0..59 araligindadir. */
+        .second   = (uint8_t)(time->milliseconds / MS_PER_SECOND),
+        .minute   = time->minute,
+        .hour     = time->hour,
+        .day      = time->day,
+        .month    = time->month,
+        .year     = time->year
     };
 
     return rtc_sync_with_source(&new_time, RTC_SOURCE_IEC104);

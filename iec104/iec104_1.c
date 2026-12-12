@@ -476,7 +476,7 @@ static void handle_c_rp_na_1(iec104_asdu_header_result_t *reply)
 {
     const uint32_t ioa         = iec104_frame_read_ioa(reply->payload);
     const uint8_t  qrp         = reply->payload[IEC104_IOA_LEN];
-    bool           is_accepted = ((ioa == 0U) || (ioa == context.config.reset_ioa)) && (qrp == QRP_GENERAL_RESET);
+    bool           is_accepted = (qrp == QRP_GENERAL_RESET) && iec104_is_c_rp_na_1_supported(ioa);
 
     CSLOG("IEC104 C_RP_NA_1: IOA=%lu QRP=%u: %s\r\n", (unsigned long)ioa, (unsigned int)qrp,
           is_accepted ? "kabul" : "ret");
@@ -562,6 +562,9 @@ static void handle_command(const iec104_asdu_header_result_t *request, uint32_t 
             is_type_supported = false;
         break;
     }
+
+    /* Kutuphanenin isleyebildigi tipi urunun kullanip kullanmadigini uygulama soyler. */
+    is_type_supported = is_type_supported && iec104_is_type_supported(request->type_id);
 
     /* Adim 2: Eski urunle ayni ret sirasi: tip (44), CA (46), govde boyu (44), COT (45), T veya P/N (olumsuz
      * ACT_CON), IOA (47). Kabul edilen komutun yanitinda istasyon adresi kullanilir; ret yaniti istekteki CA'yi
@@ -1161,8 +1164,7 @@ bool iec104_init_1(const iec104_config_1_t *config)
     const iec104_session_config_t session_config = make_session_config(config);
     bool is_session_valid = iec104_session_open(&context.session, &session_config);
     bool is_command_valid = (config->common_address != 0U) && (config->common_address != BROADCAST_ADDRESS) &&
-                            (!config->is_sbo_active || (config->select_timeout_ms != 0U)) &&
-                            (config->reset_ioa <= IEC104_IOA_MAX);
+                            (!config->is_sbo_active || (config->select_timeout_ms != 0U));
 
     context.session  = (iec104_session_t){0};
     context.config   = *config;

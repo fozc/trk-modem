@@ -27,8 +27,8 @@
  * iec104_emit_evtlog_record ve M_DP_TB_1 gonderimi.
  *
  * Istasyon modulu eski motor (libiec104/iec104.c) ile ayni sembolleri tanimlar; ikisi ayni derlemede bulunamaz.
- * Firmware derlemesinde (.cproject) eski motor dislanmistir; sablon iec104_port.c de derlenmez, cunku port
- * islevlerini bu modul gercekler.
+ * Firmware derlemesinde (.cproject) eski motor dislanmistir. iec104_port.c istege bagli portlarin zayif (weak)
+ * varsayilanlarini verir; bu modulun ayni adli islevleri baglamada onlarin yerini alir.
  */
 #include "iec104.h"
 

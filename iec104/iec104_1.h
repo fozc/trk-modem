@@ -46,7 +46,6 @@ typedef struct
     uint32_t    t3_ms;              /* 0 baglanti testini kapatir. */
     bool        is_sbo_active;      /* true: execute oncesi select zorunlu. */
     uint32_t    select_timeout_ms;  /* SBO aciksa sifir olamaz. */
-    uint32_t    reset_ioa;          /* C_RP_NA_1 icin IOA=0 ile birlikte kabul edilen IOA; 0: yok. */
 } iec104_config_1_t;
 
 /**

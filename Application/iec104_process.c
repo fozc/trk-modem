@@ -18,11 +18,9 @@
 #include "gsm_engine.h"
 #include "gsm_socket.h"
 #include "breaker.h"
-#include "rf.h"
 #include "iec104_application.h"
 #include "iec104_replay.h"
 #include "iec104_elog.h"
-#include "power_board_scp.h"
 #include "digital_input.h"
 #include "relay.h"
 
@@ -32,11 +30,6 @@ _Static_assert(RELAY_CH_COUNT == IEC104_RELAY_COUNT, "IEC104 relay channel count
 static void din_changed(din_channel_t channel, bool active)
 {
     iec104_report_din_change((uint8_t)channel, active, cp56time2a_now());
-}
-
-static bool set_relay(uint8_t channel, bool on)
-{
-    return relay_set((relay_channel_t)channel, on);
 }
 
 static iec104_config_t iec104_config = {0};
@@ -291,164 +284,6 @@ void iec104_on_data(const uint8_t *data, uint16_t len, void *user)
 
  
 
-static int read_anlik_akim(uint32_t line_index, uint8_t phase, float *value,
-                           qds_t *quality, cp56time2a_t *timestamp)
-{
-    if ((NULL == value) || (NULL == quality) || (NULL == timestamp))
-    {
-        return -1;
-    }
-    *value = 0.0F;
-    *quality = (qds_t){.invalid = 1U};
-    *timestamp = (cp56time2a_t){.iv_bit = 1U};
-    if ((MAX_POWER_LINE_COUNT <= line_index) || (PHASE_MAX <= phase))
-    {
-        return -1;
-    }
-    rf_phase_data_t data;
-
-    if (rf_get_phase_data((size_t)line_index, (phase_id_t)phase,
-                         HAL_GetTick(), &data) && data.has_live)
-    {
-        *value = data.current_valid ? data.live.current_amps : 0.0F;
-        *timestamp = data.received_time;
-        *quality = (qds_t){0};
-        if (!data.current_valid || !data.is_online)
-        {
-            quality->invalid = 1U;
-        }
-        if (!data.is_online)
-        {
-            quality->not_topical = 1U;
-        }
-    }
-    return 0;
-}
-
-
-static int read_rf_flag(uint32_t line_index, uint8_t phase,
-                        uint8_t mask, siq_t *value, cp56time2a_t *timestamp)
-{
-    if ((NULL == value) || (NULL == timestamp))
-    {
-        return -1;
-    }
-    *value = (siq_t){.invalid = 1U};
-    *timestamp = (cp56time2a_t){.iv_bit = 1U};
-    if ((MAX_POWER_LINE_COUNT <= line_index) || (PHASE_MAX <= phase))
-    {
-        return -1;
-    }
-    rf_phase_data_t data;
-
-    if (rf_get_phase_data((size_t)line_index, (phase_id_t)phase,
-                         HAL_GetTick(), &data) && data.has_live)
-    {
-        *timestamp = data.received_time;
-        *value = (siq_t){0};
-        if (0U != (data.live.flags & mask))
-        {
-            value->spi = 1U;
-        }
-        if (data.uptime_stalled)
-        {
-            value->invalid = 1U;
-        }
-        if (!data.is_online)
-        {
-            value->invalid = 1U;
-            value->not_topical = 1U;
-        }
-    }
-    return 0;
-}
-
-static int read_enerji_varyok(uint32_t line_index, uint8_t phase,
-                              siq_t *value, cp56time2a_t *timestamp)
-{
-    return read_rf_flag(line_index, phase, 1U, value, timestamp);
-}
-
-static int read_yuk_akimi_varyok(uint32_t line_index, uint8_t phase,
-                                siq_t *value, cp56time2a_t *timestamp)
-{
-    return read_rf_flag(line_index, phase, 2U, value, timestamp);
-}
-
-static int read_rf_haberlesme_varyok(uint32_t line_index, uint8_t phase,
-                                    siq_t *value, cp56time2a_t *timestamp)
-{
-    if ((NULL == value) || (NULL == timestamp))
-    {
-        return -1;
-    }
-    *value = (siq_t){.invalid = 1U};
-    *timestamp = (cp56time2a_t){.iv_bit = 1U};
-    if ((MAX_POWER_LINE_COUNT <= line_index) || (PHASE_MAX <= phase))
-    {
-        return -1;
-    }
-    rf_phase_data_t data;
-
-    if (rf_get_phase_data((size_t)line_index, (phase_id_t)phase,
-                         HAL_GetTick(), &data) && data.has_live)
-    {
-        *timestamp = data.received_time;
-        *value = (siq_t){0};
-        if (data.is_online)
-        {
-            value->spi = 1U;
-        }
-        else
-        {
-            value->not_topical = 1U;
-        }
-    }
-    return 0;
-}
-
-static int read_trip_failed(uint32_t line_index, uint8_t phase,
-                            siq_t *value, cp56time2a_t *timestamp)
-{
-    if ((NULL == value) || (NULL == timestamp) ||
-        (MAX_POWER_LINE_COUNT <= line_index) || (PHASE_MAX <= phase))
-    {
-        return -1;
-    }
-    *value = (siq_t){.invalid = 1U};
-    *timestamp = (cp56time2a_t){.iv_bit = 1U};
-    rf_phase_data_t data;
-    if (rf_get_phase_data(line_index, (phase_id_t)phase, HAL_GetTick(), &data))
-    {
-        *timestamp = data.has_live ? data.received_time : cp56time2a_now();
-        *value = (siq_t){.spi = data.trip_failed,
-                         .invalid = timestamp->iv_bit};
-    }
-    return 0;
-}
-
-/* Same battery alarm set as Modbus 50000; other power alarms are excluded. */
-static int read_battery_warning(siq_t *value)
-{
-    if (NULL == value)
-    {
-        return -1;
-    }
-    power_board_snapshot_t power;
-    *value = (siq_t){.invalid = 1U};
-    if (power_board_get_snapshot(HAL_GetTick(), &power) &&
-        power.has_summary &&
-        (0U != (power.valid_fields & POWER_VALID_ALARMS)))
-    {
-        const uint32_t battery_alarms = (1UL << 0U) | (1UL << 2U) |
-            (1UL << 3U) | (1UL << 4U) | (1UL << 5U) | (1UL << 7U) |
-            (1UL << 8U) | (1UL << 18U) | (1UL << 20U);
-        *value = (siq_t){.spi =
-            (uint8_t)((power.active_alarms & battery_alarms) != 0U)};
-    }
-    return 0;
-}
-
 PROCESS(iec104_process, "iec104_process");
 PROCESS_THREAD(iec104_process, ev, data)
 {
@@ -461,15 +296,7 @@ PROCESS_THREAD(iec104_process, ev, data)
 
 	  iec104_init(&(iec104_io_t){
 	      .send = iec104_send,
-	    .on_event = iec104_application_event_handler,
-	    .get_anlik_akim = read_anlik_akim,
-	    .get_enerji_varyok = read_enerji_varyok,
-	    .get_yuk_akimi_varyok = read_yuk_akimi_varyok,
-	    .get_rf_haberlesme_varyok = read_rf_haberlesme_varyok,
-        .get_trip_failed = read_trip_failed,
-        .get_battery_warning = read_battery_warning,
-        .set_relay = set_relay,
-        .get_din_states = digital_input_get_all
+	    .on_event = iec104_application_event_handler
 	  },
 	  &iec104_config);
     (void)iec104_set_io_map(&local_io_config);
