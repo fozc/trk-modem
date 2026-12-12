@@ -317,7 +317,9 @@ void iec104_station_init(const iec104_station_io_t *io, const iec104_config_t *c
 {
     station.send     = (io != NULL) ? io->send : NULL;
     station.on_event = (io != NULL) ? io->on_event : NULL;
-    station.local_io = (iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS;
+    /* Role ve DIN haritasi bos baslar (IOA 0: tanimsiz). Adresleri uygulama iec104_station_set_io_map() ile verir;
+     * gecerli harita verilene kadar role komutu kabul edilmez ve DIN noktasi gonderilmez. */
+    station.local_io = (iec104_local_io_config_t){0};
     station.config   = (iec104_config_t){
         .t1_max              = DEFAULT_T1_SECONDS,
         .t2_max              = DEFAULT_T2_SECONDS,
@@ -773,16 +775,23 @@ static size_t fill_din_states(void)
     }
 
     const uint8_t states = digital_input_get_all();
+    size_t        count  = 0U;
 
     for (size_t channel = 0U; channel < IEC104_DIN_COUNT; channel++)
     {
-        station.data_objects.m_sp_na_1[channel] = (iec104_m_sp_na_1_t){
+        /* IOA'si 0 olan kanal tanimsizdir ve gonderilmez. */
+        if (station.local_io.din[channel] == 0U) {
+            continue;
+        }
+
+        station.data_objects.m_sp_na_1[count] = (iec104_m_sp_na_1_t){
             .ioa   = station.local_io.din[channel],
             .value = (states & (UINT8_C(1) << channel)) != 0U
         };
+        count++;
     }
 
-    return IEC104_DIN_COUNT;
+    return count;
 }
 
 /* ---- Kendiliginden ve periyodik gonderim ---- */
@@ -963,7 +972,10 @@ static record_action_t build_alarm_ack_objects(const iec104_alarm_ack_record_t *
 /* Dijital giris degisimi: kanalin IOA'sina tek M_SP_TB_1. */
 static record_action_t build_din_objects(const iec104_din_record_t *din, record_objects_t *objects)
 {
-    if ((din->channel >= IEC104_DIN_COUNT) || is_relay_or_din_ioa_used()) {
+    /* Kanalin IOA'si tanimsizsa (0) kayit atilmaz, bekler: harita duzeltilince gonderilir. */
+    if ((din->channel >= IEC104_DIN_COUNT) || (station.local_io.din[din->channel] == 0U) ||
+        is_relay_or_din_ioa_used())
+    {
         return RECORD_WAIT;
     }
 

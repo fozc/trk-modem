@@ -257,6 +257,8 @@ void setUp(void)
 
     use_line_0();
     iec104_station_init(&io, &config);
+    /* Urunun acilisindaki gibi: harita istasyon kurulduktan sonra verilir (iec104_process.c). */
+    TEST_ASSERT_TRUE(iec104_station_set_io_map(&(iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS));
 }
 
 void tearDown(void)

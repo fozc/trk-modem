@@ -206,7 +206,8 @@ static iec104_config_t make_config(void)
     };
 }
 
-static void init_station(const iec104_config_t *config)
+/* Urunun acilisinin ilk yarisi: istasyon kurulur, role ve DIN IOA haritasi henuz verilmemistir. */
+static void init_station_without_io_map(const iec104_config_t *config)
 {
     const iec104_station_io_t io = {
         .send     = send_frame,
@@ -214,6 +215,15 @@ static void init_station(const iec104_config_t *config)
     };
 
     iec104_station_init(&io, config);
+}
+
+/* Urunun acilisi: istasyon kurulur ve NVRAM'deki varsayilan role ve DIN IOA haritasi verilir. */
+static void init_station(const iec104_config_t *config)
+{
+    const iec104_local_io_config_t local_io = IEC104_LOCAL_IO_DEFAULTS;
+
+    init_station_without_io_map(config);
+    TEST_ASSERT_TRUE(iec104_station_set_io_map(&local_io));
 }
 
 /* Batarya IOA'si tanimli istasyon; guc karti ozeti gecerli ve verilen alarmlari tasiyor. */
@@ -2477,6 +2487,101 @@ void test_io_map_with_unencodable_ioa_is_rejected_and_record_is_not_lost(void)
 
     acknowledge(2U);
     TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+}
+
+/**
+ * @brief Harita verilmeden role komutu kabul edilmez, DIN noktasi gonderilmez ve DIN kaydi tuketilmeden bekler;
+ *        gecerli harita verilince kayit teslim edilir.
+ * On kosul: Istasyon haritasiz kuruldu (acilista kayitli harita reddedildi). Aktarim basladi.
+ * Yontem:   Varsayilan role IOA'sina execute ver; QOI 20 sorgusu ver; ucuncu DIN icin degisim kaydini ver.
+ *           Sonra soketi resetle, gecerli haritayi ver, yeniden baglan, kaydi yeniden ver ve onayla.
+ * Beklenen: Role surulmez, yanit COT 47. Sorgu yanitinda DIN ASDU'su yok. Kayit false doner, cerceve ve geri
+ *           cagri yok. Gecerli haritadan sonra kayit haritadaki IOA ile gider ve yalniz kendi cercevesini
+ *           kapsayan onayla tamamlanir.
+ * Kaynak:   Kullanici karari 2026-12-12: gecerli harita saglanana kadar role ve DIN islevleri engellenir; DIN
+ *           kaydi RECORD_WAIT ile korunur.
+ */
+void test_station_without_io_map_blocks_relay_and_din_until_valid_map(void)
+{
+    iec104_event_record_t          record   = { .kind = IEC104_EVENT_DIN_CHANGE };
+    const iec104_config_t          config   = make_config();
+    const iec104_local_io_config_t local_io = IEC104_LOCAL_IO_DEFAULTS;
+    uint8_t                        command[16];
+
+    (void)memcpy(&record.payload.din.time, data_time, sizeof(data_time));
+    record.payload.din.channel = 2U;
+    record.payload.din.active  = 1U;
+    record_ack.call_count      = 0U;
+    product.din_states         = 0x05U;
+    init_station_without_io_map(&config);
+    start_transfer();
+
+    make_i_frame(command, 0U, 45U, RELAY_1_IOA, 0x01U);
+    receive(command, sizeof(command));
+    iec104_station_poll();
+    TEST_ASSERT_EQUAL_UINT32(0U, product.call_count);
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_HEX8(0x6FU, transport.frames[0][8]);
+
+    transport.frame_count = 0U;
+    make_i_frame(command, 1U, 100U, 0U, 20U);
+    receive(command, sizeof(command));
+    iec104_station_poll();
+    for (size_t i = 0U; i < transport.frame_count; i++) {
+        TEST_ASSERT_EQUAL_HEX8_MESSAGE(100U, transport.frames[i][6], "haritasizken veri ASDU'su gitti");
+    }
+
+    transport.frame_count = 0U;
+    TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+    TEST_ASSERT_TRUE(iec104_station_send_din_states());
+    TEST_ASSERT_EQUAL_UINT(0U, transport.frame_count);
+
+    iec104_station_reset();
+    TEST_ASSERT_TRUE(iec104_station_set_io_map(&local_io));
+    start_transfer();
+    TEST_ASSERT_TRUE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 30U, 3U, 1U, IEC104_DIN_IOA_FIRST + 2U);
+
+    acknowledge(1U);
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
+    acknowledge(2U);
+    TEST_ASSERT_EQUAL_UINT(1U, record_ack.call_count);
+}
+
+/**
+ * @brief IOA'si 0 birakilan tek DIN kanali gonderilmez; diger kanallar gider.
+ * On kosul: Haritada ikinci DIN'in IOA'si 0. Girisler 0x0F (hepsi aktif).
+ * Yontem:   Aktarimi baslat ve DIN durumlarini gonder; ikinci DIN icin degisim kaydini ver.
+ * Beklenen: Tek M_SP_NA_1 cercevesi uc nesne tasir: birinci, ucuncu ve dorduncu DIN'in IOA'lari. Ikinci DIN'in
+ *           kaydi false doner ve cerceve cikmaz.
+ * Kaynak:   iec104_station_set_io_map(): IOA 0 tanimsizdir.
+ */
+void test_din_channel_without_ioa_is_not_sent(void)
+{
+    iec104_event_record_t          record   = { .kind = IEC104_EVENT_DIN_CHANGE };
+    const iec104_local_io_config_t local_io = { .relay = {RELAY_1_IOA, RELAY_2_IOA},
+                                                .din   = {30001U, 0U, 30003U, 30004U} };
+
+    (void)memcpy(&record.payload.din.time, data_time, sizeof(data_time));
+    record.payload.din.channel = 1U;
+    record.payload.din.active  = 1U;
+    record_ack.call_count      = 0U;
+    product.din_states         = 0x0FU;
+    TEST_ASSERT_TRUE(iec104_station_set_io_map(&local_io));
+    start_transfer();
+
+    TEST_ASSERT_TRUE(iec104_station_send_din_states());
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    assert_data_frame(0U, 1U, 3U, 3U, 30001U);
+    TEST_ASSERT_EQUAL_HEX8(0x33U, transport.frames[0][12U + 4U]);
+    TEST_ASSERT_EQUAL_HEX8(0x34U, transport.frames[0][12U + 8U]);
+
+    TEST_ASSERT_FALSE(iec104_station_send_event_record(&record, RECORD_ID, on_record_ack));
+    TEST_ASSERT_EQUAL_UINT(1U, transport.frame_count);
+    TEST_ASSERT_EQUAL_UINT(0U, record_ack.call_count);
 }
 
 /**

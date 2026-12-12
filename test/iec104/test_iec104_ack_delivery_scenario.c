@@ -185,6 +185,8 @@ static void start_link(void)
 static void init_station(void)
 {
     iec104_station_init(&(iec104_station_io_t){.send = iec104_send}, &config);
+    /* Urunun acilisindaki gibi: harita istasyon kurulduktan sonra verilir (iec104_process.c). */
+    TEST_ASSERT_TRUE(iec104_station_set_io_map(&(iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS));
 }
 
 static void close_link(void)
@@ -335,6 +337,57 @@ void test_offline_din_events_survive_restart_and_replay_with_current_state_after
     TEST_ASSERT_EQUAL_UINT8((uint8_t)IEC104_DIN_COUNT, gsm_payload[COUNT_OFFSET]);
     TEST_ASSERT_EQUAL_UINT8(0U, gsm_payload[DATA_START_IDX + (2U * SP_NA_OBJECT_LEN) + SIQ_OFFSET]);
     reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+}
+
+/**
+ * @brief Role ve DIN IOA haritasi verilmeden olusan DIN kaydi tuketilmez; replay deneme sinirinda dursa bile
+ *        gecerli harita ve yeniden baglantidan sonra kayit teslim edilir.
+ * On kosul: Istasyon haritasiz kuruldu (acilista kayitli harita reddedildi). Kalici gunlukte bir DIN kaydi var.
+ * Yontem:   Baglan ve replay'i baslat; deneme sinirini asacak kadar sure ilerlet. Baglantiyi kapat, gecerli
+ *           haritayi ver, yeniden baglan ve replay'i baslat. Kaydin cercevesini onayla.
+ * Beklenen: Haritasizken hatta cerceve cikmaz, kayit gonderilmemis kalir; replay tam 150. denemede durur. Gecerli
+ *           haritadan sonra kayit hatta cikar; SCADA onayi gelmeden gonderildi sayilmaz, onayla tamamlanir.
+ * Kaynak:   Kullanici karari 2026-12-12: DIN kaydi RECORD_WAIT ile korunur; yeni retry mekanizmasi eklenmez.
+ *           iec104_replay.c REPLAY_MAX_CONSEC_FAIL.
+ */
+void test_din_record_waits_for_valid_io_map_and_is_delivered_after_reconnect(void)
+{
+    const cp56time2a_t on_at = cp56time2a_make(1000U, 0U, 10U, 23U, 1U, 11U, 26U);
+
+    close_link();
+    iec104_station_init(&(iec104_station_io_t){.send = iec104_send}, &config);
+    iec104_report_din_change(2U, true, on_at);
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+
+    PT_SEM_INIT(&iec104_tx_sem, 1U);
+    start_link();
+    iec104_replay_link_established();
+    advance(REPLAY_START_TICKS);
+    /* Ilk deneme replay baslarken yapilir; kalan denemeler birer kayit periyodu arayla gelir. Sinir
+     * REPLAY_MAX_CONSEC_FAIL (150): 149. denemeden sonra surec hala calisir, 150. denemede durur. */
+    for (uint32_t period = 0U; period < (150U - 2U); period++) {
+        advance(STEP_TICKS);
+    }
+
+    TEST_ASSERT_TRUE(process_is_running(&iec104_replay_process));
+    advance(STEP_TICKS);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, gsm_submissions);
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_FALSE(process_is_running(&iec104_replay_process));
+
+    close_link();
+    TEST_ASSERT_TRUE(iec104_station_set_io_map(&(iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS));
+    PT_SEM_INIT(&iec104_tx_sem, 1U);
+    start_link();
+    iec104_replay_link_established();
+    advance(REPLAY_START_TICKS);
+    check_last_din_event(true, &on_at);
+    TEST_ASSERT_EQUAL_UINT32(1U, gsm_submissions);
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+
+    acknowledge(sent_i_frame_count);
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
 }
 

@@ -90,6 +90,9 @@ bool iec104_station_set_config(const iec104_config_t *config);
 /**
  * @brief Role ve dijital giris IOA haritasini uygular; yalniz oturum kapaliyken kabul edilir.
  *
+ * iec104_station_init() haritayi bos birakir. IOA'si 0 olan role veya DIN tanimsizdir: role komutu COT 47 alir,
+ * DIN noktasi sorguda ve durum gonderiminde yer almaz, DIN degisim kaydi harita duzeltilene kadar bekler.
+ *
  * @return Harita uygulandiysa true. Oturum aciksa, settings NULL ise veya bir IOA 24 biti (0xFFFFFF) asiyorsa
  *         false doner ve onceki harita korunur.
  */

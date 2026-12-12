@@ -34,7 +34,7 @@ static void din_changed(din_channel_t channel, bool active)
 }
 
 static iec104_config_t iec104_config = {0};
-static iec104_local_io_config_t local_io_config = IEC104_LOCAL_IO_DEFAULTS;
+static iec104_local_io_config_t local_io_config;
 /* Owned by the cooperative main context; no ISR access. */
 static bool config_apply_pending = false;
 
