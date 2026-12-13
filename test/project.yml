@@ -42,6 +42,7 @@
     - +:gsm/**
     - +:iec104/**
     - +:libs/**
+    - +:libnvram/**
     - +:power_board/**
     - +:rf/**
     - +:scp/**
