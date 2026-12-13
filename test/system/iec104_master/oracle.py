@@ -92,6 +92,22 @@ IOA_KEY_SETS = {
 
 DIN_IOAS = tuple(range(10004, 10008))
 
+# Application/libiec104/iec104_config.h: sinif basina 15 kayit, kayit basina
+# 4 alan (akim, sure, enerji, yuk akimi), 3 faz.
+FAULT_FIELDS_PER_RECORD = 4
+FAULT_IOAS_PER_PHASE = 15 * FAULT_FIELDS_PER_RECORD
+FAULT_IOAS_PER_LINE = 3 * FAULT_IOAS_PER_PHASE
+
+
+def fault_block_start(line, permanent):
+    """Bir hattin ariza blogunun ilk IOA'si.
+
+    iec104_config.c taban adrese hat indeksi kadar blok ekler:
+    taban + indeks*180 + faz*60 + kayit*4 + alan.
+    """
+    base = line["perm_fault_base"] if permanent else line["temp_fault_base"]
+    return base + line["index"] * FAULT_IOAS_PER_LINE
+
 
 def _line_list(data, key):
     values = data.get(key, [])
@@ -136,6 +152,7 @@ def read_oracle(web):
         "ca": int(cfg.get("CommonAddr", 1)),
         "oa": int(cfg.get("OriginatorAddr", 1)),
         "battery_ioa": int(cfg.get("AkuUyarisi", 0)),
+        "reset_ioa": int(cfg.get("ModemReset", 0)),
         "din_ioas": [int(cfg.get(f"DIN{channel}IOA", default))
                      for channel, default in enumerate(DIN_IOAS, start=1)],
         "t0": int(cfg.get("T0", 90)), "t1": int(cfg.get("T1", 45)),

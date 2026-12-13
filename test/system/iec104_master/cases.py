@@ -11,7 +11,9 @@ gated by explicit opt-in flags, see run_suite.py.
 import time
 
 import apdu
+import oracle as oracle_mod
 from apdu import frame_is_i_asdu as is_i_asdu  # noqa: F401
+from console_io import evtlog_seq_add
 from apdu import frame_is_u as is_u  # noqa: F401
 
 
@@ -61,10 +63,11 @@ def _ic_confirm(frame, cot, qoi):
 def _collect_interrogation(master, t0, qoi, data_deadline_s=30.0):
     """Wait ACT_CON -> data* -> ACT_TERM for one interrogation.
 
-    Returns con/term frames, the GI data frames (type 1/13/30/36 with an
-    interrogated COT 20..24 between con and term) and any concurrent
-    spontaneous frames (COT outside 20..24) in the window. Structural
-    validation of CA/COT/type happens in _check_gi_frames.
+    Returns the sent request, con/term frames, every data frame with an
+    interrogated COT 20..24 between con and term (any type: an unexpected
+    type must reach _check_gi_frames instead of being filtered out here),
+    any concurrent frames (COT outside 20..24) and undecodable I-frames
+    in the window. Structural validation happens in _check_gi_frames.
     """
     ok, con = master.wait(lambda f: _ic_confirm(f, 7, qoi), 12.0, t0=t0)
     if not ok:
@@ -73,16 +76,21 @@ def _collect_interrogation(master, t0, qoi, data_deadline_s=30.0):
                            data_deadline_s, t0=con[0])
     if not ok:
         return False, {"stage": "ACT_TERM", "qoi": qoi}
+    ok, request = master.wait(
+        lambda f: is_i_asdu(f, "tx", apdu.TYPE_C_IC_NA_1, cot=6), 1.0, t0=t0)
+    if not ok:
+        return False, {"stage": "gonderilen sorgu karesi", "qoi": qoi}
     window = [f for f in _rx_frames(master, t0)
               if con[0] <= f[0] <= term[0]
-              and f[3]["asdu"]["type"] in (apdu.TYPE_M_ME_NC_1,
-                                           apdu.TYPE_M_SP_NA_1,
-                                           apdu.TYPE_M_ME_TF_1,
-                                           apdu.TYPE_M_SP_TB_1)]
+              and f is not con and f is not term]
     data = [f for f in window if 20 <= f[3]["asdu"]["cot"] <= 24]
     concurrent = [f for f in window if not 20 <= f[3]["asdu"]["cot"] <= 24]
-    return True, {"con": con, "term": term, "data": data,
-                  "concurrent": concurrent}
+    malformed = [f for f in master.since(t0)
+                 if f[1] == "rx" and con[0] <= f[0] <= term[0] and f[3]
+                 and f[3].get("kind") == "I" and not f[3].get("asdu")]
+    return True, {"request": request, "con": con, "term": term,
+                  "data": data, "concurrent": concurrent,
+                  "malformed": malformed}
 
 
 def _check_gi_frames(detail, qoi, ca, currents, states, battery_ioa=0):
@@ -92,6 +100,11 @@ def _check_gi_frames(detail, qoi, ca, currents, states, battery_ioa=0):
     query-specific interrogated COT (20 for station, the group number
     itself for groups) and the type matching each IOA family: current
     points are M_ME_TF_1 measurements, state points are M_SP_TB_1.
+    ACT_CON/ACT_TERM must mirror the sent request except for the COT, data
+    frames carry the request's originator address and a complete body, no
+    data frame may be negative or test-flagged, only the types of this
+    query are allowed, no IOA may be sent twice and only spontaneous
+    (COT 3) frames may run concurrently.
     Returns None when valid, else a failure string.
     """
     expected_cot = 20 if qoi == 20 else qoi
@@ -99,14 +112,53 @@ def _check_gi_frames(detail, qoi, ca, currents, states, battery_ioa=0):
                         apdu.TYPE_M_ME_TF_1)
     state_type = (apdu.TYPE_M_SP_NA_1 if qoi == 20 else
                   apdu.TYPE_M_SP_TB_1)
+    allowed_types = {measurement_type, state_type}
+    if battery_ioa:
+        allowed_types.add(apdu.TYPE_M_SP_NA_1)
+    request = detail.get("request")
+    for name, cot in (("con", 7), ("term", 10)):
+        frame = detail.get(name)
+        if frame is None:
+            continue
+        label = "ACT_CON" if name == "con" else "ACT_TERM"
+        if frame[3]["asdu"]["ca"] != ca:
+            return "%s CA=%s (beklenen %d)" % (label,
+                                               frame[3]["asdu"]["ca"], ca)
+        if request is None:
+            continue
+        # Onay ve bitis sorgunun kopyasidir: yalniz COT degisir. Tek
+        # karsilastirma VSQ, P/N, T, OA, CA, IOA ve QOI'yi kapsar.
+        expected = request[2][6:8] + bytes((cot,)) + request[2][9:]
+        if frame[2][6:] != expected:
+            return "%s sorgunun kopyasi degil: rx=%s beklenen=%s" % (
+                label, frame[2][6:].hex(), expected.hex())
+    if detail.get("malformed"):
+        return "sorgu penceresinde cozulemeyen I cercevesi: %s" % (
+            detail["malformed"][0][2].hex())
+    for frame in detail.get("concurrent", []):
+        asdu = frame[3]["asdu"]
+        # Sorgu surerken yalniz kendiliginden (COT 3) veri gelebilir.
+        if asdu["cot"] != 3 or asdu["pn"] != 0:
+            return "sorgu penceresinde beklenmeyen COT=%s P/N=%s (tip=%s)" % (
+                asdu["cot"], asdu["pn"], asdu["type"])
+    seen_ioas = set()
     for frame in detail["data"]:
         asdu = frame[3]["asdu"]
         if asdu["ca"] != ca:
             return "CA=%s (beklenen %d, tip=%s cot=%s)" % (
                 asdu["ca"], ca, asdu["type"], asdu["cot"])
+        if request is not None and asdu["oa"] != request[3]["asdu"]["oa"]:
+            return "OA=%s (beklenen %d, tip=%s)" % (
+                asdu["oa"], request[3]["asdu"]["oa"], asdu["type"])
+        if not asdu.get("objects"):
+            return "eksik govdeli veya nesnesiz ASDU (tip=%s, sayi=%s)" % (
+                asdu["type"], asdu.get("count"))
         if asdu["cot"] != expected_cot:
             return "COT=%s (beklenen %d, sorgu=%d)" % (
                 asdu["cot"], expected_cot, qoi)
+        if asdu["pn"] != 0 or asdu["test"] != 0:
+            return "veri cercevesinde P/N=%s T=%s (tip=%s)" % (
+                asdu["pn"], asdu["test"], asdu["type"])
         if qoi in (20, 21, 22):
             for obj in asdu.get("objects", []):
                 ioa = obj["ioa"]
@@ -119,6 +171,13 @@ def _check_gi_frames(detail, qoi, ca, currents, states, battery_ioa=0):
                 if ioa in states and asdu["type"] != expected_state:
                     return "durum IOA %d tip %s (beklenen %d)" % (
                         ioa, asdu["type"], expected_state)
+        if asdu["type"] not in allowed_types:
+            return "beklenmeyen tip %s (sorgu=%d, izinli=%s)" % (
+                asdu["type"], qoi, sorted(allowed_types))
+        for obj in asdu.get("objects", []):
+            if obj["ioa"] in seen_ioas:
+                return "IOA %d ayni sorguda tekrar gonderildi" % obj["ioa"]
+            seen_ioas.add(obj["ioa"])
     return None
 
 
@@ -247,19 +306,26 @@ def i02_gi_station(ctx):
 # ---------------------------------------------------------------------------
 
 
-def _fault_space_ranges(ctx):
+def _fault_space_ranges(ctx, qoi):
+    """Sorgunun ariza sinifina ait bloklar: QOI 23 gecici, QOI 24 kalici."""
     ranges = []
     for line in ctx.oracle["lines"]:
         if line["in_use"]:
-            ranges.append((line["temp_fault_base"],
-                           line["temp_fault_base"] + 2000))
-            ranges.append((line["perm_fault_base"],
-                           line["perm_fault_base"] + 2000))
+            start = oracle_mod.fault_block_start(line, qoi == 24)
+            ranges.append((start, start + oracle_mod.FAULT_IOAS_PER_LINE))
     return ranges
 
 
-def _in_ranges(ioa, ranges):
-    return any(low <= ioa < high for low, high in ranges)
+def _fault_field_type(ioa, ranges):
+    """Ariza IOA'sinin alanina gore beklenen tip; blok disindaysa None.
+
+    Alan sirasi akim, sure (M_ME_TF_1), enerji, yuk akimi (M_SP_TB_1).
+    """
+    for low, high in ranges:
+        if low <= ioa < high:
+            field = (ioa - low) % oracle_mod.FAULT_FIELDS_PER_RECORD
+            return apdu.TYPE_M_ME_TF_1 if field < 2 else apdu.TYPE_M_SP_TB_1
+    return None
 
 
 def i03_gi_groups(ctx):
@@ -291,8 +357,8 @@ def i03_gi_groups(ctx):
         lines.append("QOI=%d: ACT_CON -> %d cerceve -> ACT_TERM, kume "
                      "tam (CA=%d, COT=%d)" % (qoi, len(detail["data"]),
                                               ca, qoi))
-    ranges = _fault_space_ranges(ctx)
     for qoi in (23, 24):
+        ranges = _fault_space_ranges(ctx, qoi)
         t0 = time.monotonic()
         if not ctx.master.interrogate(qoi):
             return "FAIL", ["interrogation(%d) gonderilemedi" % qoi]
@@ -312,12 +378,17 @@ def i03_gi_groups(ctx):
         if not data_types <= {apdu.TYPE_M_ME_TF_1, apdu.TYPE_M_SP_TB_1}:
             return "FAIL", ["QOI=%d beklenmedik tip: %s" %
                             (qoi, sorted(data_types))]
-        if detail["data"]:
-            stray = {ioa for ioa in _ioas(detail["data"])
-                     if not _in_ranges(ioa, ranges)}
-            if stray:
-                return "FAIL", ["QOI=%d ariza IOA bolgesi disinda: %s" %
-                                (qoi, sorted(stray))]
+        for frame in detail["data"]:
+            asdu = frame[3]["asdu"]
+            for obj in asdu.get("objects", []):
+                expected_type = _fault_field_type(obj["ioa"], ranges)
+                if expected_type is None:
+                    return "FAIL", ["QOI=%d ariza IOA bolgesi disinda: %d" %
+                                    (qoi, obj["ioa"])]
+                if asdu["type"] != expected_type:
+                    return "FAIL", ["QOI=%d ariza IOA %d tip %s (beklenen "
+                                    "%d)" % (qoi, obj["ioa"], asdu["type"],
+                                             expected_type)]
         lines.append("QOI=%d: ACT_CON -> %d ariza cercevesi -> ACT_TERM"
                      % (qoi, len(detail["data"])))
     return "PASS", lines
@@ -356,6 +427,11 @@ def i04_clock_sync(ctx):
         1.0, t0=t0)
     if not ok_tx:
         return "FAIL", ["gonderilen C_CS_NA_1 karesi kayitta yok"]
+    # APCI (6) + ASDU basligi (6) sonrasi govde: IOA + CP56Time2a.
+    if con[2][12:] != tx[2][12:]:
+        return "FAIL", ["C_CS_NA_1 ACT_CON gonderilen zamani aynen "
+                        "tasimiyor: tx=%s rx=%s" % (tx[2][12:].hex(),
+                                                    con[2][12:].hex())]
     sent = tx[3]["asdu"]["objects"][0]["time"]
     sent_sec = sent["ms"] // 1000
     sent_ms = sent["ms"] % 1000
@@ -547,13 +623,15 @@ def i06_replay_reconnect(ctx):
                        settle_s=4.0)
     st1 = console_io.parse_evtlog_status(console_io.run_cmd(
         ctx.console, "iec104evtlog status", settle_s=4.0))
-    if st1 is None or st1["next_seq"] != st0["next_seq"] + count:
+    if st1 is None or st1["next_seq"] != evtlog_seq_add(st0["next_seq"],
+                                                        count):
         return "FAIL", ["evtlog test yazmadi: next_seq %s -> %s (beklenen "
                         "+%d)" % (st0["next_seq"],
                                   (st1 or {}).get("next_seq"), count)]
     old_unsent = st0["unsent"] or 0
     lines = ["%d sentetik kayit eklendi (seq %d..%d); onceki unsent=%d" %
-             (count, st0["next_seq"], st1["next_seq"] - 1, old_unsent)]
+             (count, st0["next_seq"], evtlog_seq_add(st1["next_seq"], -1),
+              old_unsent)]
 
     t0 = time.monotonic()
     if not ctx.master.connect(timeout_s=20.0):
@@ -592,13 +670,9 @@ def i06_replay_reconnect(ctx):
     # exact (current, duration) formula of the known injected seqs and
     # require them to arrive newest-first; everything else is recorded
     # as ambient noise.
-    seq_first = st1["next_seq"] - 1     # newest unsent = newest injected
-    expected_pairs = []
-    for offset in range(count):
-        seq = seq_first - offset
-        expected_pairs.append((seq,
-                               100.0 + (seq % 900) / 10.0,
-                               float(100 + (seq % 50) * 20)))
+    # newest unsent = newest injected
+    seq_first = evtlog_seq_add(st1["next_seq"], -1)
+    expected_pairs = _evtlog_pairs(st1["next_seq"], count)
     matched = []
     ambient = 0
     cursor = 0
@@ -621,20 +695,21 @@ def i06_replay_reconnect(ctx):
                          matched[-1][0] if matched else None)]
     lines.append("replay icerik + en-yeni-once sirasi dogrulandi "
                  "(seq %d..%d; ortam kaydi=%d)" %
-                 (seq_first, seq_first - count + 1, ambient))
+                 (seq_first, evtlog_seq_add(seq_first, 1 - count), ambient))
 
     st2 = console_io.parse_evtlog_status(console_io.run_cmd(
         ctx.console, "iec104evtlog status", settle_s=4.0))
     if st2 is None:
         return "FAIL", ["iec104evtlog status (son) okunamadi"]
-    if st2["unsent"] and st2["next_seq"] <= st1["next_seq"]:
+    if st2["unsent"] and st2["next_seq"] == st1["next_seq"]:
         # No new records appeared after our injection, yet unsent
         # remains: our injected records were not drained.
         return "FAIL", ["unsent=%s hala dolu (yeni kayit yok, replay "
                         "bizim seq'leri birakmis)" % st2["unsent"]]
     lines.append("unsent durum=%s (yeni ortam kaydi=%s)" %
                  (st2["unsent"],
-                  max(0, (st2["next_seq"] or 0) - st1["next_seq"])))
+                  evtlog_seq_add((st2["next_seq"] or 0) - st1["next_seq"],
+                                 0)))
 
     # Closing snapshot: after the backlog drains the device re-sends the
     # current RF/trip state snapshot; the FULL expected set must arrive
@@ -665,10 +740,13 @@ def i06_replay_reconnect(ctx):
 
 
 def _evtlog_pairs(next_seq, count):
-    """(seq, current, duration) for the synthetic records of i06/i07."""
+    """(seq, current, duration) for the synthetic records of i06/i07.
+
+    Newest first. The sequence wraps 65534 -> 0 like the device log.
+    """
     pairs = []
     for offset in range(count):
-        seq = next_seq - 1 - offset
+        seq = evtlog_seq_add(next_seq, -1 - offset)
         pairs.append((seq,
                       100.0 + (seq % 900) / 10.0,
                       float(100 + (seq % 50) * 20)))
@@ -758,7 +836,8 @@ def i07_replay_retention(ctx):
                        settle_s=4.0)
     st1 = console_io.parse_evtlog_status(console_io.run_cmd(
         ctx.console, "iec104evtlog status", settle_s=4.0))
-    if st1 is None or st1["next_seq"] != st0["next_seq"] + count:
+    if st1 is None or st1["next_seq"] != evtlog_seq_add(st0["next_seq"],
+                                                        count):
         return "FAIL", ["evtlog test yazmadi: next_seq %s -> %s (beklenen "
                         "+%d)" % (st0["next_seq"],
                                   (st1 or {}).get("next_seq"), count)]
@@ -825,8 +904,12 @@ def i07_replay_retention(ctx):
         return "SKIP", [
             "kesim ucu yakalamadi: tum kayitlar ilk pencerede gonderildi "
             "ve isaretlendi - kesinti regressyonu koshulmadi (tekrar)"]
+    # Sira beklenen listeye gore denetlenir; sayisal siralama seq
+    # sarmasinda (65534 -> 0) yanlis sonuc verir.
+    newest_first = [seq for seq, _, _ in expected_pairs]
     for label, matched in (("pencere1", matched1), ("pencere2", matched2)):
-        if len(matched) > 1 and matched != sorted(matched, reverse=True):
+        positions = [newest_first.index(seq) for seq in matched]
+        if positions != sorted(positions):
             return "FAIL", ["%s sirasi bozuk (en-yeni-once beklenir): %s" %
                             (label, matched)]
     lines.append("birlesik tumul %d/%d; keside korunup ikinci pencereye "
@@ -837,7 +920,7 @@ def i07_replay_retention(ctx):
         ctx.console, "iec104evtlog status", settle_s=4.0))
     if st2 is None:
         return "FAIL", ["iec104evtlog status (son) okunamadi"]
-    if st2["unsent"] and st2["next_seq"] <= st1["next_seq"]:
+    if st2["unsent"] and st2["next_seq"] == st1["next_seq"]:
         return "FAIL", ["unsent=%s hala dolu (yeni kayit yok, replay "
                         "bizim seq'leri birakmis)" % st2["unsent"]]
     lines.append("unsent durum=%s" % st2["unsent"])

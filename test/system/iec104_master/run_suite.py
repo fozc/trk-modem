@@ -89,6 +89,43 @@ def unexpected_summary(frames):
         "%s=%d" % item for item in sorted(counts.items()))
 
 
+# Cihazin durumunu veya kalici kayitlarini degistiren secenekler.
+MUTATING_OPTIONS = ("enable_iec104_lines", "setup_feeders", "clock_sync",
+                    "mutate_eventlog", "periodic_test", "reset_test")
+
+
+def console_target_error(args, gsm_ip):
+    """Konsol baska cihaza aitse ve kosu cihazi degistirecekse hata metni.
+
+    Konsol IP'si okunamadiysa veya salt okunur kosuda None doner; cagiran
+    yalniz uyarir.
+    """
+    if not gsm_ip or gsm_ip == args.host or args.allow_console_ip_mismatch:
+        return None
+    if not any(getattr(args, option) for option in MUTATING_OPTIONS):
+        return None
+    return ("konsol IP %s != hedef %s; cihazi degistiren kosu yanlis "
+            "cihaza uygulanabilir (--allow-console-ip-mismatch ile "
+            "gecilir)" % (gsm_ip, args.host))
+
+
+def restore_bench_config(web, args, oracle_mod, saved_iec104, saved_rf):
+    """--enable-iec104-lines oncesi yapilandirmayi geri yukler ve dogrular."""
+    web.token = None
+    web.login(args.user, args.password or
+              oracle_mod.derive_admin_password(args.host))
+    if web.request("/config/iec104", saved_iec104)[0] != 200:
+        raise RuntimeError("IEC104 configuration restoration rejected")
+    restored = oracle_mod.read_oracle(web)
+    status, payload = web.request("/config/iec104")
+    if status != 200 or json.loads(payload) != saved_iec104:
+        raise RuntimeError("IEC104 configuration restoration mismatch")
+    if restored["rf_store"] != saved_rf:
+        raise RuntimeError("RF configuration differs after IEC104 bench run")
+    print("RESTORED: full IEC104 configuration matches; RF configuration "
+          "unchanged", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="IEC104 master acceptance suite (c104)", add_help=True)
@@ -123,6 +160,9 @@ def main():
     parser.add_argument("--case", action="append", default=None)
     parser.add_argument("--legacy-io-map", action="store_true",
                         help="expect firmware without IEC104 relay and DIN points")
+    parser.add_argument("--allow-console-ip-mismatch", action="store_true",
+                        help="konsol IP'si hedeften farkliyken cihazi "
+                             "degistiren kosuya izin ver (NAT vb.)")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--outdir", default=None)
     args = parser.parse_args()
@@ -189,6 +229,10 @@ def main():
                 console_state["gsm_ip"] != args.host:
             print("UYARI: konsol IP %s != hedef %s" %
                   (console_state["gsm_ip"], args.host))
+        target_error = console_target_error(args, console_state.get("gsm_ip"))
+        if target_error:
+            print("BLOCKED: %s" % target_error)
+            return 1
 
         if args.enable_iec104_lines:
             status, payload = web.request("/config/iec104")
@@ -276,6 +320,17 @@ def main():
         master = None
         jsonl.close()
 
+        # Geri yukleme ozetten once yapilir: basarisizsa manifest PASS
+        # gostermemelidir.
+        if saved_iec104 is not None:
+            try:
+                restore_bench_config(web, args, oracle_mod, saved_iec104,
+                                     saved_rf)
+            except Exception as error:    # noqa: BLE001
+                results["restore_configuration"] = "ERROR"
+                print("ERROR: restore_configuration: %s" % error, flush=True)
+            saved_iec104 = None
+
         # ---- summary ----------------------------------------------------
         counts = {key: sum(1 for value in results.values() if value == key)
                   for key in ("PASS", "FAIL", "SKIP", "DEFERRED", "ERROR")}
@@ -312,18 +367,10 @@ def main():
         if master is not None:
             master.stop()
         try:
+            # Yalniz ozetten once cikilan (hata/erken donus) yolda calisir.
             if saved_iec104 is not None:
-                web.token = None
-                web.login(args.user, args.password or oracle_mod.derive_admin_password(args.host))
-                if web.request("/config/iec104", saved_iec104)[0] != 200:
-                    raise RuntimeError("IEC104 configuration restoration rejected")
-                restored = oracle_mod.read_oracle(web)
-                status, payload = web.request("/config/iec104")
-                if status != 200 or json.loads(payload) != saved_iec104:
-                    raise RuntimeError("IEC104 configuration restoration mismatch")
-                if restored["rf_store"] != saved_rf:
-                    raise RuntimeError("RF configuration differs after IEC104 bench run")
-                print("RESTORED: full IEC104 configuration matches; RF configuration unchanged", flush=True)
+                restore_bench_config(web, args, oracle_mod, saved_iec104,
+                                     saved_rf)
         finally:
             if console is not None:
                 console.close()

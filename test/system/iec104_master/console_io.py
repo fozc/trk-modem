@@ -34,6 +34,16 @@ def parse_gsm_ip(text):
     return match.group(1) if match else None
 
 
+# spi_flash_log.c seq_next(): sira numarasi 0..65534 arasinda doner; 65535
+# bos slot icin ayrilmistir.
+EVTLOG_SEQ_MODULO = 65535
+
+
+def evtlog_seq_add(seq, delta):
+    """Olay gunlugu sira numarasina sarma kuraliyla delta ekler."""
+    return (seq + delta) % EVTLOG_SEQ_MODULO
+
+
 def parse_evtlog_status(text):
     """Parse iec104evtlog status -> dict or None on missing output."""
     if "next_seq" not in text:

@@ -7,7 +7,10 @@ import time
 
 import apdu
 import console_io
+import oracle as oracle_mod
 from wire_master import WireMaster
+
+BROADCAST_CA = 65535
 
 
 def _open(ctx, auto_ack=True):
@@ -40,6 +43,16 @@ def wait_listener(ctx):
 
 def j01_negative_commands(ctx):
     """Unsupported controls and invalid reset requests must not execute."""
+    ca = ctx.oracle["ca"]
+    # Genel adres (65535) reset icin kabul edilir; yanlis CA olarak secilirse
+    # asagidaki IOA=0, QRP=1 istegi cihazi gercekten yeniden baslatir.
+    wrong_ca = 2 if ca == 1 else 1
+    # Reset IOA=0 veya yapilandirilmis ModemReset adresiyle kabul edilir;
+    # "gecersiz" adres ikisinden de farkli olmalidir.
+    reset_ioa = ctx.oracle.get("reset_ioa", 0)
+    invalid_ioa = 0xFFFFFD if reset_ioa != 0xFFFFFD else 0xFFFFFC
+    if wrong_ca in (ca, BROADCAST_CA) or invalid_ioa in (0, reset_ioa):
+        return "FAIL", ["Negative reset fixture would address the device"]
     wire = _open(ctx)
     single_rejection = 47 if ctx.oracle.get("local_io") else 44
     checks = [(45, bytes(4), 6, None, single_rejection),
@@ -49,12 +62,14 @@ def j01_negative_commands(ctx):
               (50, bytes(8), 6, None, 44),
               (105, bytes((0, 0, 0, 2)), 6, None, 7),
               (105, bytes((0, 0, 0, 255)), 6, None, 7),
-              (105, bytes((253, 255, 255, 1)), 6, None, 7),
+              (105, invalid_ioa.to_bytes(3, "little") + b"\x01", 6, None, 7),
               (105, bytes((0, 0, 0, 1)), 20, None, 45),
-              (105, bytes((0, 0, 0, 1)), 6,
-               1 if ctx.oracle["ca"] == 65535 else ctx.oracle["ca"] + 1, 46)]
+              (105, bytes((0, 0, 0, 1)), 6, wrong_ca, 46)]
     for qoi in (20, 21, 22, 23, 24):
         checks.append((100, bytes((1, 0, 0, qoi)), 6, None, 47))
+    # Desteklenmeyen QOI (20..24 disi) olumsuz ACT_CON alir.
+    for qoi in (19, 25):
+        checks.append((100, bytes((0, 0, 0, qoi)), 6, None, 7))
     clock = bytes((1, 0, 0, 0, 0, 23, 12, 11, 3, 26))
     checks.append((103, clock, 6, None, 47))
     lines = []
@@ -86,13 +101,85 @@ def _status(ctx):
     return state
 
 
-def _matching_fault(frame, seq):
+def _fixture_record(ctx, seq):
+    """iec104_event_log_test() kaydinin beklenen IOA ve degerleri.
+
+    Fider, faz, sinif ve durumlar sira numarasindan turetilir. Kullanimda
+    hat yoksa firmware butun hatlari sirayla kullanir.
+    """
+    feeders = [line for line in ctx.oracle["lines"] if line["in_use"]] or \
+        ctx.oracle["lines"]
+    line = feeders[seq % len(feeders)]
+    first = (oracle_mod.fault_block_start(line, seq % 2 == 1) +
+             (seq % 3) * oracle_mod.FAULT_IOAS_PER_PHASE)
+    return {"seq": seq, "ca": ctx.oracle["ca"], "oa": ctx.oracle["oa"],
+            "values": {first: 100 + seq % 900 / 10,
+                       first + 1: 100 + seq % 50 * 20},
+            "points": {first + 2: seq % 2,
+                       first + 3: 1 if seq % 3 == 0 else 0}}
+
+
+def _is_record_asdu(frame, record, type_id):
+    """Kendiliginden gonderim basligi: COT 3, P/N=0, T=0, istasyonun CA ve
+    OA degeri. Nesne sayisi iki ve govde tam olmalidir."""
     asdu = frame[3].get("asdu") or {}
-    objects = asdu.get("objects", [])
-    return (frame[1] == "rx" and asdu.get("type") == apdu.TYPE_M_ME_TF_1
-            and asdu.get("cot") == 3 and len(objects) == 2 and
-            abs(objects[0]["value"] - (100 + seq % 900 / 10)) < 0.051 and
-            abs(objects[1]["value"] - (100 + seq % 50 * 20)) < 0.5)
+    return (frame[1] == "rx" and asdu.get("type") == type_id and
+            asdu.get("cot") == 3 and asdu.get("pn") == 0 and
+            asdu.get("test") == 0 and asdu.get("ca") == record["ca"] and
+            asdu.get("oa") == record["oa"] and
+            len(asdu.get("objects", [])) == 2)
+
+
+def _matching_fault(frame, record):
+    """Kaydin ilk ASDU'su: akim ve sure, kaydin kendi IOA'larinda."""
+    if not _is_record_asdu(frame, record, apdu.TYPE_M_ME_TF_1):
+        return False
+    got = {obj["ioa"]: obj["value"] for obj in frame[3]["asdu"]["objects"]}
+    first = min(record["values"])
+    return (set(got) == set(record["values"]) and
+            abs(got[first] - record["values"][first]) < 0.051 and
+            abs(got[first + 1] - record["values"][first + 1]) < 0.5)
+
+
+def _matching_states(frame, record):
+    """Kaydin ikinci ASDU'su: enerji ve yuk akimi durumu."""
+    return (_is_record_asdu(frame, record, apdu.TYPE_M_SP_TB_1) and
+            {obj["ioa"]: obj["siq"]["value"]
+             for obj in frame[3]["asdu"]["objects"]} == record["points"])
+
+
+def _time_tag_error(*frames):
+    """Kaydin ASDU'lari kaydin tek zaman etiketini tasir; farkli etiket,
+    karenin baska bir kayda ya da baska bir gonderime ait oldugunu gosterir."""
+    tags = [obj.get("time") for frame in frames
+            for obj in frame[3]["asdu"]["objects"]]
+    if any(tag != tags[0] for tag in tags):
+        return "record ASDUs carry different time tags"
+    return None
+
+
+def _acknowledge_through(wire, frame):
+    """Yalniz verilen kareye kadar onaylar. wire.acknowledge() alinan her
+    seyi onaylar; ayni TCP parcasinda gelmis kayit karelerini de kapsardi."""
+    control = ((frame[3]["vs"] + 1) & 0x7fff) << 1
+    wire._send(bytes((0x68, 4, 1, 0, control & 255, control >> 8)))
+
+
+def _wait_unacked(wire, predicate, timeout_s, t0):
+    """Beklenen kareyi onaylamadan bekler; ondan once gelenleri onaylar.
+
+    Onaysiz kalan ilgisiz kareler (acilis goruntusu, komut yaniti) kucuk K
+    penceresini doldurur ve beklenen karenin gonderimini durdurur.
+    """
+    deadline = time.monotonic() + timeout_s
+    acknowledged = None
+    while True:
+        ok, frame = wire.wait(predicate, 1, t0=t0)
+        if ok or time.monotonic() >= deadline or not wire.is_connected:
+            return ok, frame
+        if wire.receive_sn != acknowledged:
+            wire.acknowledge()
+            acknowledged = wire.receive_sn
 
 
 def _ack_retention(ctx, disconnect):
@@ -106,62 +193,90 @@ def _ack_retention(ctx, disconnect):
         return "SKIP", ["Drain existing backlog first: %d" % before["unsent"]]
     console_io.run_cmd(ctx.console, "iec104evtlog test 1", settle_s=2)
     added = _status(ctx)
-    if added["next_seq"] != before["next_seq"] + 1 or added["unsent"] != 1:
+    if (added["next_seq"] != console_io.evtlog_seq_add(before["next_seq"], 1)
+            or added["unsent"] != 1):
         return "FAIL", ["Synthetic fixture was not persisted"]
     seq = before["next_seq"]
+    record = _fixture_record(ctx, seq)
     wire = _open(ctx, auto_ack=False)
     try:
         start = time.monotonic()
         # Acknowledge initialization so its t1 does not overlap fallback.
-        ok, _ = wire.wait(lambda f: f[1] == "rx" and
-                          (f[3].get("asdu") or {}).get("type") == 70,
-                          10, t0=start - 5)
+        ok, initialization = wire.wait(lambda f: f[1] == "rx" and
+            (f[3].get("asdu") or {}).get("type") == 70, 10, t0=start - 5)
         if not ok:
             return "FAIL", ["Initialization ASDU missing"]
-        wire.acknowledge()
-        initialized_sn = wire.receive_sn
-        ok, measured = wire.wait(lambda f: _matching_fault(f, seq),
-                                  40, t0=start)
+        _acknowledge_through(wire, initialization)
+        # Kayit, baslatma karesiyle ayni TCP parcasinda gelmis olabilir;
+        # arama _open() donusunden degil baslatma karesinden baslar.
+        ok, measured = _wait_unacked(
+            wire, lambda f: _matching_fault(f, record), 40, initialization[0])
         if not ok:
-            return "FAIL", ["Automatic replay missing or content mismatch"]
-        ok, _ = wire.wait(lambda f: f[1] == "rx" and
-                          (f[3].get("asdu") or {}).get("type") == 30 and
-                          (f[3].get("asdu") or {}).get("cot") == 3,
-                          5, t0=measured[0])
-        if not ok or _status(ctx)["unsent"] != 1:
+            return "FAIL", ["Automatic replay: measurement ASDU missing or "
+                            "content mismatch"]
+        if _status(ctx)["unsent"] != 1:
             return "FAIL", ["Record consumed before complete master ACK"]
         if disconnect:
+            # K=1 iken durum ASDU'su olcum onaylanmadan gonderilmez; ilk
+            # baglantida yalniz olcum ASDU'su aranir.
             wire.stop()
             if _status(ctx)["unsent"] != 1:
                 return "FAIL", ["Unacknowledged record lost at disconnect"]
             wire = _open(ctx)
             start = time.monotonic()
-            ok, _ = wire.wait(lambda f: _matching_fault(f, seq),
-                              45, t0=start - 5)
+            # Both ASDUs must come again; the auto-ACK then consumes them.
+            ok, replayed = wire.wait(lambda f: _matching_fault(f, record),
+                                     45, t0=start - 5)
             if not ok:
-                return "FAIL", ["Unacknowledged record not replayed"]
-            # Receive and ACK the second ASDU as well.
-            wire.wait(lambda f: f[1] == "rx" and
-                      (f[3].get("asdu") or {}).get("type") == 30,
-                      10, t0=start - 5)
+                return "FAIL", ["Unacknowledged record replay: measurement "
+                                "ASDU missing or content mismatch"]
+            ok, states = wire.wait(lambda f: _matching_states(f, record),
+                                   10, t0=replayed[0])
+            if not ok:
+                return "FAIL", ["Unacknowledged record replay: state ASDU "
+                                "missing or content mismatch"]
+            # Kayit zamani kalici gunlukten gelir; yeniden gonderimde
+            # degismemelidir.
+            error = _time_tag_error(measured, replayed, states)
+            if error:
+                return "FAIL", ["Unacknowledged record replay: " + error]
         else:
-            # Do not piggyback an ACK for the fault while testing QRP=2.
+            # Yalniz ilk ASDU'yu onayla: kayit son ASDU onaylanmadan
+            # tuketilmemelidir. K=1 iken durum ASDU'su ancak bu onaydan
+            # sonra gelir.
+            _acknowledge_through(wire, measured)
+            ok, states = _wait_unacked(
+                wire, lambda f: _matching_states(f, record), 15, measured[0])
+            if not ok:
+                return "FAIL", ["Automatic replay: state ASDU missing or "
+                                "content mismatch"]
+            error = _time_tag_error(measured, states)
+            if error:
+                return "FAIL", ["Automatic replay: " + error]
+            if _status(ctx)["unsent"] != 1:
+                return "FAIL", ["Record consumed after ACK of its first ASDU only"]
+            # QRP=2 durum ASDU'sunu onaylamadan gonderilir. Pencere doluysa
+            # (kucuk K veya bekleyen baska kareler) ret yaniti son onaydan
+            # sonra gelir; bu yuzden yanit en sonda aranir.
             requested = time.monotonic()
             wire.command(105, bytes((0, 0, 0, 2)),
-                         acknowledge_sn=initialized_sn)
-            rejected, response = wire.wait(lambda f: f[1] == "rx" and
-                (f[3].get("asdu") or {}).get("type") == 105,
-                10, t0=requested)
-            if (not rejected or response[3]["asdu"]["pn"] != 1 or
-                    response[3]["asdu"]["cot"] != 7 or
-                    _status(ctx)["unsent"] != 1):
-                return "FAIL", ["QRP=2 did not reject while preserving pending"]
+                         acknowledge_sn=states[3]["vs"])
+            wire.wait(lambda f: apdu.frame_is_i_asdu(f, "rx", 105), 3,
+                      t0=requested)
+            if _status(ctx)["unsent"] != 1:
+                return "FAIL", ["QRP=2 dropped the pending record"]
+            wire.auto_ack = True
             wire.acknowledge()
+            rejected, _ = wire.wait(lambda f: apdu.frame_is_i_asdu(
+                f, "rx", 105, cot=7, pn=1), 15, t0=requested)
+            if not rejected:
+                return "FAIL", ["QRP=2 was not rejected"]
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             if _status(ctx)["unsent"] == 0:
                 return "PASS", ["seq=%d retained without ACK; %s; unsent=0" %
-                                (seq, "replayed after link loss" if disconnect
+                                (seq, "replayed after link loss with the "
+                                 "same time tag" if disconnect
                                  else "consumed only after explicit ACK")]
         return "FAIL", ["Record still pending after ACK"]
     finally:
@@ -191,12 +306,21 @@ def j04_invalid_clock(ctx):
                    bytes((0, 0, 0, 12, 31, 2, 26)))
         for timestamp in invalid:
             start = time.monotonic()
-            wire.command(103, bytes(3) + timestamp)
+            payload = bytes(3) + timestamp
+            wire.command(103, payload)
             ok, frame = wire.wait(lambda f: f[1] == "rx" and
                                  (f[3].get("asdu") or {}).get("type") == 103,
                                  15, t0=start)
-            if not ok or frame[3]["asdu"]["pn"] != 1:
-                return "FAIL", ["Invalid clock was not rejected"]
+            if not ok:
+                return "FAIL", ["Invalid clock response missing"]
+            asdu = frame[3]["asdu"]
+            # Gecersiz zaman adres/tip hatasi degildir: istasyon adresiyle
+            # olumsuz ACT_CON ve istegin govdesi beklenir.
+            if (asdu["pn"] != 1 or asdu["cot"] != 7 or
+                    asdu["ca"] != ctx.oracle["ca"] or
+                    frame[2][12:] != payload):
+                return "FAIL", ["Invalid clock not rejected by a negative "
+                                "ACT_CON: " + str(asdu)]
         after = console_io.observe_console_time(ctx.console)
         if after is None:
             return "FAIL", ["RTC closing observation missing"]

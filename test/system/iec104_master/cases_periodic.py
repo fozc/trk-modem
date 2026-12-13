@@ -4,6 +4,15 @@ import time
 
 from cases_wire import wait_listener
 
+PERIOD_S = 5
+# Gozlem payi: cevrimin gonderim suresi ve GSM gecikmesi. Cihazin araligini
+# uzatmaz; iki katini asan aralik yanlis periyot sayilir.
+MAX_CYCLE_GAP_S = 2 * PERIOD_S
+# Yayin basladiktan sonra aileler ara vermeden gider (send_periodic_update);
+# yeni cevrim ise oncekinin bitisinden en erken PERIOD_S - 1 s sonra baslar.
+# Bu sureye yayilan kareler tek cevrim sayilamaz.
+MAX_CYCLE_SPAN_S = PERIOD_S - 1
+
 
 def validate_frame(frame, currents, states, ca, oa):
     if frame[1] == "unexpected" and "INVALID_COT" in str(frame[3]):
@@ -13,6 +22,8 @@ def validate_frame(frame, currents, states, ca, oa):
         return set()
     if asdu.get("ca") != ca or asdu.get("oa") != oa:
         raise AssertionError("Periodic CA/OA mismatch")
+    if asdu.get("pn") != 0 or asdu.get("test") != 0:
+        raise AssertionError("Periodic P/N or T flag set")
     seen = set()
     for obj in asdu.get("objects", []):
         ioa = obj["ioa"]
@@ -44,7 +55,7 @@ def p01_periodic(ctx):
     if status != 200:
         raise RuntimeError("Periodic baseline config unavailable")
     saved = json.loads(body)
-    target = dict(saved, PeriodicSend=5)
+    target = dict(saved, PeriodicSend=PERIOD_S)
     (ctx.outdir / "periodic-config-before.json").write_text(
         body, encoding="utf-8")
     ctx.master.stop()
@@ -60,6 +71,7 @@ def p01_periodic(ctx):
         seen = set()
         cycles = 0
         consumed = 0
+        opened_at = started
         completed_at = []
         deadline = started + 35
         while time.monotonic() < deadline:
@@ -72,8 +84,25 @@ def p01_periodic(ctx):
                     ioas = {obj["ioa"] for obj in asdu.get("objects", [])}
                     if not ioas or not ioas <= expected:
                         continue
-                seen |= validate_frame(frame, currents, states,
+                fresh = validate_frame(frame, currents, states,
                                        ctx.oracle["ca"], ctx.oracle["oa"])
+                # Yayin akim ailesiyle baslar (send_periodic_update). Akim
+                # tasiyan ilk kare cevrimi acar; daha once gelen durum
+                # kareleri (kapanis goruntusu vb.) bu cevrime sayilmaz.
+                if fresh & currents:
+                    if not seen & currents:
+                        seen.clear()
+                        opened_at = frame[0]
+                    elif fresh & seen:
+                        return "FAIL", ["Periodic cycle restarted before "
+                                        "completion; missing=%s" %
+                                        sorted(expected - seen)]
+                if (fresh and seen & currents and
+                        frame[0] - opened_at >= MAX_CYCLE_SPAN_S):
+                    return "FAIL", ["Periodic cycle split across %.1f s; "
+                                    "missing=%s" % (frame[0] - opened_at,
+                                                    sorted(expected - seen))]
+                seen |= fresh
                 if seen == expected:
                     cycles += 1
                     completed_at.append(frame[0])
@@ -84,8 +113,12 @@ def p01_periodic(ctx):
                        (frame[3].get("asdu") or {}).get("type") == 100
                        for frame in frames):
                     return "FAIL", ["Refresh was solicited by a GI"]
-                if completed_at[1] - completed_at[0] < 4:
+                gap = completed_at[1] - completed_at[0]
+                if gap < PERIOD_S - 1:
                     return "FAIL", ["Refresh cycles arrived before the configured interval"]
+                if gap > MAX_CYCLE_GAP_S:
+                    return "FAIL", ["Refresh cycles %.1f s apart; configured %d s" %
+                                    (gap, PERIOD_S)]
                 return "PASS", ["Two COT=3 time-tagged refresh cycles; %d IOAs; no GI" %
                                 len(expected)]
             time.sleep(0.1)

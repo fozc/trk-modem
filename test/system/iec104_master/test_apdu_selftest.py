@@ -128,6 +128,15 @@ for type_id, body in ((13, b"\x06\x04\x00\x00\x00\x00\x00"),
     check("untimed_truncated_%d" % type_id, "objects" not in short and
           "body_hex" in short)
 
+# Sabit uzunluklu tipte nesnelerden sonra kalan baytlar gecerli sayilmaz.
+for type_id, body in ((13, b"\x06\x04\x00\x00\x00\x00\x00\x00"),
+                      (1, b"\x10\x04\x00\x00"),
+                      (100, b"\x00\x00\x00\x14")):
+    exact = apdu.parse_asdu(bytes([type_id, 1, 20, 0, 1, 0]) + body)
+    extra = apdu.parse_asdu(bytes([type_id, 1, 20, 0, 1, 0]) + body + b"\x00")
+    check("trailing_bytes_rejected_%d" % type_id, "objects" in exact and
+          "objects" not in extra and "body_hex" in extra)
+
 print("\n%d/%d OK" % (
-    22 - len(FAILURES), 22))
+    25 - len(FAILURES), 25))
 raise SystemExit(1 if FAILURES else 0)

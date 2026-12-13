@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import time
 import socket
+import struct
 import unittest
 
 import cases_wire
@@ -11,21 +12,25 @@ import oracle
 
 
 class NegativeCases(unittest.TestCase):
-    def run_negative(self, positive=False, missing=False, wrong_cot=False):
+    def run_negative(self, positive=False, missing=False, wrong_cot=False,
+                     oracle=None, sent=None):
         class Wire:
             def __init__(self, *args, **kwargs):
-                self.sent = []
+                pass
 
             def connect(self):
                 return True
 
             def command(self, type_id, payload, cot, ca):
+                # Sifir olmayan IOA 47 ile, desteklenmeyen QOI/QRP olumsuz
+                # ACT_CON ile reddedilir.
                 rejection = (44 if type_id in (45, 46, 48, 49, 50) else
                              46 if ca is not None else 45 if cot == 20 else
-                             47 if type_id in (100, 103) else 7)
+                             47 if type_id in (100, 103) and payload[0] else 7)
                 self.asdu = {"type": type_id, "pn": 0 if positive else 1,
                              "cot": 3 if wrong_cot else rejection}
-                self.sent.append(type_id)
+                if sent is not None:
+                    sent.append((type_id, payload, ca))
 
             def wait(self, predicate, timeout, t0):
                 frame = (time.monotonic(), "rx", b"", {"asdu": self.asdu})
@@ -37,14 +42,46 @@ class NegativeCases(unittest.TestCase):
                 pass
 
         ctx = SimpleNamespace(master=SimpleNamespace(host="unused", port=0,
-                              evidence=None, stop=Mock()), oracle={"ca": 1})
+                              evidence=None, stop=Mock()),
+                              oracle=oracle or {"ca": 1})
         with patch.object(cases_wire, "WireMaster", Wire):
             return cases_wire.j01_negative_commands(ctx)
 
     def test_all_expected_rejections_pass(self):
         verdict, lines = self.run_negative()
         self.assertEqual("PASS", verdict)
-        self.assertEqual(16, len(lines))
+        self.assertEqual(18, len(lines))
+
+    def test_wrong_common_address_is_never_broadcast_or_the_station(self):
+        # CA 65534 iken eski secim 65535 (genel adres) uretiyor ve IOA=0,
+        # QRP=1 istegi gercek reset oluyordu.
+        for ca in (1, 2, 65534):
+            sent = []
+            self.assertEqual("PASS", self.run_negative(
+                oracle={"ca": ca}, sent=sent)[0])
+            wrong = [item[2] for item in sent if item[2] is not None]
+            self.assertEqual(1, len(wrong))
+            self.assertNotIn(wrong[0], (ca, 65535))
+
+    def test_invalid_reset_address_avoids_the_configured_reset_point(self):
+        for reset_ioa in (0, 10001, 0xFFFFFD, 0xFFFFFC):
+            sent = []
+            self.assertEqual("PASS", self.run_negative(
+                oracle={"ca": 1, "reset_ioa": reset_ioa}, sent=sent)[0])
+            # QRP=1 tasiyan ve CA/COT ile reddedilmeyen tek istek budur.
+            accepted_value = [int.from_bytes(payload[:3], "little")
+                              for type_id, payload, ca in sent
+                              if type_id == 105 and payload[3] == 1
+                              and ca is None and payload[:3] != bytes(3)]
+            self.assertEqual(1, len(accepted_value))
+            self.assertNotIn(accepted_value[0], (0, reset_ioa))
+
+    def test_unsupported_interrogation_qualifiers_are_requested(self):
+        sent = []
+        self.run_negative(sent=sent)
+        qualifiers = [payload[3] for type_id, payload, _ in sent
+                      if type_id == 100 and payload[:3] == bytes(3)]
+        self.assertEqual([19, 25], qualifiers)
 
     def test_positive_ack_cannot_pass_negative_case(self):
         self.assertEqual("FAIL", self.run_negative(positive=True)[0])
@@ -128,16 +165,23 @@ class NegativeCases(unittest.TestCase):
             cases_wire._open(ctx)
         self.assertEqual(["connect", "stop", "stop"], calls)
 
-    def run_clock(self, positive=False, jump=False):
+    def run_clock(self, positive=False, jump=False, cot=7, ca=1, echo=True):
         wire = Mock()
+        sent = {}
+
+        def command(type_id, payload):
+            sent["payload"] = payload
 
         def response(predicate, timeout, t0):
-            frame = (time.monotonic(), "rx", b"",
-                     {"asdu": {"type": 103, "pn": 0 if positive else 1}})
+            body = sent["payload"] if echo else bytes(len(sent["payload"]))
+            frame = (time.monotonic(), "rx", bytes(12) + body,
+                     {"asdu": {"type": 103, "pn": 0 if positive else 1,
+                               "cot": cot, "ca": ca}})
             return (True, frame) if predicate(frame) else (False, None)
 
+        wire.command.side_effect = command
         wire.wait.side_effect = response
-        ctx = SimpleNamespace(console=object())
+        ctx = SimpleNamespace(console=object(), oracle={"ca": 1})
         before = (2026, 10, 19, 14, 0, 0)
         after = (2026, 10, 19, 12 if jump else 14, 0, 1)
         with patch.object(cases_wire, "_open", return_value=wire):
@@ -153,6 +197,276 @@ class NegativeCases(unittest.TestCase):
         self.assertEqual("FAIL", self.run_clock(positive=True))
         self.assertEqual("FAIL", self.run_clock(jump=True))
 
+    def test_invalid_clock_requires_negative_act_con_from_the_station(self):
+        # Eski denetim yalniz P/N bitine bakiyordu.
+        self.assertEqual("FAIL", self.run_clock(cot=44))
+        self.assertEqual("FAIL", self.run_clock(ca=2))
+        self.assertEqual("FAIL", self.run_clock(echo=False))
+
+
+class RetentionDut:
+    """Soket duzeyinde senaryolu cihaz: K penceresi, kalici kayit ve onay.
+
+    Vakalar gercek WireMaster uzerinden calisir; zaman suzgeci, N(S)/N(R)
+    takibi ve onay kareleri uretim kodundan gelir. Saat sanaldir: bos
+    alim, istenen zaman asimi kadar ilerletir.
+
+    Kayit seq 200: gecici ariza, faz 2 -> IOA 100120..100123 (hat 0).
+    """
+
+    TIME = bytes((0xE8, 3, 2, 3, 19, 10, 26))
+    HEADER = bytes((3, 0, 1, 0))        # COT 3, OA 0, CA 1
+
+    def __init__(self, k=12, before=0, after=0, **faults):
+        self.k, self.before, self.after = k, before, after
+        self.faults = faults
+        # Kayit ASDU'larinin basligi: COT 3, OA 0, CA 1.
+        self.record_header = faults.get("record_header", self.HEADER)
+        self.clock = [1000.0]
+        self.consumed = False
+        self.has_first_only_ack = False
+        self.connections = 0
+
+    def session_asdus(self):
+        """Baglantida siradaki ASDU'lar: (rol, bayt)."""
+        other = bytes((30, 1)) + self.HEADER + bytes((0x10, 4, 0, 0)) + \
+            self.TIME
+        asdus = [("other", bytes((70, 1, 4, 0, 1, 0, 0, 0, 0, 0)))]
+        asdus += [("other", other)] * self.before
+        if not self.consumed:
+            is_replay = self.connections > 1
+            stamp = self.TIME
+            if is_replay and self.faults.get("replay_time_changes"):
+                stamp = bytes((0xE8, 3, 9)) + self.TIME[3:]
+            asdus.append(("measured", bytes((36, 2)) + self.record_header +
+                          (100120).to_bytes(3, "little") +
+                          struct.pack("<f", 120.0) + bytes(1) + stamp +
+                          (100121).to_bytes(3, "little") +
+                          struct.pack("<f", 100.0) + bytes(1) + stamp))
+            if not (is_replay and self.faults.get("replay_drops_states")):
+                first = self.faults.get("states_ioa", 100122)
+                stamp = self.faults.get("states_time", stamp)
+                asdus.append(("states", bytes((30, 2)) + self.record_header +
+                              first.to_bytes(3, "little") + bytes(1) + stamp +
+                              (first + 1).to_bytes(3, "little") + bytes(1) +
+                              stamp))
+        return asdus + [("other", other)] * self.after
+
+    def connect(self, *args, **kwargs):
+        self.connections += 1
+        return DutSocket(self)
+
+
+class DutSocket:
+    def __init__(self, dut):
+        self.dut = dut
+        self.queue = []
+        self.out = bytearray()
+        self.send_sn = self.acked_sn = self.receive_sn = 0
+        self.record_sn = {}
+        self.timeout = 0
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
+
+    def close(self):
+        pass
+
+    def sendall(self, raw):
+        frame = cases_wire.apdu.parse_apdu(raw)
+        if frame["kind"] == "U":
+            self.out += bytes.fromhex("68040b000000")
+            self.queue = self.dut.session_asdus()
+            return
+        self.acknowledge(frame["vr"])
+        if frame["kind"] == "I":
+            # Vakalarin gonderdigi tek komut QRP=2'dir: olumsuz ACT_CON.
+            self.receive_sn += 1
+            cause = 7 if self.dut.faults.get("accepts_reset") else 0x47
+            self.queue.append(("other", raw[6:8] + bytes((cause,)) + raw[9:]))
+
+    def acknowledge(self, receive_sn):
+        dut, measured = self.dut, self.record_sn.get("measured")
+        if receive_sn < self.acked_sn or receive_sn > self.send_sn:
+            raise AssertionError("Master N(R) outside the sent range")
+        self.acked_sn = receive_sn
+        last = self.record_sn.get("states")
+        if last is None and dut.faults.get("replay_drops_states"):
+            last = measured
+        if measured is not None and receive_sn > measured:
+            if last is not None and receive_sn > last:
+                dut.consumed = True
+            else:
+                dut.has_first_only_ack = True
+                dut.consumed |= bool(dut.faults.get("consumes_on_first_ack"))
+
+    def recv(self, size):
+        while self.queue and self.send_sn - self.acked_sn < self.dut.k:
+            role, asdu = self.queue.pop(0)
+            self.record_sn[role] = self.send_sn
+            tx, rx = self.send_sn << 1, self.receive_sn << 1
+            self.out += bytes((0x68, len(asdu) + 4, tx & 255, tx >> 8,
+                               rx & 255, rx >> 8)) + asdu
+            self.send_sn += 1
+        if not self.out:
+            self.dut.clock[0] += self.timeout
+            raise socket.timeout
+        self.dut.clock[0] += 0.01
+        data = bytes(self.out)
+        self.out.clear()
+        return data
+
+
+class AckRetentionCases(unittest.TestCase):
+    def run_case(self, case, dut):
+        calls = [0]
+
+        def status(ctx):
+            # Konsol sorgusu gercekte yaklasik 2 s surer.
+            dut.clock[0] += 2
+            calls[0] += 1
+            if calls[0] == 1:
+                return {"next_seq": 200, "unsent": 0}
+            return {"next_seq": 201, "unsent": 0 if dut.consumed else 1}
+
+        ctx = SimpleNamespace(
+            args=SimpleNamespace(mutate_eventlog=True), console=object(),
+            expected={"station": {1030}},
+            master=SimpleNamespace(stop=Mock(), host="unused", port=0,
+                                   evidence=None, is_stopped=True),
+            oracle={"ca": 1, "oa": 0,
+                    "lines": [{"index": 0, "in_use": True,
+                               "temp_fault_base": 100000,
+                               "perm_fault_base": 200000}]})
+
+        def monotonic():
+            # Gercek saat her okumada ilerler: baglanti acilirken ayni TCP
+            # parcasinda gelen kareler sonraki okumadan eski kalir.
+            dut.clock[0] += 0.0001
+            return dut.clock[0]
+
+        with patch.object(cases_wire, "_status", side_effect=status), \
+                patch.object(cases_wire, "wait_listener"), \
+                patch.object(cases_wire.console_io, "run_cmd"), \
+                patch.object(socket, "create_connection", dut.connect), \
+                patch.object(time, "monotonic", monotonic):
+            return case(ctx)
+
+    def test_withheld_ack_passes_for_every_window_and_pending_load(self):
+        # K=1: durum ASDU'su ancak olcum onaylaninca gelir; K=2: ret yaniti
+        # pencere acilana kadar bekler. Ikisi de dogru davranistir.
+        for k in (1, 2, 3, 12):
+            for before, after in ((0, 0), (2, 0), (0, 2), (1, 1)):
+                dut = RetentionDut(k=k, before=before, after=after)
+                verdict, lines = self.run_case(cases_wire.j02_withheld_ack, dut)
+                self.assertEqual("PASS", verdict, (k, before, after, lines))
+                self.assertTrue(dut.has_first_only_ack)
+
+    def test_record_consumed_by_partial_ack_fails(self):
+        for k in (1, 12):
+            verdict, lines = self.run_case(
+                cases_wire.j02_withheld_ack,
+                RetentionDut(k=k, consumes_on_first_ack=True))
+            self.assertEqual("FAIL", verdict)
+            self.assertIn("first ASDU only", lines[0])
+
+    def test_unrelated_state_report_is_not_the_record(self):
+        # Eski denetim COT=3 tasiyan herhangi bir tip 30 karesini kabul ediyordu.
+        for fault in ({"states_ioa": 1040},
+                      {"states_time": bytes((0xE8, 3, 9, 3, 19, 10, 26))}):
+            verdict, _ = self.run_case(cases_wire.j02_withheld_ack,
+                                       RetentionDut(**fault))
+            self.assertEqual("FAIL", verdict)
+
+    def test_accepted_reset_qualifier_fails(self):
+        verdict, lines = self.run_case(cases_wire.j02_withheld_ack,
+                                       RetentionDut(accepts_reset=True))
+        self.assertEqual("FAIL", verdict)
+        self.assertIn("QRP=2", lines[0])
+
+    def test_record_with_a_wrong_spontaneous_header_is_not_the_record(self):
+        # Yanlis CA, OA, P/N=1 ve T=1: icerik dogru olsa da kayit sayilmaz.
+        for header in (bytes((3, 0, 2, 0)), bytes((3, 9, 1, 0)),
+                       bytes((0x43, 0, 1, 0)), bytes((0x83, 0, 1, 0))):
+            for case in (cases_wire.j02_withheld_ack,
+                         cases_wire.j03_lost_ack_reconnect):
+                verdict, _ = self.run_case(case,
+                                           RetentionDut(record_header=header))
+                self.assertEqual("FAIL", verdict, header.hex())
+
+    def test_reconnect_passes_for_every_window(self):
+        for k in (1, 2, 12):
+            dut = RetentionDut(k=k, before=1, after=1)
+            verdict, lines = self.run_case(cases_wire.j03_lost_ack_reconnect,
+                                           dut)
+            self.assertEqual("PASS", verdict, (k, lines))
+            self.assertEqual(2, dut.connections)
+
+    def test_reconnect_requires_both_asdus_of_the_record(self):
+        # Ikinci ASDU yeniden gelmezse cihaz kaydi tuketmis olsa da FAIL.
+        verdict, lines = self.run_case(cases_wire.j03_lost_ack_reconnect,
+                                       RetentionDut(replay_drops_states=True))
+        self.assertEqual("FAIL", verdict)
+        self.assertIn("state ASDU missing", lines[0])
+
+    def test_replayed_record_keeps_the_time_tag_of_the_first_send(self):
+        verdict, lines = self.run_case(cases_wire.j03_lost_ack_reconnect,
+                                       RetentionDut(replay_time_changes=True))
+        self.assertEqual("FAIL", verdict)
+        self.assertIn("different time tags", lines[0])
+
+
+class FaultRegionCases(unittest.TestCase):
+    """i03: QOI 23 gecici, QOI 24 kalici blok; hat basina 180 IOA."""
+
+    def run_groups(self, qoi, ioa, type_id=36):
+        line = {"index": 1, "in_use": True, "temp_fault_base": 101000,
+                "perm_fault_base": 201000}
+        ctx = SimpleNamespace(
+            oracle={"ca": 1, "battery_ioa": 0, "lines": [line]},
+            master=SimpleNamespace(interrogate=Mock(return_value=True)),
+            expected={"station": {1}, "group1": set(), "group2": set()})
+        fault = (0, "rx", b"", {"asdu": {
+            "ca": 1, "cot": qoi, "pn": 0, "test": 0, "type": type_id,
+            "objects": [{"ioa": ioa}]}})
+        empty = {"data": []}
+        replies = [(True, empty), (True, empty),
+                   (True, {"data": [fault]} if qoi == 23 else empty),
+                   (True, {"data": [fault]} if qoi == 24 else empty)]
+        with patch.object(cases, "_collect_interrogation", side_effect=replies):
+            return cases.i03_gi_groups(ctx)[0]
+
+    def test_fault_address_must_lie_in_the_block_of_its_own_class(self):
+        # Hat 1: gecici blok 101180..101359, kalici blok 201180..201359.
+        self.assertEqual("PASS", self.run_groups(23, 101180))
+        self.assertEqual("PASS", self.run_groups(24, 201359, type_id=30))
+        self.assertEqual("FAIL", self.run_groups(23, 201180))
+        self.assertEqual("FAIL", self.run_groups(24, 101180))
+        self.assertEqual("FAIL", self.run_groups(23, 101000 + 1999))
+        self.assertEqual("FAIL", self.run_groups(23, 101179))
+        self.assertEqual("FAIL", self.run_groups(23, 101360))
+
+    def test_fault_field_decides_the_type(self):
+        # Alan 0-1 olcum (36), alan 2-3 durum (30).
+        self.assertEqual("PASS", self.run_groups(23, 101181, type_id=36))
+        self.assertEqual("PASS", self.run_groups(23, 101182, type_id=30))
+        self.assertEqual("FAIL", self.run_groups(23, 101182, type_id=36))
+        self.assertEqual("FAIL", self.run_groups(23, 101181, type_id=30))
+
+
+class EventLogSequence(unittest.TestCase):
+    def test_sequence_wraps_from_65534_to_zero(self):
+        add = cases_wire.console_io.evtlog_seq_add
+        self.assertEqual(0, add(65534, 1))
+        self.assertEqual(65534, add(0, -1))
+        self.assertEqual(2, add(65533, 4))
+
+    def test_synthetic_pairs_follow_the_wrap(self):
+        pairs = cases._evtlog_pairs(1, 3)
+        self.assertEqual([0, 65534, 65533], [seq for seq, _, _ in pairs])
+        # 65534 % 900 = 734, 65534 % 50 = 34.
+        self.assertEqual((65534, 173.4, 780.0), pairs[1])
+
 
 class LinkCases(unittest.TestCase):
     def test_battery_is_a_separate_untimed_point_in_group_two(self):
@@ -162,7 +476,7 @@ class LinkCases(unittest.TestCase):
         self.assertEqual(set(), currents)
         self.assertEqual({10000}, states)
         detail = {"data": [(0, "rx", b"", {"asdu": {
-            "ca": 1, "cot": 22, "type": 1,
+            "ca": 1, "cot": 22, "type": 1, "pn": 0, "test": 0,
             "objects": [{"ioa": 10000}]}})]}
         self.assertIsNone(cases._check_gi_frames(
             detail, 22, 1, currents, states, 10000))
@@ -174,8 +488,8 @@ class LinkCases(unittest.TestCase):
         ctx = SimpleNamespace(oracle={"ca": 1, "battery_ioa": 10000,
             "lines": []}, master=SimpleNamespace(interrogate=Mock(return_value=True)),
             expected={"station": {10000}, "group1": set(), "group2": {10000}})
-        battery = (0, "rx", b"", {"asdu": {"ca": 1, "cot": 22,
-            "type": 1, "objects": [{"ioa": 10000}]}})
+        battery = (0, "rx", b"", {"asdu": {"ca": 1, "cot": 22, "pn": 0,
+            "test": 0, "type": 1, "objects": [{"ioa": 10000}]}})
         empty = {"data": []}
         replies = [(True, empty), (True, {"data": [battery]}),
                    (True, empty), (True, empty)]
@@ -329,8 +643,12 @@ class ConsoleTime(unittest.TestCase):
 
     def test_missing_closing_observation_fails_clock_case(self):
         wire = Mock()
-        wire.wait.return_value = (True, (0, "rx", b"", {"asdu": {"type": 103, "pn": 1}}))
-        ctx = SimpleNamespace(console=object())
+        wire.command.side_effect = lambda type_id, payload: setattr(
+            wire, "payload", payload)
+        wire.wait.side_effect = lambda *args, **kwargs: (True, (
+            0, "rx", bytes(12) + wire.payload,
+            {"asdu": {"type": 103, "pn": 1, "cot": 7, "ca": 1}}))
+        ctx = SimpleNamespace(console=object(), oracle={"ca": 1})
         with patch.object(cases_wire, "_open", return_value=wire):
             with patch.object(cases_wire.console_io, "observe_console_time",
                               side_effect=[(2026, 10, 19, 14, 0, 0), None]):
@@ -427,6 +745,37 @@ class UnexpectedSummary(unittest.TestCase):
         self.assertEqual("UYARI c104 unexpected: INVALID_COT=2, MISMATCHED_TYPE_ID=1",
                          run_suite.unexpected_summary(frames))
         self.assertIsNone(run_suite.unexpected_summary(frames[:1]))
+
+    def test_mutating_run_is_blocked_when_console_is_another_device(self):
+        import run_suite
+
+        def error(gsm_ip, allow=False, **options):
+            args = SimpleNamespace(host="10.0.0.1",
+                                   allow_console_ip_mismatch=allow,
+                                   **dict({name: False for name in
+                                           run_suite.MUTATING_OPTIONS},
+                                          **options))
+            return run_suite.console_target_error(args, gsm_ip)
+
+        self.assertIsNone(error("10.0.0.1", mutate_eventlog=True))
+        self.assertIsNone(error(None, mutate_eventlog=True))
+        self.assertIsNone(error("10.0.0.2"))
+        self.assertIsNone(error("10.0.0.2", allow=True, reset_test=True))
+        for option in run_suite.MUTATING_OPTIONS:
+            self.assertIn("10.0.0.2", error("10.0.0.2", **{option: True}))
+
+    def test_restore_reports_a_configuration_that_did_not_come_back(self):
+        import run_suite
+        saved = {"K": 12}
+        web = Mock()
+        args = SimpleNamespace(user="admin", password="x", host="10.0.0.1")
+        oracle_mod = Mock()
+        oracle_mod.read_oracle.return_value = {"rf_store": {}}
+        web.request.side_effect = [(200, "OK"), (200, '{"K": 12}')]
+        run_suite.restore_bench_config(web, args, oracle_mod, saved, {})
+        web.request.side_effect = [(200, "OK"), (200, '{"K": 1}')]
+        with self.assertRaises(RuntimeError):
+            run_suite.restore_bench_config(web, args, oracle_mod, saved, {})
 
 
 if __name__ == "__main__":

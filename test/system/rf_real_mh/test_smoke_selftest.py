@@ -139,9 +139,13 @@ class SmokeTests(unittest.TestCase):
                     bodies.append(bytes.fromhex(
                         "64 01 0a 00 01 00 00 00 00 15"))
                 start = time.monotonic()
+                # Master104 gonderdigi sorguyu da kaydeder; vaka onay ve
+                # bitisi bu kareyle karsilastirir.
+                raw = bytes.fromhex("68 0e 00 00 00 00 64 01 06 00 01 00 00 00 00 15")
+                self.frames.append((start, "tx", raw, apdu.parse_apdu(raw)))
                 for index, body in enumerate(bodies):
                     raw = bytes((0x68, len(body) + 4, index * 2, 0, 0, 0)) + body
-                    self.frames.append((start + index * 0.01, "rx", raw,
+                    self.frames.append((start + (index + 1) * 0.01, "rx", raw,
                                         apdu.parse_apdu(raw)))
                 return True
 

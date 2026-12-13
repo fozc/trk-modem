@@ -24,5 +24,15 @@ class NTPEvidence(unittest.TestCase):
                 verify_ntp(text.splitlines(),3)
 
 
+    def test_checks_survive_python_optimized_mode(self):
+        # python -O assert ifadelerini siler; dogrulamalar assert olmamali.
+        import ast
+        import check_ntp_reset
+        with open(check_ntp_reset.__file__, encoding="utf-8") as source:
+            tree = ast.parse(source.read())
+        self.assertFalse([node.lineno for node in ast.walk(tree)
+                          if isinstance(node, ast.Assert)])
+
+
 if __name__ == "__main__":
     unittest.main()

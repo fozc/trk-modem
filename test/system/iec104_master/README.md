@@ -66,9 +66,9 @@ bakılmalıdır.
 | Vaka | Doğrulanan | Koşul |
 |---|---|---|
 | i01_startdt_mei | STARTDT_ACT→CON→M_EI_NA_1(70) COT=4 CA IOA=0 | cihaz |
-| i02_gi_station | QOI=20: ACT_CON→tam IOA kümesi→ACT_TERM; kalite beklentisi bench RF durumuna göre | aktif hat |
-| i03_gi_groups | QOI=21/22 kesin küme; QOI=23/24 ACT_CON/TERM + arıza IOA bölgesi | aktif hat |
-| i04_clock_sync | C_CS_NA_1 ACT_CON + konsol zaman damgasıyla apply | `--clock-sync` + `--console` |
+| i02_gi_station | QOI=20: ACT_CON→tam IOA kümesi→ACT_TERM; onay ve bitiş gönderilen sorgunun kopyası (yalnız COT farklı); verilerde CA, OA, P/N, tip, tam gövde ve tekrarsız IOA; pencerede yalnız COT=3 eş zamanlı veri; kalite beklentisi bench RF durumuna göre | aktif hat |
+| i03_gi_groups | QOI=21/22 kesin küme; QOI=23 yalnız geçici, QOI=24 yalnız kalıcı arıza bloğu (hat başına 180 IOA) ve alana göre tip | aktif hat |
+| i04_clock_sync | C_CS_NA_1 ACT_CON, gönderilen CP56 ile birebir aynı gövde + konsol zaman damgasıyla apply | `--clock-sync` + `--console` |
 | i05_testfr_idle | cihaz t3 TESTFR_ACT → master CON → GI canlılığı (master t3'ü cihazdan büyük seçilir) | cihaz |
 | i06_replay_reconnect | sentetik kayıt replay: içerik + en-yeni-önce sıra + unsent tükenmesi | `--mutate-eventlog` + `--console` |
 | i07_replay_retention | replay ortasında link kesintisi: kayıt kaybı yok (de5604c), pencere 2 en-yeni-önce | `--mutate-eventlog` + `--console` |
@@ -95,6 +95,12 @@ RF/AY yapılandırması değiştirilmemelidir.
   (`ACCEPTANCE PASS` / `PARTIAL (SKIP/DEFERRED var)` / `FAIL`).
 - FAIL → exit 1. `--require-device` ile SKIP/DEFERRED de exit 1.
 - Hedef verilmediyse SKIP + exit 0 (merkezi koşu bozulmaz).
+- `--enable-iec104-lines` geri yüklemesi özetten önce yapılır. Geri yükleme
+  başarısızsa `restore_configuration: ERROR` sonucu eklenir ve verdict `FAIL` olur.
+- Konsoldan okunan IP hedeften farklıysa cihazı değiştiren koşular
+  (`--mutate-eventlog`, `--reset-test`, `--clock-sync`, `--periodic-test`,
+  `--setup-feeders`, `--enable-iec104-lines`) `BLOCKED` ile durur. Hedefe NAT
+  üzerinden erişiliyorsa `--allow-console-ip-mismatch` verilmelidir.
 
 ## Kanıt
 
@@ -234,7 +240,18 @@ Son normal imaj: CRC `F75B80F3`, profile=0, 355244 B. Bu imajda
 artifact hash'leri `refresh-cot3-image/` altında tutulur. Bu kanıt, eski
 COT=1 denemesini başarılı yapmaz; yeni imajın ayrı doğrulamasıdır.
 
+`j02` ve `j03` K penceresinden bağımsızdır. Vaka, kayıttan önce gelen
+kareleri onaylar. K=1 iken durum ASDU'su ölçüm ASDU'su onaylandıktan sonra,
+QRP=2 ret yanıtı da pencere açıldıktan sonra beklenir. `j03` ilk bağlantıda
+yalnız ölçüm ASDU'sunu arar ve yeniden bağlantıda kaydın zaman etiketinin
+ilk gönderimle aynı olduğunu denetler.
+
 `p01_periodic` için `--periodic-test --console COM18` gereklidir.
+Bir çevrimin kareleri ilk akım karesinden sonra 4 s içinde tamamlanmalıdır;
+daha uzun süreye yayılan kareler ayrı yayın sayılır ve vaka FAIL verir.
+Hat üzerinde ayırt edilemeyen iki durum vardır: çevrim içindeki 4 s'den
+kısa bir duraklama iletim gecikmesinden, aynı IOA'yı taşıyan kendiliğinden
+durum bildirimi de periyodik durum karesinden ayırt edilemez.
 Vaka etkin fiderleri mevcut ayardan okur, `PeriodicSend=5` ile iki tam
 COT=3 yenileme çevrimini bekler ve `finally` içinde bütün IEC104 ayarını
 eski haline getirip karşılaştırır. Arıza/alarm ve kapanış snapshot'ları

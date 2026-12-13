@@ -21,7 +21,11 @@ import cases  # noqa: E402
 FAILURES = []
 
 
+CHECKS = []
+
+
 def check(name, condition, detail=""):
+    CHECKS.append(name)
     if condition:
         print("PASS: %s" % name)
     else:
@@ -161,9 +165,14 @@ def correct_station_script(ca, currents, states, timed=False):
 def load_script(master, frames):
     """Re-stamp scripted frames into the future so case t0 filters pass."""
     base = time.monotonic() + 100.0
+    # Master104 gonderdigi sorguyu da kaydeder; onay ve bitis ona gore
+    # dogrulanir (OA=0, CA=1).
+    raw = bytes([0x68, 14, 0, 0, 0, 0]) + asdu_header(
+        apdu.TYPE_C_IC_NA_1, 6, 0, 1, ic_body(20))
+    request = (0, "tx", raw, apdu.parse_apdu(raw))
     master.frames = [(base + index * 0.01, direction, raw, parsed)
                      for index, (_, direction, raw, parsed)
-                     in enumerate(frames)]
+                     in enumerate([request] + frames)]
 
 
 def main():
@@ -262,6 +271,92 @@ def main():
           verdict == "FAIL" and "olcum" in joined,
           "verdict=%s lines=%s" % (verdict, lines))
 
+    # --- 2026-12-12 incelemesi: i02 hatali cevaplari kabul ediyordu ----
+    def patched_station(edit):
+        frames = correct_station_script(1, currents, states)
+        edit(frames)
+        ctx, _, _ = make_ctx([])
+        load_script(ctx.master, frames)
+        verdict, lines = cases.i02_gi_station(ctx)
+        return verdict, " | ".join(lines)
+
+    def reparse(frame, raw):
+        return (frame[0], frame[1], bytes(raw), apdu.parse_apdu(bytes(raw)))
+
+    def wrong_confirm_ca(frames):
+        raw = bytearray(frames[0][2])
+        raw[10] = 99                 # yalniz ACT_CON'un CA'si
+        frames[0] = reparse(frames[0], raw)
+
+    verdict, joined = patched_station(wrong_confirm_ca)
+    check("i02_act_con_wrong_ca_fails",
+          verdict == "FAIL" and "ACT_CON CA=99" in joined, joined)
+
+    verdict, joined = patched_station(
+        lambda frames: frames.insert(2, frames[1]))
+    check("i02_repeated_ioa_fails",
+          verdict == "FAIL" and "tekrar" in joined, joined)
+
+    def negative_measurement(frames):
+        raw = bytearray(frames[1][2])
+        raw[8] |= 0x40               # P/N=1
+        frames[1] = reparse(frames[1], raw)
+
+    verdict, joined = patched_station(negative_measurement)
+    check("i02_negative_data_frame_fails",
+          verdict == "FAIL" and "P/N=1" in joined, joined)
+
+    # Tip 3 (M_DP_NA_1) sorgu COT'u ile: eski suzgec kareyi goz ardi ediyordu.
+    verdict, joined = patched_station(lambda frames: frames.insert(
+        2, i_frame(50, 0, bytes([3, 1, 20, 0, 1, 0, 0x99, 0, 0, 0]))))
+    check("i02_unexpected_type_in_window_fails",
+          verdict == "FAIL" and "beklenmeyen tip 3" in joined, joined)
+
+    # --- 2026-12-12 ikinci inceleme: kalan yanlis PASS durumlari ---------
+    def patch_byte(index, offset, value):
+        def edit(frames):
+            raw = bytearray(frames[index][2])
+            raw[offset] = value
+            frames[index] = reparse(frames[index], raw)
+        return edit
+
+    # APDU ofsetleri: 8 COT, 9 OA, 12 IOA'nin ilk bayti.
+    verdict, joined = patched_station(patch_byte(0, 12, 5))
+    check("i02_act_con_nonzero_ioa_fails",
+          verdict == "FAIL" and "ACT_CON sorgunun kopyasi degil" in joined,
+          joined)
+
+    verdict, joined = patched_station(patch_byte(-1, 8, 0x80 | 10))
+    check("i02_act_term_test_flag_fails",
+          verdict == "FAIL" and "ACT_TERM sorgunun kopyasi degil" in joined,
+          joined)
+
+    for index, label in ((0, "ACT_CON"), (-1, "ACT_TERM")):
+        verdict, joined = patched_station(patch_byte(index, 9, 7))
+        check("i02_%s_wrong_oa_fails" % label.lower(),
+              verdict == "FAIL" and label in joined, joined)
+
+    verdict, joined = patched_station(patch_byte(1, 9, 7))
+    check("i02_data_wrong_oa_fails",
+          verdict == "FAIL" and "OA=7" in joined, joined)
+
+    # Tip 13, sayi 1, COT 20; govde IOA'dan sonra kesik.
+    verdict, joined = patched_station(lambda frames: frames.insert(
+        2, i_frame(50, 0, bytes([13, 1, 20, 0, 1, 0, 0x99, 0, 0, 0]))))
+    check("i02_truncated_extra_asdu_fails",
+          verdict == "FAIL" and "eksik govdeli" in joined, joined)
+
+    # QOI 20 penceresinde COT 25 tasiyan veri "es zamanli" sayiliyordu.
+    verdict, joined = patched_station(lambda frames: frames.insert(
+        2, i_frame(50, 0, bytes([1, 1, 25, 0, 1, 0]) + sp_tb(1040, 0)[:-7])))
+    check("i02_foreign_cot_in_window_fails",
+          verdict == "FAIL" and "beklenmeyen COT=25" in joined, joined)
+
+    # Kendiliginden (COT 3) gelen veri sorguyu bozmaz.
+    verdict, joined = patched_station(lambda frames: frames.insert(
+        2, i_frame(50, 0, bytes([30, 1, 3, 1, 1, 0]) + sp_tb(5000, 0))))
+    check("i02_concurrent_spontaneous_is_allowed", verdict == "PASS", joined)
+
     # --- edge: confirm frame WITHOUT objects must not crash -----------
     # (count=0 confirm: old predicate indexed objects[0] -> ERROR)
     frames = correct_station_script(1, currents, states)
@@ -275,7 +370,7 @@ def main():
     check("i02_objectless_confirm_no_crash", verdict == "FAIL",
           "verdict=%s lines=%s" % (verdict, lines))
 
-    # --- edge: malformed I-frame inside the window is ignored ---------
+    # --- edge: malformed I-frame inside the window fails, no crash ----
     # (undecodable ASDU must not TypeError in the window filter)
     frames = correct_station_script(1, currents, states)
     junk = i_frame(99, 0, bytes([0x24, 0x01]))    # 2-byte ASDU -> None
@@ -283,7 +378,8 @@ def main():
     ctx, _, _ = make_ctx([])
     load_script(ctx.master, frames)
     verdict, lines = cases.i02_gi_station(ctx)
-    check("i02_malformed_frame_ignored", verdict == "PASS",
+    check("i02_malformed_frame_fails_without_crash",
+          verdict == "FAIL" and "cozulemeyen" in " | ".join(lines),
           "verdict=%s lines=%s" % (verdict, lines))
 
     # --- i07: retention across a mid-replay link break (de5604c) -----
@@ -415,7 +511,7 @@ def main():
           " | ".join(lines),
           "verdict=%s lines=%s" % (verdict, lines))
 
-    total = 19
+    total = len(CHECKS)
     print("\n%d/%d OK" % (total - len(FAILURES), total))
     return 1 if FAILURES else 0
 

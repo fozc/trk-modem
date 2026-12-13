@@ -98,7 +98,8 @@ def _read_ioa(body, pos):
 
 
 def _decode_objects(type_id, count, body, pos):
-    """Decode `count` objects of a known type; None when body is short."""
+    """Decode `count` objects of a known type; None when the body is
+    short or longer than the objects."""
     objects = []
     for _ in range(count):
         if pos + 3 > len(body):
@@ -154,7 +155,9 @@ def _decode_objects(type_id, count, body, pos):
                    body[pos:].hex()}
             pos = len(body)
         objects.append(obj)
-    return objects
+    # Fixed-length types must consume the whole body; leftover bytes mean
+    # the declared count and the frame length disagree.
+    return objects if pos == len(body) else None
 
 
 def parse_asdu(body):
