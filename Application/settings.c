@@ -68,7 +68,8 @@
 #define IEC104_DEFAULT_SBO_EXECUTE_TIMEOUT       60U
 
 _Static_assert(AUTH_DEFAULT_ITERATIONS <= UINT16_MAX, "AUTH surumu 16 bit");
-_Static_assert(SETTINGS_BLOCK_COUNT <= NVRAM_BLOCK_COUNT, "NVRAM_BLOCKS bolgesi yetmiyor");
+_Static_assert((NVRAM_INDEX_SETTINGS_FIRST == 0U) && (SETTINGS_BLOCK_COUNT == NVRAM_INDEX_SETTINGS_COUNT),
+               "Ayar bloklari merkezi tahsisle ayni olmali");
 _Static_assert(MAX_POWER_LINE_COUNT == 7U, "Varsayilan tablolari 7 fider icin yazildi");
 
 /* Dolgu baytlari "ayni veri" karsilastirmasini (memcmp) ve CRC'yi bozar: her

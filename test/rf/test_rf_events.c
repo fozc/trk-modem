@@ -77,7 +77,6 @@ static size_t raw_writes;
 static size_t fault_writes;
 static bool raw_success;
 static bool fault_success;
-static int sync_result;
 static fault_log_t written_fault;
 static uint8_t written_raw[60];
 static rf_feeder_t feeder;
@@ -91,8 +90,6 @@ static bool replay_success;
 static bool alarm_success;
 static bool hash_collision;
 static int alarm_fail_on_write;
-static int sync_calls;
-static int sync_fail_at;
 static size_t consume_requests;
 static iec104_alarm_record_t written_alarms[8];
 static uint16_t alarm_replay_seqs[8];
@@ -238,13 +235,8 @@ static bool capture_fault(const fault_log_t *record, int call_count)
                             record->info.nominal_current_status);
     written_fault = *record;
     fault_writes++;
+    /* fault_log_add kaydi hemen kalicilastirir; basarisizsa RAM degismez. */
     return fault_success;
-}
-
-static int sync_fault(int call_count)
-{
-    (void)call_count;
-    return (sync_fail_at == sync_calls++) ? -1 : sync_result;
 }
 
 static bool save_replay(const fault_log_t *record, uint16_t *seq,
@@ -454,7 +446,6 @@ void setUp(void)
     fault_writes = 0U;
     raw_success = true;
     fault_success = true;
-    sync_result = 0;
     response_handler = NULL;
     link_active = false;
     emit_success = true;
@@ -466,8 +457,6 @@ void setUp(void)
     ack_success = true;
     ack_writes = 0U;
     alarm_fail_on_write = -1;
-    sync_calls = 0;
-    sync_fail_at = -1;
     consume_requests = 0U;
     alarm_replay_count = 0U;
     (void)memset(written_alarms, 0, sizeof(written_alarms));
@@ -491,8 +480,7 @@ void setUp(void)
     scp_is_free_StubWithCallback(is_transport_free);
     scp_send_request_StubWithCallback(send_request);
     rf_event_log_append_StubWithCallback(save_raw);
-    fault_log_append_StubWithCallback(capture_fault);
-    fault_log_sync_StubWithCallback(sync_fault);
+    fault_log_add_StubWithCallback(capture_fault);
     iec104_event_log_add_StubWithCallback(save_replay);
     iec104_replay_send_record_StubWithCallback(send_replay);
     iec104_event_log_add_alarm_StubWithCallback(save_alarm);
@@ -602,26 +590,6 @@ void test_raw_write_failure_holds_tail_and_retries_the_same_record(void)
     confirm_consumption();
 }
 
-void test_failed_fault_sync_is_retried_without_appending_either_record(void)
-{
-    start_read(36U, 37U);
-    scp_packet_t packet = capture(RF_SCP_CMD_LOG_READ_RANGE, SCP_TYPE_ACK);
-
-    respond(&packet);
-    sync_result = -1;
-    rf_events_process(tick);
-    TEST_ASSERT_EQUAL_STRING("storage", rf_events_drain_reason());
-    TEST_ASSERT_EQUAL_UINT32(1U, raw_writes);
-    TEST_ASSERT_EQUAL_UINT32(1U, fault_writes);
-    TEST_ASSERT_EQUAL_UINT32(2U, requests);
-    tick = 60000U;
-    sync_result = 0;
-    rf_events_process(tick);
-    TEST_ASSERT_EQUAL_UINT32(1U, raw_writes);
-    TEST_ASSERT_EQUAL_UINT32(1U, fault_writes);
-    confirm_consumption();
-}
-
 void test_bad_inner_crc_cannot_advance_tail(void)
 {
     start_read(36U, 37U);
@@ -715,7 +683,9 @@ void test_rejected_fault_append_holds_tail_without_rewriting_raw_packet(void)
     respond(&packet);
     fault_success = false;
     rf_events_process(tick);
+    TEST_ASSERT_EQUAL_STRING("storage", rf_events_drain_reason());
     TEST_ASSERT_EQUAL_UINT32(1U, raw_writes);
+    TEST_ASSERT_EQUAL_UINT32(1U, fault_writes);
     TEST_ASSERT_EQUAL_UINT32(2U, requests);
     fault_success = true;
     tick = 60000U;
@@ -725,23 +695,23 @@ void test_rejected_fault_append_holds_tail_without_rewriting_raw_packet(void)
     confirm_consumption();
 }
 
-void test_pending_fault_sync_is_completed_even_if_configuration_changes(void)
+void test_pending_fault_save_is_completed_even_if_configuration_changes(void)
 {
     start_read(36U, 37U);
     scp_packet_t packet = capture(RF_SCP_CMD_LOG_READ_RANGE, SCP_TYPE_ACK);
 
     respond(&packet);
-    sync_result = -1;
+    fault_success = false;
     rf_events_process(tick);
     feeder.in_use = false;
-    sync_result = -1;
+    fault_success = false;
     tick = 60000U;
     rf_events_process(tick);
     TEST_ASSERT_EQUAL_UINT32(2U, requests);
-    sync_result = 0;
+    fault_success = true;
     tick = 120000U;
     rf_events_process(tick);
-    TEST_ASSERT_EQUAL_UINT32(1U, fault_writes);
+    TEST_ASSERT_EQUAL_UINT32(3U, fault_writes);
     confirm_consumption();
 }
 

@@ -85,13 +85,8 @@ typedef struct
 #define ELOG_LOGAREA_ADDRESS                SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_ELOG_LOG)
 #define ELOG_LOG_SECTOR_COUNT               (ELOG_LOG_AREA_SIZE / 4096UL)
 
-/* Fault log */
-#define FAULT_LOG_SUPERBLOCK_AREA_SIZE      SPIFLASH_SECTION_SIZE(SPIFLASH_SECTION_FAULT_LOG_SUPERBLOCK)
-#define FAULT_LOG_SUPERBLOCK_ADDRESS        SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_FAULT_LOG_SUPERBLOCK)
-#define FAULT_LOG_SUPERBLOCK_BACKUP_ADDRESS SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_FAULT_LOG_SUPERBLOCK_BACKUP)
-#define FAULT_LOG_AREA_SIZE                 SPIFLASH_SECTION_SIZE(SPIFLASH_SECTION_FAULT_LOG)
-#define FAULT_LOG_ADDRESS                   SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_FAULT_LOG)
-#define FAULT_LOG_BACKUP_ADDRESS            SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_FAULT_LOG_BACKUP)
+/* Eski ariza gecmisi alani (0x216000, 72 KB) kullanilmiyor ve ayrilmis
+ * kaliyor; fider gecmisleri NVRAM bloklarindadir. */
 
 /* IEC104 event log */
 #define IEC104_EVTLOG_SECTOR_SIZE           4096U
@@ -141,6 +136,16 @@ _Static_assert(NVRAM_BLOCKS_ADDR == 0x23A000U,
 _Static_assert(NVRAM_BLOCK_COUNT == 16U, "NVRAM block region holds 16 blocks");
 _Static_assert(NVRAM_BLOCK_SIZE == (2U * NVRAM_BLOCK_SLOT_SIZE),
                "NVRAM block holds two slots");
+
+/* NVRAM blok tahsisi: ayarlar 0..3, fider ariza gecmisleri 4..10. Blok
+ * kimlikleri ayrica tekildir (ayarlar 1..4, ariza gecmisi 16..22). */
+#define NVRAM_INDEX_SETTINGS_FIRST      0U
+#define NVRAM_INDEX_SETTINGS_COUNT      4U
+#define NVRAM_INDEX_FAULT_LOG_FIRST     (NVRAM_INDEX_SETTINGS_FIRST + NVRAM_INDEX_SETTINGS_COUNT)
+#define NVRAM_INDEX_FAULT_LOG_COUNT     7U
+
+_Static_assert((NVRAM_INDEX_FAULT_LOG_FIRST + NVRAM_INDEX_FAULT_LOG_COUNT) <= NVRAM_BLOCK_COUNT,
+               "NVRAM block allocation must fit the region");
 
 /* Son durum gunlukleri; her biri iki 4 KB sektor. */
 #define RELAY_STATE_LOG_ADDR \

@@ -225,15 +225,9 @@
         - -Wno-variadic-macros
         - -flto
         - -O2
-      # Existing fault/NOR fixture retains its legacy integer contracts.
       test_fault_log:
         - -include
         - support/shell_log_enabled.h
-        - -Wno-conversion
-        - -Wno-sign-conversion
-        - -Wno-unused-parameter
-        - -Wno-unused-variable
-        - -Wno-unused-but-set-variable
       test_gsm_coldboot:
         - -O2
         - -Wno-conversion

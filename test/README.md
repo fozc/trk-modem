@@ -18,7 +18,7 @@ C testlerinin tamamını çalıştırmaz.
 | Önceki paket | Etkin C test kaynağı | Korunan senaryolar |
 |---|---|---|
 | Ayarlar | `application/test_settings.c` | Gerçek `libnvram` ve NOR modeliyle dört blok, cihaz durumu günlüğü ve fabrika ayarı |
-| Fault log | `application/test_fault_log.c` | 11 eski senaryo ve mevcut ek regresyonlar |
+| Fault log | `application/test_fault_log.c` | libnvram blokları üzerinde ekleme, sorgu, liste sarması, yükleme hataları ve F23/F24 regresyonları |
 | SPI log | `libs/test_spi_flash_log.c` | 39 senaryo; sıra sarması, hata yolları ve doğrulamalı yazma dahil |
 | GSM cold boot | `gsm/test_gsm_coldboot.c` | 5 karar senaryosu |
 | GSM restart | `gsm/test_gsm_restart_loop.c` | Gerçek Contiki ile dört aşamalı yaşam döngüsü |
@@ -1628,7 +1628,7 @@ profile-0 i07 turu ve gerçek MH m3/m7 kabulü ayrıca yapılmalıdır.
 
 | Dosya | Gerçek üretim girişleri ve doğrulanan davranış |
 |---|---|
-| `application/test_fault_log.c` | Mevcut 11 A/B senaryosu ayrı test adıyla raporlanır. Tüm fider/faz ve geçici/kalıcı listelerde 15 kayıt sınırı, yeniden açılış, sıra ve geçersiz girişte önceki verinin korunması sınanır. |
+| `application/test_fault_log.c` | Fider geçmişi libnvram bloğundadır; A/B kopya senaryoları libnvram testlerindedir. Tüm fider/faz ve geçici/kalıcı listelerde 15 kayıt sınırı, sarma sınırları, yeniden açılış, sıra, başarısız ve belirsiz kayıt, okunamayan blok, başka fiderin bloğu, yer değiştirmiş ve listeye ait olmayan kayıt sınanır. |
 | `iec104/test_iec104_event_log.c` | Yarım payload/CRC yazımı, sessiz CRC kaybı, iç/dış CRC, bilinmeyen kayıt türü, dolu halkada erase hatası, sıra numarası taşması, araya kayıt eklenmesi, başarısız/eksik NVRAM sync ve `mark_sent` gelmeden tekrar okuma. Dört kayıt türünde aralığın yazımdan önce ayrılması (çağıran sync yapmadan enerji kesintisi, aralık ayrılamazsa yazılmaması, yazım ve doğrulama hatasından sonra yeniden deneme). SPI okuma hatasında aralığın ve imlecin korunması, sonraki başarılı okumada aynı kaydın gelmesi. `clear` komutunda silme veya aralık kaydı hatasının bildirilmesi; kısmi silmede (iki dolu sektörden biri silinemez) aralığın korunması ve günlüğün yeniden taranması. Açılışta kalıcı aralığın günlükle karşılaştırılması: ileri kalan üst sınır son yazılmış seq'e çekilir, alt sınır da ileriyse aralık boşaltılır (temizleme sonrası aralık kaydedilemezse yeni kaydın replay'den düşmemesi, boş günlük ile sarmış günlüğün ayrımı). Seq modeli: 0..65534 uzayı (65534 → 0 aralığı iki kayıt, üst sınır hiç 65535 olmaz), gönderilmemiş aralığın halka slot sayısıyla sınırlanması (32770 onaylanmamış kayıt). Halka sınırları: 987, 988, 1127 ve 1128 kayıtta sayı ve eksiksiz replay; 987 kayıt gönderilip yeniden başlatılınca kalan 141 kaydın gelmesi; dolu halkada sektör silme hatasından sonra 1128 kaydın hepsinin gelmesi (seq sarması üzerinde de). Temizleme en eski sektörden başlar ve ilk hatada durur: sarmış halkada yarıda kalan temizlemeden sonra kalan bütün kayıtların gelmesi, konum kurulamazsa hiçbir sektörün silinmemesi. |
 | `iec104/test_iec104_durable_replay_scenario.c` | Gerçek Contiki replay süreci + gerçek `iec104_event_log` + gerçek `spi_flash_log`; yalnız taşıma ve donanım/NVRAM sınırları taklit edilir. Gönderim reddi, 150 ardışık başarısızlık ve bağlantı kesilip yeniden kurulmasında kayıtların korunması ve en yeniden eskiye sıra doğrulanır. |
 | `rf/test_rf_event_log.c` | Onaylı 60 bayt ham RF kayıtları; yarım yazımdan sonra yeniden açılış ve retry, bozuk en yeni kayıttan sonra eski kaydın okunabilmesi, sektör dönüşümü ve sınırlar. |
@@ -1989,7 +1989,7 @@ kapsayan birim testleri eklenmelidir.
 | Paket | Neden Ceedling dışında çalışıyor |
 |---|---|
 | `contiki_process` | Gerçek Contiki sürecinin belirlenen süre boyunca çalışmasını doğrular |
-| `fault_log` | Çift flash kopyası, kesilen yazma ve yeniden açılış senaryolarını birlikte yürütür |
+| `fault_log` | Arıza geçmişinin libnvram üzerindeki kayıt, hata ve yeniden açılış senaryolarını yürütür |
 | `gsm` | Kasıtlı timeout ve gerçek Contiki süreç yeniden başlatma akışını kullanır |
 | `libs` | SPI flash halka kaydını yüzlerce yazma ve yeniden açılış adımıyla doğrular |
 | `nvram` | Çift NVRAM görüntüsünü, yazma arızalarını, ömür sayacının kayıt sınırını ve yeniden açılışı birlikte doğrular |
@@ -2328,11 +2328,9 @@ kapsar. Depolama beklerken MH halkası sarıp aynı indekse döndüğünde
 HEAD total farkının eski CONSUME isteğini engellediği de sınanır. Kanıt
 `build/scp-event-service-tests.log`.
 Servis taşıma/kayıt API sınırlarını taklit eder; gerçek kayıt algoritmaları
-ayrı NOR testlerinde çalışır. `application/test_fault_log.c` eski çift
-kopya paketindeki 53 kontrolü merkezi Ceedling'de yürütür; yeni test
-kaynak zamanı ve UINT32_MAX sürenin Flash yeniden açılışını doğrular.
-Bu eski fixture için conversion/unused uyarı istisnaları yalnız ilgili
-test paketindedir; yeni RF servisinin sıkı uyarıları korunur.
+ayrı NOR testlerinde çalışır. `application/test_fault_log.c` gerçek
+libnvram ve NOR modeliyle kaynak zamanı ve UINT32_MAX sürenin Flash
+yeniden açılışını doğrular.
 
 Örnek AY_05b yanıtları servis kararlarında da kullanılır; önceki gerçek
 UART/SCP testleri yeni servise bildirim aktarımını denetler. Tüm 14 CSV'nin
@@ -2667,7 +2665,7 @@ Kullanıcı onay kanalını BOLATeX'e sormak istedi; BQ-16 cevabı beklenir.
 
 ## 06.10.2026 Arıza günlüklerinde yük biti çıktısı
 
-`application/test_fault_log.c` mevcut NOR fixture üzerinden gerçek
+`application/test_fault_log.c` NOR modeli üzerinden gerçek
 `fault_log_dump()` girişini sınar. Yeni
 `iec104/test_iec104_event_log_shell.c` gerçek event log, spi_flash_log,
 CRC ve xprintf ile public dump girişini çalıştırır. Yalnız Flash,

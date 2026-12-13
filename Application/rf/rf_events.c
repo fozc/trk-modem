@@ -521,9 +521,9 @@ static bool save_fault(void)
 {
     if (!fault_added)
     {
-        fault_added = fault_log_append(&fault_record);
+        fault_added = fault_log_add(&fault_record);
     }
-    if (!fault_added || (0 != fault_log_sync()))
+    if (!fault_added)
     {
         return false;
     }

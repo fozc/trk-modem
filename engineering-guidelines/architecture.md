@@ -136,8 +136,23 @@ Kurallar:
   uygulanmalıdır.
 
 [AÇIK] RAM/stack/Flash bütçesi, pool/kuyruk kapasitesi ve taşma
-davranışları tamamlanmalıdır. `fault_log.c` hâlâ kendi A/B kayıt
-mantığını taşır; uygun altyapı ayrı bir incelemede belirlenecektir.
+davranışları tamamlanmalıdır.
+
+- Arıza geçmişi fider başına bir `libnvram` bloğunda tutulmalıdır (NVRAM
+  blok indeksi 4–10, blok kimliği 16–22; 2026-12-13 kullanıcı kararı).
+  Her bloğun her fazı için son 15 geçici ve son 15 kalıcı kayıt tutulur. Yazma konumu ve kayıt
+  sayısı toplam sayaçtan hesaplanmalı, ayrı indeks saklanmamalıdır.
+- Arıza kaydı kayıt içi CRC taşımamalıdır. Kayıt içi CRC dış CRC'yi geçerli
+  kayıtların yer değiştirmesine kör yapıyordu (F24). Okuma sırasında kaydın
+  fider, faz ve tür alanı listeyle uyuşmalıdır.
+- Arıza eklenince fider bloğu hemen kaydedilmeli; kayıt başına iki sektör
+  silinir. 100 000 silme döngüsü varsayımıyla fider başına günde 10 arıza
+  yaklaşık 27 yıl, 100 arıza yaklaşık 2,7 yıl eder. Ürün ömrü ve en kötü
+  arıza sıklığı doğrulanmamıştır.
+- Belirsiz arıza kaydından sonra fider bloğu yeniden başlatmaya kadar
+  kilitlidir; RF STORE durumu bu sürede bekler. Kayıt Flash'a inmişse hub
+  olayı yeniden gönderdiğinde geçmişe ikinci kez eklenebilir. Bu risk
+  önceki düzende de vardı ve açık kalmaktadır.
 
 [AÇIK] Ürün kararı bekleyen iki kalan risk vardır; ek mekanizma
 eklenmemiştir:
@@ -201,7 +216,7 @@ yöntemiyle ayrı ele alınır. Bu paketin proje kararlarına kök AGENTS.md
 | Bekleyen RF envanter değişikliği kalıcıdır | 13.10.2026 kullanıcı onayı: eski EUI silme listesi ve pending durumu, yeni hedefle aynı NVRAM görüntüsünde tutulur. Şema 4, kuyrukta 148 bayt alan; işlem sonunda temizlenir, her ACK için yazılmaz. Kullanıcı sahada cihaz olmadığını belirterek migration'ı kapsamdan çıkardı. Eski şema 3, mevcut default başlatma yoluna girer. Grup/alarm kimliği için mevcut A/RAM kararı değişmez. |
 | RF modeli son dokümana göre kurulur | 05.10.2026 kullanıcı kararı: sahada cihaz yoktur; eski RF model/JSON/API uyumluluğu gerekmez. R1 EUI-64/signed RSSI/float modeline geçilmiş; sentetik RF örnekleri gerçek cache/envanterden ayrılmıştır. Güncel protokolün olay/alarm geçmişi yükümlülüğü sürer. Üretim raporu §10.12. |
 | Tam RF olay günlüğü ayrı 8 KB alandadır | 05.10.2026 kullanıcı kararı: kalıcı/geçici arıza alanları korunur; 60 B paket için spi_flash_log kullanılır. Yeni bölge 0x232000–0x233FFF; 64 B entry ile en çok 128 kayıt, sektör silinirken diğer 64 kayıt korunur. NVRAM düzeni değişmez. Üretim raporu §10.13. |
-| RF arızaları mevcut listelere de aktarılır | 05.10.2026 kullanıcı kararı: olay 1/7 kalıcı, 3 geçici; mevcut süre uint32_t olur. fault_log_t 20 B ve fider görüntüsü 1852 B; alan adresleri korunur, FAULT_LOG_SCHEMA_VERSION 2 olur. head=tail boş kabul edilir; pending=100 bildirimi dolu halkayı ayırır. Üretim raporu §10.15. |
+| RF arızaları mevcut listelere de aktarılır | 05.10.2026 kullanıcı kararı: olay 1/7 kalıcı, 3 geçici; mevcut süre uint32_t olur. fault_log_t 2026-12-13'ten beri 16 B'tır; fider geçmişi libnvram bloğundadır (A06). head=tail boş kabul edilir; pending=100 bildirimi dolu halkayı ayırır. Üretim raporu §10.15. |
 | Mevcut reset/retry altyapısı kullanılır | Modbus reset yanıtı için mevcut 1000 ms gecikmeli reset korunur. Kullanıcının 05.10.2026 R1 uygulama kararı RF için önceki iki retry seçimini güncellemiştir: komut bazlı doküman varsayılanları, timeout'ta aynı SEQ, izinli ERROR sonrası yeni SEQ ve tek ortak bütçe kullanılır. Yeni bağımsız katman eklenmez. Üretim raporu §9.18/§10.10. |
 | IEC104 canlı veri zamanı RTU alım saatidir | 06.10.2026 kullanıcı geçici kararı: LIVE_DATA kabulünde yerel RTC bir kez saklanır; geçersiz RTC zaman IV=1 olur. Sorgu eski örneği yeniden zamanlandırmaz. Bu ayırıcı ölçüm zamanı değildir; BQ-15 teyidi beklenir. Kaynak olay zamanı ve NVRAM düzeni değişmez. |
 | Modbus RF akımı ve iletişimi ayrıdır | 06.10.2026 kullanıcı kararı: mevcut anlık akım adresleri SCP kaynağını kullanır; eksik/eski/geçersiz akım NaN olur. RF alanı yalnız canlı veri tazeliğini gösterir. Geçersiz ölçüm güncel RF bağlantısını 0 yapmaz. Aynı FC03 RF alanları tek zaman örneği kullanır; adres/NVRAM düzeni değişmez. |
