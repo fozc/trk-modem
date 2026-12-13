@@ -48,6 +48,14 @@ typedef struct
     /* Former 64-byte stats records; no compatibility reader is retained. */
     uint8_t SPIFLASH_SECTION_RESERVED_STATS_V1[0x002000];
     uint8_t SPIFLASH_SECTION_RUNTIME_STATS[0x004000];
+    /* 128 KB, address 0x23A000: 16 NVRAM bloklugu, blok basina 8 KB. */
+    uint8_t SPIFLASH_SECTION_NVRAM_BLOCKS[0x020000];
+    /* 8 KB, address 0x25A000. */
+    uint8_t SPIFLASH_SECTION_RELAY_STATE_LOG[0x002000];
+    /* 8 KB, address 0x25C000. */
+    uint8_t SPIFLASH_SECTION_IEC104_REPLAY_LOG[0x002000];
+    /* 8 KB, address 0x25E000. */
+    uint8_t SPIFLASH_SECTION_RFWU_LOG[0x002000];
 } spi_flash_layout_t;
 
 /* ------------------------------------------------------------------ */
@@ -115,6 +123,44 @@ _Static_assert(RF_EVENT_LOG_SIZE == 8192U,
 
 _Static_assert(RUNTIME_STATS_ADDR == 0x236000U,
                "Runtime statistics must not move existing regions");
+
+/* NVRAM bloklari: blok k, A slotu NVRAM_BLOCK_ADDR(k), B slotu
+ * NVRAM_BLOCK_ADDR(k) + NVRAM_BLOCK_SLOT_SIZE. Blok adresleri sabittir;
+ * veri yapisi buyudugunde degismez. */
+#define NVRAM_BLOCKS_ADDR \
+    SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_NVRAM_BLOCKS)
+#define NVRAM_BLOCKS_SIZE \
+    SPIFLASH_SECTION_SIZE(SPIFLASH_SECTION_NVRAM_BLOCKS)
+#define NVRAM_BLOCK_SIZE         0x2000UL
+#define NVRAM_BLOCK_SLOT_SIZE    0x1000UL
+#define NVRAM_BLOCK_COUNT        (NVRAM_BLOCKS_SIZE / NVRAM_BLOCK_SIZE)
+#define NVRAM_BLOCK_ADDR(index)  (NVRAM_BLOCKS_ADDR + ((uint32_t)(index) * NVRAM_BLOCK_SIZE))
+
+_Static_assert(NVRAM_BLOCKS_ADDR == 0x23A000U,
+               "NVRAM blocks must follow the runtime statistics");
+_Static_assert(NVRAM_BLOCK_COUNT == 16U, "NVRAM block region holds 16 blocks");
+_Static_assert(NVRAM_BLOCK_SIZE == (2U * NVRAM_BLOCK_SLOT_SIZE),
+               "NVRAM block holds two slots");
+
+/* Son durum gunlukleri; her biri iki 4 KB sektor. */
+#define RELAY_STATE_LOG_ADDR \
+    SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_RELAY_STATE_LOG)
+#define RELAY_STATE_LOG_SIZE \
+    SPIFLASH_SECTION_SIZE(SPIFLASH_SECTION_RELAY_STATE_LOG)
+#define IEC104_REPLAY_LOG_ADDR \
+    SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_IEC104_REPLAY_LOG)
+#define IEC104_REPLAY_LOG_SIZE \
+    SPIFLASH_SECTION_SIZE(SPIFLASH_SECTION_IEC104_REPLAY_LOG)
+#define RFWU_LOG_ADDR \
+    SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_RFWU_LOG)
+#define RFWU_LOG_SIZE \
+    SPIFLASH_SECTION_SIZE(SPIFLASH_SECTION_RFWU_LOG)
+
+_Static_assert(RELAY_STATE_LOG_ADDR == 0x25A000U, "relay state log address");
+_Static_assert(IEC104_REPLAY_LOG_ADDR == 0x25C000U, "IEC104 replay log address");
+_Static_assert(RFWU_LOG_ADDR == 0x25E000U, "RFWU log address");
+_Static_assert(sizeof(spi_flash_layout_t) == 0x260000U,
+               "New regions end at 0x260000");
 
 /* Firmware */
 #define FIRMWARE_FLASH_AREA_SIZE            SPIFLASH_SECTION_SIZE(SPIFLASH_SECTION_FIRMWARE_A)
