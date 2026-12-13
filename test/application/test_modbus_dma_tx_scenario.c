@@ -26,7 +26,6 @@ TEST_SOURCE_FILE("cp56time2a.c")
 #include "mock_modbus_gsm_stats.h"
 #include "mock_breaker.h"
 #include "mock_rf.h"
-#include "mock_app_nvram.h"
 #include "mock_fault_log.h"
 #include "mock_reboot.h"
 #include "mock_uart.h"
@@ -194,7 +193,7 @@ static void exchange(void)
 {
     feed_relay_command();
     fake_tick += 20U;
-    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&s_modbus));
+    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&modbus_slave));
 }
 
 /* Simulates the real interrupt chain: DMA TC ISR (sets DMA READY) ->
@@ -226,7 +225,7 @@ void setUp(void)
     uart_dma_request_enabled = false;
     active_baud = 115200U;
     active_stop_bits = 1U;
-    s_modbus_tx_busy = false;
+    is_modbus_tx_busy = false;
     dma_tx_handle.Parent = &huart4;
     huart4.ErrorCode = 0U;
     huart4.gState = HAL_UART_STATE_READY;
@@ -238,18 +237,18 @@ void setUp(void)
     oe_level = 0U;
     bsp_get_tick_StubWithCallback(bsp_tick_cb);
     relay_set_IgnoreAndReturn(true);
-    app_nvram_get_modbus_device_addr_IgnoreAndReturn(1U);
-    app_nvram_get_modbus_config_IgnoreAndReturn(&modbus_cfg);
+    modbus_config_get_device_addr_IgnoreAndReturn(1U);
+    modbus_config_get_IgnoreAndReturn(&modbus_cfg);
     uart_send_buffer_rs485_Ignore();
     uart_set_rx_interrupt_Ignore();
     rf_get_phase_data_IgnoreAndReturn(false);
     rtc_get_unix_epoch_IgnoreAndReturn(0U);
     reboot_system_delayed_Ignore();
 
-    libmodbusrtu_slave_init(&s_modbus, 1U, millis, uart_write);
-    libmodbusrtu_register_read_callback(&s_modbus, fc03_read_callback);
-    libmodbusrtu_register_write_callback(&s_modbus, fc06_write_callback);
-    libmodbusrtu_register_critical_section(&s_modbus, NULL, NULL);
+    libmodbusrtu_slave_init(&modbus_slave, 1U, millis, uart_write);
+    libmodbusrtu_register_read_callback(&modbus_slave, fc03_read_callback);
+    libmodbusrtu_register_write_callback(&modbus_slave, fc06_write_callback);
+    libmodbusrtu_register_critical_section(&modbus_slave, NULL, NULL);
     modbus_apply_frame_silence();
 }
 
@@ -264,7 +263,7 @@ void test_dma_error_releases_bus_and_next_response_is_sent(void)
     exchange();
     TEST_ASSERT_EQUAL_UINT32(1U, dma_calls);
     TEST_ASSERT_EQUAL_UINT8(1U, oe_level);
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
 
     /* Model what HAL's UART_DMAError leaves behind: it stopped the
      * transfer, restored its own state and marked ErrorCode with the DMA
@@ -279,7 +278,7 @@ void test_dma_error_releases_bus_and_next_response_is_sent(void)
     HAL_UART_ErrorCallback(&huart4);
 
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
 
     exchange();
     TEST_ASSERT_EQUAL_UINT32(2U, dma_calls);
@@ -292,7 +291,7 @@ void test_dma_error_releases_bus_and_next_response_is_sent(void)
 void test_dma_error_is_logged_once_from_process_context_not_from_callback(void)
 {
     exchange();
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
 
     huart4.gState = HAL_UART_STATE_READY;
     dma_tx_handle.State = HAL_DMA_STATE_READY;
@@ -301,13 +300,13 @@ void test_dma_error_is_logged_once_from_process_context_not_from_callback(void)
 
     /* ISR baglaminda log yazilmaz; bus yine de serbest birakilir. */
     TEST_ASSERT_EQUAL_UINT32(0U, dma_error_log_count);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
 
     /* Process pass hatayi bir kez loglar, ikinci pass tekrar loglamaz. */
-    (void)modbus_poll(&s_modbus);
+    (void)modbus_poll(&modbus_slave);
     TEST_ASSERT_EQUAL_UINT32(1U, dma_error_log_count);
-    (void)modbus_poll(&s_modbus);
+    (void)modbus_poll(&modbus_slave);
     TEST_ASSERT_EQUAL_UINT32(1U, dma_error_log_count);
 }
 
@@ -320,7 +319,7 @@ void test_start_failure_releases_bus_and_next_response_works(void)
         exchange();
         /* Failed start: this response is dropped, the bus is released. */
         TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
-        TEST_ASSERT_FALSE(s_modbus_tx_busy);
+        TEST_ASSERT_FALSE(is_modbus_tx_busy);
 
         dma_start_result = HAL_OK;
         exchange();
@@ -335,11 +334,11 @@ void test_normal_tc_chain_releases_bus_after_last_byte(void)
     exchange();
     TEST_ASSERT_EQUAL_UINT32(1U, dma_calls);
     TEST_ASSERT_EQUAL_UINT8(1U, oe_level);
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
 
     simulate_tx_complete();
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
 
     exchange();
     TEST_ASSERT_EQUAL_UINT32(2U, dma_calls);
@@ -349,14 +348,14 @@ void test_normal_tc_chain_releases_bus_after_last_byte(void)
 void test_error_callback_for_other_uart_leaves_tx_alone(void)
 {
     exchange();
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(1U, oe_level);
 
     huart_other.ErrorCode = HAL_UART_ERROR_DMA;
     HAL_UART_ErrorCallback(&huart_other);
 
     /* Not UART4: the in-flight transfer keeps its bus and completes. */
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(1U, oe_level);
     simulate_tx_complete();
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
@@ -372,9 +371,9 @@ static modbus_configs_t changed_config =
 static void change_config_during_tx(void)
 {
     exchange();
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
-    app_nvram_get_modbus_config_StopIgnore();
-    app_nvram_get_modbus_config_IgnoreAndReturn(&changed_config);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
+    modbus_config_get_StopIgnore();
+    modbus_config_get_IgnoreAndReturn(&changed_config);
     recovery_result = true;
 }
 
@@ -406,7 +405,7 @@ void test_abort_timeout_recovers_channel_and_next_request_is_answered(void)
     TEST_ASSERT_EQUAL_UINT8(2U, active_stop_bits);
     TEST_ASSERT_EQUAL_UINT32(1U, abort_calls);
     TEST_ASSERT_EQUAL_PTR(&huart4, dma_tx_handle.Parent);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
     assert_next_response();
 }
@@ -414,28 +413,28 @@ void test_abort_timeout_recovers_channel_and_next_request_is_answered(void)
 void test_successful_recovery_applies_new_slave_id_after_line_config(void)
 {
     change_config_during_tx();
-    app_nvram_get_modbus_device_addr_StopIgnore();
-    app_nvram_get_modbus_device_addr_IgnoreAndReturn(2U);
+    modbus_config_get_device_addr_StopIgnore();
+    modbus_config_get_device_addr_IgnoreAndReturn(2U);
     uart_set_line_config_ExpectAndReturn(UART_4, 9600U, 2U, true);
     TEST_ASSERT_EQUAL_INT(0, modbus_process_notify_config_changed());
-    TEST_ASSERT_EQUAL_UINT8(2U, s_modbus.slave_id);
+    TEST_ASSERT_EQUAL_UINT8(2U, modbus_slave.slave_id);
     TEST_ASSERT_EQUAL_UINT32(9600U, active_baud);
 }
 
 void test_channel_reset_failure_reports_error_and_keeps_active_config(void)
 {
     change_config_during_tx();
-    app_nvram_get_modbus_device_addr_StopIgnore();
-    app_nvram_get_modbus_device_addr_IgnoreAndReturn(2U);
+    modbus_config_get_device_addr_StopIgnore();
+    modbus_config_get_device_addr_IgnoreAndReturn(2U);
     recovery_result = false;
     TEST_ASSERT_EQUAL_INT(-1, modbus_process_notify_config_changed());
-    TEST_ASSERT_EQUAL_UINT8(1U, s_modbus.slave_id);
+    TEST_ASSERT_EQUAL_UINT8(1U, modbus_slave.slave_id);
     TEST_ASSERT_EQUAL_UINT32(115200U, active_baud);
     TEST_ASSERT_EQUAL_UINT8(1U, active_stop_bits);
     TEST_ASSERT_NOT_EQUAL(HAL_UART_STATE_READY, huart4.gState);
     TEST_ASSERT_NOT_EQUAL(HAL_DMA_STATE_READY, dma_tx_handle.State);
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
     exchange();
     TEST_ASSERT_EQUAL_UINT32(1U, dma_calls);
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
@@ -456,8 +455,8 @@ void test_explicit_apply_after_failed_recovery_can_restore_old_config(void)
     recovery_result = false;
     TEST_ASSERT_EQUAL_INT(-1, modbus_process_notify_config_changed());
     /* Returning to the old target must not report success with DMA stuck. */
-    app_nvram_get_modbus_config_StopIgnore();
-    app_nvram_get_modbus_config_IgnoreAndReturn(&modbus_cfg);
+    modbus_config_get_StopIgnore();
+    modbus_config_get_IgnoreAndReturn(&modbus_cfg);
     recovery_result = true;
     uart_set_line_config_ExpectAndReturn(UART_4, 115200U, 1U, true);
     TEST_ASSERT_EQUAL_INT(0, modbus_process_notify_config_changed());
@@ -475,7 +474,7 @@ void test_missing_dma_handle_reports_error_without_applying_config(void)
     TEST_ASSERT_EQUAL_INT(-1, modbus_process_notify_config_changed());
     TEST_ASSERT_EQUAL_UINT32(115200U, active_baud);
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
 }
 
 void test_failed_line_config_after_recovery_still_answers_at_old_baud(void)
@@ -491,7 +490,7 @@ void test_failed_line_config_after_recovery_still_answers_at_old_baud(void)
 void test_rx_sourced_hal_error_callback_keeps_tx_alive(void)
 {
     exchange();
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(1U, oe_level);
 
     /* A receive-side error (ORE) reaching the HAL error callback must not
@@ -501,29 +500,29 @@ void test_rx_sourced_hal_error_callback_keeps_tx_alive(void)
     huart4.ErrorCode = HAL_UART_ERROR_ORE;
     HAL_UART_ErrorCallback(&huart4);
 
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(1U, oe_level);
 
     /* The transmission still completes normally through the TC chain. */
     simulate_tx_complete();
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
 }
 
 void test_rx_error_during_tx_does_not_touch_tx(void)
 {
     exchange();
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(1U, oe_level);
 
     /* Receive-side line error routes to the RX invalidation path only. */
     modbus_process_isr_rx_error();
 
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(1U, oe_level);
     simulate_tx_complete();
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
 }
 
 
@@ -533,8 +532,8 @@ void test_missing_tc_recovers_without_a_new_master_request(void)
     dma_channel_enabled = false;
     dma_tx_handle.State = HAL_DMA_STATE_READY;
     fake_tick += 10U;
-    TEST_ASSERT_EQUAL(MODBUS_POLL_IDLE, modbus_poll(&s_modbus));
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_EQUAL(MODBUS_POLL_IDLE, modbus_poll(&modbus_slave));
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
     TEST_ASSERT_EQUAL_UINT32(1U, abort_calls);
     assert_next_response();
@@ -548,12 +547,12 @@ void test_tx_deadline_preserves_frame_until_wire_time_and_silence_elapse(void)
     exchange();
     /* 8 * 11 bits / 9600 -> ceil 9.167 ms = 10 ms; core gap = 7 ms. */
     fake_tick += 16U;
-    (void)modbus_poll(&s_modbus);
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    (void)modbus_poll(&modbus_slave);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT32(0U, abort_calls);
     fake_tick++;
-    (void)modbus_poll(&s_modbus);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    (void)modbus_poll(&modbus_slave);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT32(1U, abort_calls);
 }
 
@@ -563,11 +562,11 @@ void test_tx_timeout_is_wrap_safe_and_failed_recovery_releases_bus(void)
     exchange();
     recovery_result = false;
     fake_tick += 10U;
-    (void)modbus_poll(&s_modbus);
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    (void)modbus_poll(&modbus_slave);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
     TEST_ASSERT_EQUAL_UINT32(1U, abort_calls);
-    (void)modbus_poll(&s_modbus);
+    (void)modbus_poll(&modbus_slave);
     TEST_ASSERT_EQUAL_UINT32(1U, abort_calls);
 }
 
@@ -595,12 +594,12 @@ void test_process_timer_recovers_tx_without_further_rx_events(void)
     fake_tick += 20U;
     etimer_request_poll();
     pump_scheduler();
-    TEST_ASSERT_TRUE(s_modbus_tx_busy);
+    TEST_ASSERT_TRUE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT32(1U, dma_calls);
     fake_tick += 10U;
     etimer_request_poll();
     pump_scheduler();
-    TEST_ASSERT_FALSE(s_modbus_tx_busy);
+    TEST_ASSERT_FALSE(is_modbus_tx_busy);
     TEST_ASSERT_EQUAL_UINT8(0U, oe_level);
     TEST_ASSERT_EQUAL_UINT32(1U, abort_calls);
 }
@@ -629,14 +628,14 @@ void test_runtime_counters_follow_requests_crc_uart_and_tx_failure_paths(void)
         modbus_process_isr_rx_byte(bad_crc[index]);
     }
     fake_tick += 20U;
-    TEST_ASSERT_EQUAL(MODBUS_POLL_HANDLED, modbus_poll(&s_modbus));
+    TEST_ASSERT_EQUAL(MODBUS_POLL_HANDLED, modbus_poll(&modbus_slave));
     TEST_ASSERT_EQUAL_UINT32(1U, totals[RUNTIME_MODBUS_REQUESTS]);
     TEST_ASSERT_EQUAL_UINT32(1U, totals[RUNTIME_MODBUS_CRC_ERRORS]);
 
     modbus_process_isr_rx_error();
     TEST_ASSERT_EQUAL_UINT32(0U, totals[RUNTIME_MODBUS_UART_ERRORS]);
-    (void)modbus_poll(&s_modbus);
-    (void)modbus_poll(&s_modbus);
+    (void)modbus_poll(&modbus_slave);
+    (void)modbus_poll(&modbus_slave);
     TEST_ASSERT_EQUAL_UINT32(1U, totals[RUNTIME_MODBUS_UART_ERRORS]);
     TEST_ASSERT_EQUAL_UINT32(1U, totals[RUNTIME_MODBUS_CRC_ERRORS]);
 
@@ -653,8 +652,8 @@ void test_runtime_counters_follow_requests_crc_uart_and_tx_failure_paths(void)
     huart4.ErrorCode = HAL_UART_ERROR_DMA;
     HAL_UART_ErrorCallback(&huart4);
     TEST_ASSERT_EQUAL_UINT32(1U, totals[RUNTIME_MODBUS_TX_ERRORS]);
-    (void)modbus_poll(&s_modbus);
-    (void)modbus_poll(&s_modbus);
+    (void)modbus_poll(&modbus_slave);
+    (void)modbus_poll(&modbus_slave);
     TEST_ASSERT_EQUAL_UINT32(2U, totals[RUNTIME_MODBUS_TX_ERRORS]);
     TEST_ASSERT_EQUAL_UINT32(3U, totals[RUNTIME_MODBUS_REQUESTS]);
 }

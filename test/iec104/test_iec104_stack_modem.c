@@ -7,6 +7,7 @@
  */
 #include "unity.h"
 #include "iec104_modem_fixture.h"
+#include "settings_fake.h"
 
 #include <string.h>
 
@@ -17,6 +18,7 @@ TEST_SOURCE_FILE("iec104_modem.c")
 TEST_SOURCE_FILE("iec104_config.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("iec104_modem_fixture.c")
+TEST_SOURCE_FILE("settings_fake.c")
 
 static uint8_t frame[255];
 static uint32_t current_time;
@@ -269,7 +271,7 @@ void test_stack_modem_disabled_ioas_do_not_fake_journal_delivery(void)
 {
     connect_station();
     iec104_fixture_event(IEC104_EVENT_TRIP_FAILURE);
-    iec104_modem_fixture.breaker.line[0].iec104.in_use = 0U;
+    settings_fake_iec104()->line[0].in_use = 0U;
     iec104_modem_notify_event(&iec104_modem_fixture.modem);
     iec104_fixture_poll(30U);
     acknowledge_all(31U);
@@ -389,7 +391,7 @@ void test_stack_modem_reads_existing_sbo_settings_without_changing_nvram_model(v
     TEST_ASSERT_TRUE(iec104_fixture_configure_sbo(1U, 30U));
     TEST_ASSERT_TRUE(iec104_modem_fixture.modem.server.config.reset_sbo);
     TEST_ASSERT_EQUAL_UINT32(30000U, iec104_modem_fixture.modem.server.config.sbo_timeout_ms);
-    TEST_ASSERT_EQUAL_UINT8(1U, iec104_modem_fixture.config.is_sbo_active);
+    TEST_ASSERT_EQUAL_UINT8(1U, settings_get_iec104()->global.is_sbo_active);
     TEST_ASSERT_TRUE(iec104_fixture_configure_sbo(0U, 0U));
     TEST_ASSERT_FALSE(iec104_modem_fixture.modem.server.config.reset_sbo);
 }

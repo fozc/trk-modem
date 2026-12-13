@@ -1,50 +1,94 @@
 /*
- * config_manager.c
+ * modem_config.c
  *
  *  Created on: Feb 1, 2026
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
+ *
+ * Modem ayarlarina okuma erisimi ve SYSTEM bloguna kayit.
  */
-#include <string.h>
 #include "modem_config.h"
-#include "app_nvram.h"
-#include "bsp.h"
+
 #include "periodic_reset.h"
 #include "runtime_stats.h"
+#include "settings.h"
 
-#define modem_config (app_nvram_get_modem_config_rw())
-int modem_config_sync(void)
+#include <string.h>
+
+#define modem_config (&settings_get_system()->modem)
+
+/* src metnini hedef boyutunda, her zaman sonlandirarak kopyalar. */
+_Static_assert(sizeof(((apn_t *)0)->apn) >= MAX_APN_LEN, "apn alani MAX_APN_LEN'den kucuk");
+_Static_assert(sizeof(((apn_t *)0)->user_name) >= MAX_APN_USER_NAME_LEN, "user_name alani kucuk");
+_Static_assert(sizeof(((apn_t *)0)->user_pass) >= MAX_APN_PASSWORD_LEN, "user_pass alani kucuk");
+
+static void copy_text(char *dst, size_t dst_size, const char *src)
 {
-	return app_nvram_sync(false);
+    (void)strncpy(dst, src, dst_size - 1U);
+    dst[dst_size - 1U] = '\0';
+}
+
+void modem_config_copy_writable(const modem_config_t *src, modem_config_t *dst)
+{
+    if ((src == NULL) || (dst == NULL)) {
+        return;
+    }
+
+    dst->web_first_data_timeout_sec    = src->web_first_data_timeout_sec;
+    dst->web_idle_timeout_sec          = src->web_idle_timeout_sec;
+    dst->iec104_first_data_timeout_sec = src->iec104_first_data_timeout_sec;
+    dst->iec104_idle_timeout_sec       = src->iec104_idle_timeout_sec;
+    dst->web_interface_port            = src->web_interface_port;
+    dst->sim_card_pin                  = src->sim_card_pin;
+    dst->ntp_server_port               = src->ntp_server_port;
+    dst->time_zone                     = src->time_zone;
+    /* Sinir eski setter'larla aynidir: alan 17 bayt olsa da en fazla
+     * MAX_*_LEN - 1 karakter saklanir (web ve konsol da bu siniri uygular). */
+    copy_text(dst->apn.apn, MAX_APN_LEN, src->apn.apn);
+    copy_text(dst->apn.user_name, MAX_APN_USER_NAME_LEN, src->apn.user_name);
+    copy_text(dst->apn.user_pass, MAX_APN_PASSWORD_LEN, src->apn.user_pass);
+    copy_text(dst->ntp_server, MAX_NTP_SERVER_LEN, src->ntp_server);
+
+    /* Y3.13: ust sinir period * CLOCK_SECOND tasmasini onler. */
+    dst->periodic_modem_reset_period = (src->periodic_modem_reset_period > PERIODIC_RESET_PERIOD_MAX_S)
+                                       ? PERIODIC_RESET_PERIOD_MAX_S
+                                       : src->periodic_modem_reset_period;
+}
+
+nvram_result_t modem_config_save(const modem_config_t *config)
+{
+    if (config == NULL) {
+        return NVRAM_ERR_PARAM;
+    }
+
+    settings_system_t candidate = *settings_get_system();
+    modem_config_copy_writable(config, &candidate.modem);
+
+    return settings_save_system(&candidate);
+}
+
+nvram_result_t modem_config_save_phone_number(const phone_number_t *phone_number)
+{
+    if (phone_number == NULL) {
+        return NVRAM_ERR_PARAM;
+    }
+
+    settings_system_t candidate = *settings_get_system();
+    const size_t      copy_len  = (sizeof(candidate.modem.phone_num) < sizeof(phone_number->number))
+                                  ? (sizeof(candidate.modem.phone_num) - 1U)
+                                  : (sizeof(phone_number->number) - 1U);
+
+    (void)memset(candidate.modem.phone_num, 0, sizeof(candidate.modem.phone_num));
+    (void)memcpy(candidate.modem.phone_num, phone_number->number, copy_len);
+
+    return settings_save_system(&candidate);
 }
 
 const modem_config_t* modem_config_get(void)
 {
-	return app_nvram_get_modem_config();
+    return modem_config;
 }
 
-void modem_config_set(const modem_config_t* config)
-{
-	if(config == NULL) {
-		return;
-	}
-
-    modem_config->web_first_data_timeout_sec =
-        config->web_first_data_timeout_sec;
-    modem_config->web_idle_timeout_sec = config->web_idle_timeout_sec;
-    modem_config->iec104_first_data_timeout_sec =
-        config->iec104_first_data_timeout_sec;
-    modem_config->iec104_idle_timeout_sec = config->iec104_idle_timeout_sec;
-	modem_config_set_web_port(config->web_interface_port);
-	modem_config_set_sim_pin(config->sim_card_pin);
-	modem_config_set_sim_apn(config->apn.apn);
-	modem_config_set_sim_apn_username(config->apn.user_name);
-	modem_config_set_sim_apn_password(config->apn.user_pass);
-	modem_config_set_ntp_server(config->ntp_server);
-	modem_config_set_ntp_port(config->ntp_server_port);
-	modem_config_set_timezone(config->time_zone);
-	modem_config_set_reset_period(config->periodic_modem_reset_period);
-}
 
 bool modem_config_is_ntp_active(void)
 {
@@ -68,10 +112,6 @@ uint32_t modem_config_get_serial_number(void)
 	return modem_config->serial_number;
 }
 
-void modem_config_set_serial_number(uint32_t serial_number)
-{
-	modem_config->serial_number = serial_number;
-}
 
 // web_interface_port (Read-Write)
 uint16_t modem_config_get_web_port(void)
@@ -99,10 +139,6 @@ uint16_t modem_config_get_iec104_idle_timeout_sec(void)
 	return modem_config->iec104_idle_timeout_sec;
 }
 
-void modem_config_set_web_port(uint16_t port)
-{
-	modem_config->web_interface_port = port;
-}
 
 // sim_card_pin (Read-Write)
 uint16_t modem_config_get_sim_pin(void)
@@ -110,10 +146,6 @@ uint16_t modem_config_get_sim_pin(void)
 	return modem_config->sim_card_pin;
 }
 
-void modem_config_set_sim_pin(uint16_t pin)
-{
-	modem_config->sim_card_pin = pin;
-}
 
 // sim_card_apn (Read-Write)
 const char* modem_config_get_sim_apn(void)
@@ -121,26 +153,12 @@ const char* modem_config_get_sim_apn(void)
 	return modem_config->apn.apn;
 }
 
-void modem_config_set_sim_apn(const char* apn)
-{
-	if(apn) {
-		strncpy(modem_config->apn.apn, apn, MAX_APN_LEN - 1);
-		modem_config->apn.apn[MAX_APN_LEN - 1] = '\0';
-	}
-}
 
 const char* modem_config_get_sim_apn_username(void)
 {
 	return modem_config->apn.user_name;
 }
 
-void modem_config_set_sim_apn_username(const char* username)
-{
-	if(username) {
-		strncpy(modem_config->apn.user_name, username, MAX_APN_USER_NAME_LEN - 1);
-		modem_config->apn.user_name[MAX_APN_USER_NAME_LEN - 1] = '\0';
-	}
-}
 
 // sim_card_apn_password (Read-Write)
 const char* modem_config_get_sim_apn_password(void)
@@ -148,13 +166,6 @@ const char* modem_config_get_sim_apn_password(void)
 	return modem_config->apn.user_pass;
 }
 
-void modem_config_set_sim_apn_password(const char* password)
-{
-	if(password) {
-		strncpy(modem_config->apn.user_pass, password, MAX_APN_PASSWORD_LEN - 1);
-		modem_config->apn.user_pass[MAX_APN_PASSWORD_LEN - 1] = '\0';
-	}
-}
 
 // ntp_server (Read-Write)
 const char* modem_config_get_ntp_server(void)
@@ -162,13 +173,6 @@ const char* modem_config_get_ntp_server(void)
 	return modem_config->ntp_server;
 }
 
-void modem_config_set_ntp_server(const char* server)
-{
-	if(server) {
-		strncpy(modem_config->ntp_server, server, MAX_NTP_SERVER_LEN - 1);
-		modem_config->ntp_server[MAX_NTP_SERVER_LEN - 1] = '\0';
-	}
-}
 
 // ntp_server_port (Read-Write)
 uint16_t modem_config_get_ntp_port(void)
@@ -176,21 +180,6 @@ uint16_t modem_config_get_ntp_port(void)
 	return modem_config->ntp_server_port;
 }
 
-void modem_config_set_ntp_port(uint16_t port)
-{
-	modem_config->ntp_server_port = port;
-}
-
-// time (Read-Write)
-uint32_t modem_config_get_time(void)
-{
-	return modem_config->time;
-}
-
-void modem_config_set_time(uint32_t time)
-{
-	modem_config->time = time;
-}
 
 // time_zone (Read-Write)
 int32_t modem_config_get_timezone(void)
@@ -198,30 +187,6 @@ int32_t modem_config_get_timezone(void)
 	return modem_config->time_zone;
 }
 
-void modem_config_set_timezone(int32_t timezone)
-{
-	modem_config->time_zone = timezone;
-}
-
-// coordinates (Read-Only)
-const coordinates_t* modem_config_get_coordinates(void)
-{
-	return &modem_config->coordinates;
-}
-
-void modem_config_set_coordinates(const coordinates_t* coordinates)
-{
-	if(coordinates) {
-		strncpy(modem_config->coordinates.mcc, coordinates->mcc, sizeof(modem_config->coordinates.mcc) - 1);
-		strncpy(modem_config->coordinates.mnc, coordinates->mnc, sizeof(modem_config->coordinates.mnc) - 1);
-		strncpy(modem_config->coordinates.lac, coordinates->lac, sizeof(modem_config->coordinates.lac) - 1);
-		strncpy(modem_config->coordinates.ci, coordinates->ci, sizeof(modem_config->coordinates.ci) - 1);
-		modem_config->coordinates.mcc[sizeof(modem_config->coordinates.mcc) - 1] = '\0';
-		modem_config->coordinates.mnc[sizeof(modem_config->coordinates.mnc) - 1] = '\0';
-		modem_config->coordinates.lac[sizeof(modem_config->coordinates.lac) - 1] = '\0';
-		modem_config->coordinates.ci[sizeof(modem_config->coordinates.ci) - 1] = '\0';
-	}
-}
 
 // production_date
 uint32_t modem_config_get_production_date(void)
@@ -229,10 +194,6 @@ uint32_t modem_config_get_production_date(void)
 	return modem_config->production_date;
 }
 
-void modem_config_set_production_date(uint32_t date)
-{
-	modem_config->production_date = date;
-}
 
 // lifetime
 uint32_t modem_config_get_lifetime(void)
@@ -251,17 +212,6 @@ uint32_t modem_config_get_reset_period(void)
 	return modem_config->periodic_modem_reset_period;
 }
 
-void modem_config_set_reset_period(uint32_t period)
-{
-    /* Y3.13: upper limit prevents period * CLOCK_SECOND overflow.
-	 * karsi korur (butun yazma yollari bu setter'tan gecer). */
-	if (period > PERIODIC_RESET_PERIOD_MAX_S)
-	{
-		period = PERIODIC_RESET_PERIOD_MAX_S;
-	}
-
-	modem_config->periodic_modem_reset_period = period;
-}
 
 // commissioning_time
 uint32_t modem_config_get_commissioning_time(void)
@@ -269,23 +219,6 @@ uint32_t modem_config_get_commissioning_time(void)
 	return modem_config->commissioning_time;
 }
 
-void modem_config_set_commissioning_time(uint32_t time)
-{
-	modem_config->commissioning_time = time;
-}
-
-// rf_firmware_version
-const uint8_t* modem_config_get_rf_firmware_version(void)
-{
-	return modem_config->rf_firmware_version;
-}
-
-void modem_config_set_rf_firmware_version(const uint8_t* version)
-{
-	if(version) {
-		memcpy(modem_config->rf_firmware_version, version, sizeof(modem_config->rf_firmware_version));
-	}
-}
 
 // web session_counter
 uint32_t modem_config_get_web_session_counter(void)
@@ -323,42 +256,7 @@ void modem_config_get_simcard_phone_number(phone_number_t* phone_number)
 	}
 }
 
-void modem_config_set_simcard_phone_number(const phone_number_t* phone_number)
-{
-	if(phone_number) {
-		size_t copy_len = sizeof(modem_config->phone_num) - 1U;
 
-		if (copy_len > (sizeof(phone_number->number) - 1U)) {
-			copy_len = sizeof(phone_number->number) - 1U;
-		}
 
-		memset(modem_config->phone_num, 0,
-		       sizeof(modem_config->phone_num));
-		memcpy(modem_config->phone_num, phone_number->number, copy_len);
-		modem_config->phone_num[copy_len] = '\0';
-	}
-}
-
-void modem_config_set_imei(const char* imei)
-{
-    if (NULL != imei)
-    {
-        const size_t copy_limit = sizeof(modem_config->imei) - 1U;
-        size_t copy_len = 0U;
-
-        while ((copy_len < copy_limit) && ('\0' != imei[copy_len]))
-        {
-            copy_len++;
-        }
-
-        memcpy(modem_config->imei, imei, copy_len);
-        modem_config->imei[copy_len] = '\0';
-    }
-}
-
-const char* modem_config_get_imei(void)
-{
-	return (const char*)modem_config->imei;
-}
 
 /*** end of file ***/

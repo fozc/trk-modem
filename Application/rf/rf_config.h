@@ -17,6 +17,42 @@
 #include "rf_types.h"
 #include "types.h"
 
+/* RF fider ayar blogunun varsayilanlari - spec R2 section 3. settings.c
+ * sabit varsayilan tablosu da bunu kullanir. */
+#define RF_FEEDER_CONFIG_DEFAULTS \
+{ \
+    .zone_id                = 1U,                 \
+    .fider_id               = 0U,                 \
+    .phase_id               = RF_CONFIG_PHASE_L1, \
+    .nominal_current        = 6.0f,               \
+    .ia_threshold           = 13.0f,              \
+    .is_safety              = 0.300f,             \
+    .di_dt_threshold        = 1000.0f,            \
+    .line_break_threshold   = 2.0f,               \
+    .line_frequency         = 50U,                \
+    .threshold_ms           = 60U,                \
+    .t_reclaim_sec          = 30U,                \
+    .t_mem_dead_sec         = 180U,               \
+    .inrush_timer_ms        = 60U,                \
+    .inrush_multiplier      = 5.0f,               \
+    .dead_line_verify_ms    = 200U,               \
+    .sync_trip_delay_ms     = 100U,               \
+    .trip_pulse_duration_ms = 40U,                \
+    .set_count              = 3U,                 \
+    .operating_mode         = 0U,                 \
+    .trip_mode              = 0U,                 \
+    .inrush_100hz_ratio     = 39U,                \
+    .clp_enabled            = 0U,                 \
+    .clp_multiplier         = 2.0f,               \
+    .clp_duration_ms        = 5000U,              \
+    .vtrip_target           = 32.0f,              \
+    .rf_channel             = 0U,                 \
+    .rf_atim                = 0U,                 \
+    .last_modem_eui         = {0U},               \
+    .rf_reserved            = {0U},               \
+    .crc16                  = 0U                  \
+}
+
 /* --- 96 baytlik blok codec (spec R2 Ek-A) ------------------------------ */
 
 /**
@@ -73,36 +109,33 @@ uint16_t rf_config_crc_compute(const rf_feeder_config_t *blk);
  */
 uint16_t rf_config_writable_crc(const rf_feeder_config_t *blk);
 
-/* --- RAM SSOT store + staging (plan Faz 1) ------------------------------ */
+/* --- RF blogu: kalici okuma ve tek aday ------------------------------ */
 
-/**
- * @brief Store'u NVRAM last-known aynasindan yukle (app_main, app_nvram_init
- *        sonrasi cagrilir). Lazily ilk get'te de cagrilir (test kolayligi).
- */
-void rf_store_init(void);
-
-/** @brief Committed fider kaydina okunur erisim. */
+/** @brief Kalici fider kaydina okuma erisimi; gecersiz indekste NULL. */
 const rf_feeder_t* rf_store_get(feeder_id_t line_id);
 
-/**
- * @brief Yazilabilir erisim: staging aktifken staging kopyasini dondurur
- *        (POST parse yalniz oraya yazar), degilse RAM store'u.
- */
+/** @brief Aday fider kaydi; aday acik degilse veya indeks gecersizse NULL. */
 rf_feeder_t* rf_store_get_mutable(feeder_id_t line_id);
 
-/** @brief Kaydi oldurucu sekilde guncelle (staging disinda, dikkatli). */
-bool rf_store_set(feeder_id_t line_id, const rf_feeder_t* cfg);
+/** @brief Kalici envanter gunlugu. */
+const rf_inventory_journal_t *rf_store_get_journal(void);
 
-/* Save staging when active, otherwise the RAM store. A staged failure
- * preserves the previous store and RF mirror. Returns 0 for both copies,
- * 1 for verified primary only, -1 for failure without a verified new A. */
+/** @brief Adaydaki envanter gunlugu; aday acik degilse NULL. */
+rf_inventory_journal_t *rf_store_get_journal_mutable(void);
+
+/**
+ * @brief Adayi kalici RF bloguna kaydeder ve adayi kapatir.
+ *
+ * @return 0 iki kopya dogrulandi, 1 kayit basarili ama yedek eksik,
+ *         -1 aday yok veya kayit basarisiz (kalici blok degismedi ya da
+ *         belirsiz; aday atildi).
+ */
 int rf_store_sync(void);
 
-/** @brief Staging (atomik POST guncellemesi): parse oncesi cagrilir. */
+/** @brief Kalici bloktan aday acar; aday zaten aciksa false. */
 bool rf_store_stage_begin(void);
-/** @brief Staging kopyasini committed store'a uygular. */
-void rf_store_stage_commit(void);
-/** @brief Yarim kalan parse'i iptal eder; committed deger korunur. */
+
+/** @brief Adayi atar; kalici blok degismez. */
 void rf_store_stage_abort(void);
 
 /* --- EUI-64 yardimcilari ------------------------------------------------ */

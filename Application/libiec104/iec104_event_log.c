@@ -19,9 +19,9 @@
  *   add(S)              -> aralik bossa low = S; her durumda high = S
  *   mark_sent(high)     -> high bir geri cekilir (aralik bosalabilir)
  *
- * Aralik NVRAM'de tutulur (iec104_evtlog_state_t). Her kayit eklenirken
- * (yazimdan once) ve SCADA onayiyla tuketilirken senkronlanir;
- * app_nvram_sync() 8 KB'lik bolgeyi yeniden yazar.
+ * Aralik ayri bir spi_flash_log gunlugunde tutulur (iec104_evtlog_state_t,
+ * IEC104_REPLAY_LOG). Her kayit eklenirken (yazimdan once) ve SCADA onayiyla
+ * tuketilirken dogrulanarak yazilir; bir yazim tek kayit ekler.
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
@@ -30,8 +30,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#include "app_nvram.h"
-#include "breaker.h"
+#include "iec104_config.h"
 #include "crc32.h"
 #include "cp56time2a.h"
 #include "shell.h"
@@ -69,18 +68,20 @@ _Static_assert((IEC104_EVTLOG_SLOT_COUNT + 1U) <= 32767U,
 #define EVTLOG_SEQ_INVALID   0xFFFFU
 
 /* ---------------------------------------------------------- modul durumu */
-static log_ctx_t s_log;
-static bool      s_initialized;
+static log_ctx_t event_log;
+static bool      is_initialized;
 
-/* NVRAM'deki replay durumuna kisayol. */
-#define s_state (app_nvram_get_iec104_evtlog_state())
+/* Replay araligi ve onun kalici gunlugu. */
+static iec104_evtlog_state_t replay_state;
+static log_ctx_t             replay_log;
+
 
 /* log_read_last() imleci: replay tek gecisde ilerlesin diye cagrilar arasinda
  * korunur. Araya bir log_write() girerse imlec gecersizlesir (modul dokumani),
  * bu yuzden yazim sayaci ile karsilastirilir. */
-static log_page_ctx_t s_cursor;
-static uint32_t       s_cursor_gen;
-static uint32_t       s_write_gen;
+static log_page_ctx_t read_cursor;
+static uint32_t       cursor_gen;
+static uint32_t       write_gen;
 
 /* ---------------------------------------------------------- seq yardimcilari */
 
@@ -123,19 +124,19 @@ static uint32_t record_calc_crc(const iec104_event_record_t *r)
 
 static void unsent_clear(void)
 {
-    s_state->has_unsent = 0U;
-    s_state->unsent_low = 0U;
-    s_state->unsent_high = 0U;
+    replay_state.has_unsent = 0U;
+    replay_state.unsent_low = 0U;
+    replay_state.unsent_high = 0U;
 }
 
 static void unsent_extend(uint16_t seq)
 {
-    if (0U == s_state->has_unsent)
+    if (0U == replay_state.has_unsent)
     {
-        s_state->unsent_low = seq;
-        s_state->has_unsent = 1U;
+        replay_state.unsent_low = seq;
+        replay_state.has_unsent = 1U;
     }
-    s_state->unsent_high = seq;
+    replay_state.unsent_high = seq;
 }
 
 /* Araligi en yeni seq'ten geriye en fazla max_count seq ile sinirlar; daha
@@ -144,9 +145,9 @@ static void unsent_limit(uint16_t newest, uint16_t max_count)
 {
     const uint16_t max_distance = (uint16_t)(max_count - 1U);
 
-    if (seq_distance(s_state->unsent_low, newest) > max_distance)
+    if (seq_distance(replay_state.unsent_low, newest) > max_distance)
     {
-        s_state->unsent_low = (uint16_t)((((uint32_t)newest + EVTLOG_SEQ_SPACE) - max_distance) % EVTLOG_SEQ_SPACE);
+        replay_state.unsent_low = (uint16_t)((((uint32_t)newest + EVTLOG_SEQ_SPACE) - max_distance) % EVTLOG_SEQ_SPACE);
     }
 }
 
@@ -163,7 +164,7 @@ bool iec104_event_log_init(void)
         .ops          = *flash_storage_get_log_ops(),
     };
 
-    const log_status_t rc = log_init(&s_log, &cfg);
+    const log_status_t rc = log_init(&event_log, &cfg);
 
     if (LOG_OK != rc)
     {
@@ -171,10 +172,52 @@ bool iec104_event_log_init(void)
         return false;
     }
 
-    s_initialized = true;
-    s_write_gen   = 0U;
-    s_cursor_gen  = 0U;
-    (void)memset(&s_cursor, 0, sizeof(s_cursor));
+    const log_config_t replay_cfg = {
+        .base_addr    = IEC104_REPLAY_LOG_ADDR,
+        .sector_count = IEC104_REPLAY_LOG_SIZE / IEC104_EVTLOG_SECTOR_SIZE,
+        .payload_size = sizeof(iec104_evtlog_state_t),
+        .ops          = *flash_storage_get_log_ops(),
+    };
+    bool is_replay_found = false;
+
+    if (LOG_OK != log_init(&replay_log, &replay_cfg))
+    {
+        CSLOG_ERR("evtlog: replay gunlugu acilamadi\r\n");
+        return false;
+    }
+
+    is_initialized = true;
+    write_gen   = 0U;
+    cursor_gen  = 0U;
+    (void)memset(&read_cursor, 0, sizeof(read_cursor));
+    unsent_clear();
+
+    if (LOG_OK != log_read_newest(&replay_log, &replay_state, sizeof(replay_state), &is_replay_found))
+    {
+        /* Aralik bilinmiyor: halkadaki butun kayitlar gonderilmemis sayilir.
+         * Yeniden gonderim, kayit kaybindan iyidir. */
+        uint16_t next_seq = 0U;
+
+        unsent_clear();
+        if (LOG_OK == log_get_next_seq(&event_log, &next_seq))
+        {
+            const uint16_t last_seq = seq_prev(next_seq);
+
+            replay_state.has_unsent  = 1U;
+            replay_state.unsent_high = last_seq;
+            replay_state.unsent_low  = (uint16_t)(((uint32_t)last_seq + 1U) % EVTLOG_SEQ_SPACE);
+            unsent_limit(last_seq, (uint16_t)IEC104_EVTLOG_SLOT_COUNT);
+        }
+        CSLOG_ERR("evtlog: replay durumu okunamadi, halka yeniden gonderilecek\r\n");
+    }
+    else if (!is_replay_found)
+    {
+        unsent_clear();
+    }
+    else
+    {
+        /* Kayit okundu; asagidaki denetim gunlukle tutarliligini saglar. */
+    }
 
     /* Kalici aralik Flash'taki gunlukten ayri saklanir ve onunla celisebilir:
      * temizleme Flash'i silip bos araligi kaydedemezse ya da yalniz bazi
@@ -184,17 +227,17 @@ bool iec104_event_log_init(void)
      * - Gunluk bos: aralik var olmayan kayitlari gosterir, bosaltilir.
      * - Ust sinir son kaydin ilerisinde (yazimdan once ayrilip yazilamamis
      *   kayit dahil): son kayda cekilir. Alt sinir da ilerideyse bosaltilir. */
-    if (0U != s_state->has_unsent)
+    if (0U != replay_state.has_unsent)
     {
         iec104_event_record_t newest;
         bool                  is_found = false;
         uint16_t              next_seq = 0U;
 
-        if ((LOG_OK == log_read_newest(&s_log, &newest, sizeof(newest), &is_found)) &&
-            (LOG_OK == log_get_next_seq(&s_log, &next_seq)))
+        if ((LOG_OK == log_read_newest(&event_log, &newest, sizeof(newest), &is_found)) &&
+            (LOG_OK == log_get_next_seq(&event_log, &next_seq)))
         {
-            const uint16_t low      = s_state->unsent_low;
-            const uint16_t high     = s_state->unsent_high;
+            const uint16_t low      = replay_state.unsent_low;
+            const uint16_t high     = replay_state.unsent_high;
             const uint16_t last_seq = seq_prev(next_seq);
 
             if (!is_found)
@@ -207,20 +250,20 @@ bool iec104_event_log_init(void)
                  * son kaydin daha gerisinde kalan ust sinir onun ilerisi demektir. */
                 if (seq_distance(high, last_seq) > (uint16_t)IEC104_EVTLOG_SLOT_COUNT)
                 {
-                    s_state->unsent_high = last_seq;
+                    replay_state.unsent_high = last_seq;
                 }
 
-                if (seq_diff(low, s_state->unsent_high) > 0)
+                if (seq_diff(low, replay_state.unsent_high) > 0)
                 {
                     unsent_clear();
                 }
                 else
                 {
-                    unsent_limit(s_state->unsent_high, (uint16_t)IEC104_EVTLOG_SLOT_COUNT);
+                    unsent_limit(replay_state.unsent_high, (uint16_t)IEC104_EVTLOG_SLOT_COUNT);
                 }
             }
 
-            if ((low != s_state->unsent_low) || (high != s_state->unsent_high) || (0U == s_state->has_unsent))
+            if ((low != replay_state.unsent_low) || (high != replay_state.unsent_high) || (0U == replay_state.has_unsent))
             {
                 CSLOG_ERR("evtlog: aralik %u..%u gunlukle uyumsuzdu (son seq %u), duzeltildi\r\n",
                           (unsigned)low, (unsigned)high, (unsigned)last_seq);
@@ -237,7 +280,7 @@ bool iec104_event_log_init(void)
 
 static bool add_durable_record(iec104_event_record_t *record, uint16_t *seq_out)
 {
-    if (!s_initialized)
+    if (!is_initialized)
     {
         return false;
     }
@@ -249,28 +292,28 @@ static bool add_durable_record(iec104_event_record_t *record, uint16_t *seq_out)
      * log_write_verified() kaydi ayni seq ile yazar. */
     uint16_t seq = 0U;
 
-    if (LOG_OK != log_get_next_seq(&s_log, &seq))
+    if (LOG_OK != log_get_next_seq(&event_log, &seq))
     {
         return false;
     }
-    const iec104_evtlog_state_t previous = *s_state;
+    const iec104_evtlog_state_t previous = replay_state;
     unsent_extend(seq);
     /* Yazim basarisiz olursa halkadaki butun kayitlar durur: ayrilmis seq ile
      * birlikte SLOT_COUNT + 1 seq kalir. */
     unsent_limit(seq, (uint16_t)(IEC104_EVTLOG_SLOT_COUNT + 1U));
     if (iec104_event_log_sync() != 0)
     {
-        *s_state = previous;
+        replay_state = previous;
         return false;
     }
     record->crc = record_calc_crc(record);
-    const log_status_t status = log_write_verified(&s_log, record);
+    const log_status_t status = log_write_verified(&event_log, record);
 
     /* Hata donse de kayit Flash'a inmis olabilir: imlec gecersizlesir. */
-    s_write_gen++;
+    write_gen++;
     if (LOG_OK != status)
     {
-        *s_state = previous;
+        replay_state = previous;
         return false;
     }
     /* Yazim tamam: halkada en fazla SLOT_COUNT kayit olabilir. */
@@ -308,14 +351,14 @@ bool iec104_event_log_add_alarm(const iec104_alarm_record_t *entry,
 
 uint16_t iec104_event_log_get_unsent_count(void)
 {
-    if (!s_initialized || (0U == s_state->has_unsent))
+    if (!is_initialized || (0U == replay_state.has_unsent))
     {
         return 0U;
     }
 
     /* Aralik genisligi acilista ve her kayitta SLOT_COUNT ile sinirlanir.
      * Halka sardiktan sonra en eski sektorun silinmis seq'lerini de sayar. */
-    return (uint16_t)(seq_distance(s_state->unsent_low, s_state->unsent_high) + 1U);
+    return (uint16_t)(seq_distance(replay_state.unsent_low, replay_state.unsent_high) + 1U);
 }
 
 
@@ -365,16 +408,16 @@ static void visit_one(const void *payload, uint32_t payload_size, uint32_t seq, 
 
 bool iec104_event_log_read_newest_unsent(iec104_event_record_t *out, uint16_t *seq_out)
 {
-    if (!s_initialized || (NULL == out) || (0U == s_state->has_unsent))
+    if (!is_initialized || (NULL == out) || (0U == replay_state.has_unsent))
     {
         return false;
     }
 
     /* Araya yazim girdiyse imlec gecersiz: bastan tara. */
-    if (s_cursor_gen != s_write_gen)
+    if (cursor_gen != write_gen)
     {
-        (void)memset(&s_cursor, 0, sizeof(s_cursor));
-        s_cursor_gen = s_write_gen;
+        (void)memset(&read_cursor, 0, sizeof(read_cursor));
+        cursor_gen = write_gen;
     }
 
     /* Tarama tavani: NVRAM'deki aralik bozuksa (has_unsent=1 ama sinirlar
@@ -387,20 +430,20 @@ bool iec104_event_log_read_newest_unsent(iec104_event_record_t *out, uint16_t *s
         scanned++;
 
         evtlog_visit_t v = { .out = out, .seq = EVTLOG_SEQ_INVALID, .valid = false };
-        const log_page_ctx_t record_cursor = s_cursor;
+        const log_page_ctx_t record_cursor = read_cursor;
 
-        if (LOG_OK != log_read_last(&s_log, 1U, visit_one, &v, &s_cursor))
+        if (LOG_OK != log_read_last(&event_log, 1U, visit_one, &v, &read_cursor))
         {
             /* Okuma hatasi kaydin durumunu degistirmez: imlec geri alinir,
              * aralik korunur; sonraki cagri ayni kaydi yeniden okur. */
-            s_cursor = record_cursor;
+            read_cursor = record_cursor;
             return false;
         }
 
         if (!v.valid)
         {
             /* Parca bos gelebilir; daha eski kayit yoksa aralik tukendi. */
-            if (!s_cursor.has_more)
+            if (!read_cursor.has_more)
             {
                 unsent_clear();
                 return false;
@@ -408,12 +451,12 @@ bool iec104_event_log_read_newest_unsent(iec104_event_record_t *out, uint16_t *s
             continue;
         }
 
-        if (seq_diff(v.seq, s_state->unsent_high) > 0)
+        if (seq_diff(v.seq, replay_state.unsent_high) > 0)
         {
             continue;   /* araligin ustunde: zaten gonderilmis */
         }
 
-        if (seq_diff(v.seq, s_state->unsent_low) < 0)
+        if (seq_diff(v.seq, replay_state.unsent_low) < 0)
         {
             /* Aralik halkadan dusmus: kalan gonderilmemis kayit yok. */
             unsent_clear();
@@ -427,8 +470,8 @@ bool iec104_event_log_read_newest_unsent(iec104_event_record_t *out, uint16_t *s
         /* Reads do not acknowledge delivery. Retry this record until the
          * caller marks it sent. Unreadable newer slots were already skipped.
          */
-        s_cursor = record_cursor;
-        s_state->unsent_high = v.seq;
+        read_cursor = record_cursor;
+        replay_state.unsent_high = v.seq;
         return true;
     }
 
@@ -439,40 +482,40 @@ bool iec104_event_log_read_newest_unsent(iec104_event_record_t *out, uint16_t *s
 
 void iec104_event_log_mark_sent(uint16_t seq)
 {
-    if (!s_initialized || (0U == s_state->has_unsent))
+    if (!is_initialized || (0U == replay_state.has_unsent))
     {
         return;
     }
 
     /* Yalnizca araligin ust ucu isaretlenebilir; replay hep oradan gonderir. */
-    if (0 != seq_diff(seq, s_state->unsent_high))
+    if (0 != seq_diff(seq, replay_state.unsent_high))
     {
         return;
     }
 
-    if (0 == seq_diff(s_state->unsent_high, s_state->unsent_low))
+    if (0 == seq_diff(replay_state.unsent_high, replay_state.unsent_low))
     {
         unsent_clear();
     }
     else
     {
-        s_state->unsent_high = seq_prev(s_state->unsent_high);
+        replay_state.unsent_high = seq_prev(replay_state.unsent_high);
     }
 }
 
 int iec104_event_log_sync(void)
 {
-    if (!s_initialized)
+    if (!is_initialized)
     {
         return -1;
     }
 
-    return app_nvram_sync(false);
+    return (LOG_OK == log_write_verified(&replay_log, &replay_state)) ? 0 : -1;
 }
 
 bool iec104_event_log_clear(void)
 {
-    if (!s_initialized)
+    if (!is_initialized)
     {
         return false;
     }
@@ -485,11 +528,11 @@ bool iec104_event_log_clear(void)
      * eski sektor bilinmez ve hicbir sey silinmez. */
     uint16_t next_seq       = 0U;
     uint32_t erased_count   = 0U;
-    const bool is_head_known = (LOG_OK == log_get_next_seq(&s_log, &next_seq));
+    const bool is_head_known = (LOG_OK == log_get_next_seq(&event_log, &next_seq));
 
     if (is_head_known)
     {
-        const uint32_t oldest_sector = (log_get_write_sector_index(&s_log) + 1U) % IEC104_EVTLOG_SECTOR_COUNT;
+        const uint32_t oldest_sector = (log_get_write_sector_index(&event_log) + 1U) % IEC104_EVTLOG_SECTOR_COUNT;
 
         while (erased_count < IEC104_EVTLOG_SECTOR_COUNT)
         {
@@ -517,7 +560,7 @@ bool iec104_event_log_clear(void)
     }
 
     /* Kismi silmeden sonra yazma konumu Flash'tan yeniden kurulur. */
-    s_initialized = false;
+    is_initialized = false;
     const bool is_ready = iec104_event_log_init();
 
     if (!is_erased || !is_synced || !is_ready)
@@ -610,9 +653,9 @@ static void visit_dump(const void *payload, uint32_t payload_size, uint32_t seq,
 
     SHELL_LOG("  seq=%5u sent=%u  F%u Ph%u %s  I=%.1fA  T=%ums  P=%s Load=%s  %02u-%02u-%04u %02u:%02u:%02u\r\n",
               (unsigned)seq,
-              ((0U == s_state->has_unsent) ||
-               (0 < seq_diff((uint16_t)seq, s_state->unsent_high)) ||
-               (0 > seq_diff((uint16_t)seq, s_state->unsent_low))) ? 1U : 0U,
+              ((0U == replay_state.has_unsent) ||
+               (0 < seq_diff((uint16_t)seq, replay_state.unsent_high)) ||
+               (0 > seq_diff((uint16_t)seq, replay_state.unsent_low))) ? 1U : 0U,
               (unsigned)(e.info.feeder + 1U),
               (unsigned)(e.info.phase + 1U),
               e.info.type ? "P" : "T",
@@ -631,7 +674,7 @@ static void print_next_seq(void)
 {
     uint16_t next_seq = 0U;
 
-    if (LOG_OK == log_get_next_seq(&s_log, &next_seq))
+    if (LOG_OK == log_get_next_seq(&event_log, &next_seq))
     {
         SHELL_LOG("  next_seq     : %u\r\n", (unsigned)next_seq);
     }
@@ -643,7 +686,7 @@ static void print_next_seq(void)
 
 static void evtlog_dump(uint16_t first_seq, uint16_t last_seq)
 {
-    if (!s_initialized)
+    if (!is_initialized)
     {
         SHELL_LOG("evtlog: hazir degil (init edilmemis)\r\n");
         return;
@@ -660,9 +703,9 @@ static void evtlog_dump(uint16_t first_seq, uint16_t last_seq)
     print_next_seq();
     SHELL_LOG("  unsent       : %u", (unsigned)iec104_event_log_get_unsent_count());
 
-    if (0U != s_state->has_unsent)
+    if (0U != replay_state.has_unsent)
     {
-        SHELL_LOG("  [%u..%u]", (unsigned)s_state->unsent_low, (unsigned)s_state->unsent_high);
+        SHELL_LOG("  [%u..%u]", (unsigned)replay_state.unsent_low, (unsigned)replay_state.unsent_high);
     }
     SHELL_LOG("\r\n  (yeniden eskiye)\r\n");
     SHELL_LOG("-------------------------------------------------------------------\r\n");
@@ -674,7 +717,7 @@ static void evtlog_dump(uint16_t first_seq, uint16_t last_seq)
 
     do
     {
-        if (LOG_OK != log_read_last(&s_log, 16U, visit_dump, &range, &page))
+        if (LOG_OK != log_read_last(&event_log, 16U, visit_dump, &range, &page))
         {
             SHELL_LOG("evtlog: okuma basarisiz\r\n");
             return;
@@ -694,7 +737,7 @@ void iec104_event_log_dump(void)
 
 void iec104_event_log_test(uint16_t count)
 {
-    if (!s_initialized || (0U == count))
+    if (!is_initialized || (0U == count))
     {
         return;
     }
@@ -707,9 +750,9 @@ void iec104_event_log_test(uint16_t count)
 
     for (uint8_t f = 0U; f < MAX_POWER_LINE_COUNT; f++)
     {
-        const power_line_t *line = breaker_get_power_line_by_idx(f);
+        const iec104_line_config_t *line = iec104_get_line_config(f);
 
-        if ((NULL != line) && (0U != line->iec104.in_use))
+        if ((NULL != line) && (0U != line->in_use))
         {
             feeders[feeder_count] = f;
             feeder_count++;
@@ -733,7 +776,7 @@ void iec104_event_log_test(uint16_t count)
         /* Test verisini cesitlendirmek icin; seq okunamazsa dongu sayaci. */
         uint16_t idx = i;
 
-        (void)log_get_next_seq(&s_log, &idx);
+        (void)log_get_next_seq(&event_log, &idx);
 
         fault_log_t e;
         (void)memset(&e, 0, sizeof(e));
@@ -754,7 +797,7 @@ void iec104_event_log_test(uint16_t count)
         }
     }
 
-    (void)app_nvram_sync(false);
+    (void)iec104_event_log_sync();
 
     SHELL_LOG("evtlog test: %u kayit eklendi (%u fider kullaniliyor) - unsent=%u\r\n",
               (unsigned)count, (unsigned)feeder_count,
@@ -776,7 +819,7 @@ static void visit_count(const void *payload, uint32_t payload_size, uint32_t seq
 /* Ozet durum: kayit dokmeden saglik gorunumu (elog 'info' duzeni). */
 static void evtlog_status(void)
 {
-    if (!s_initialized)
+    if (!is_initialized)
     {
         SHELL_LOG("evtlog: hazir degil (init edilmemis)\r\n");
         return;
@@ -787,7 +830,7 @@ static void evtlog_status(void)
 
     do
     {
-        (void)log_read_last(&s_log, 64U, visit_count, &stored, &page);
+        (void)log_read_last(&event_log, 64U, visit_count, &stored, &page);
     }
     while (page.has_more && (page.page_count > 0U));
 
@@ -804,10 +847,10 @@ static void evtlog_status(void)
     SHELL_LOG("  unsent       : %u",
               (unsigned)iec104_event_log_get_unsent_count());
 
-    if (0U != s_state->has_unsent)
+    if (0U != replay_state.has_unsent)
     {
         SHELL_LOG("  [%u..%u]",
-                  (unsigned)s_state->unsent_low, (unsigned)s_state->unsent_high);
+                  (unsigned)replay_state.unsent_low, (unsigned)replay_state.unsent_high);
     }
 
     SHELL_LOG("\r\nKullanim: iec104evtlog [status|dump [ilk_seq son_seq]|test <N>|clear]\r\n");
@@ -825,7 +868,7 @@ static void evtlog_skip(const void *payload, uint32_t length, uint32_t sequence,
 /** @brief Print a bounded page, starting skip records behind the newest entry. */
 static void evtlog_read_page(uint16_t count, uint16_t skip)
 {
-    if (!s_initialized)
+    if (!is_initialized)
     {
         SHELL_LOG("evtlog: hazir degil (init edilmemis)\r\n");
         return;
@@ -833,13 +876,13 @@ static void evtlog_read_page(uint16_t count, uint16_t skip)
     log_page_ctx_t page = {0};
     evtlog_dump_range_t range = {0U, EVTLOG_SEQ_INVALID - 1U, 0U};
     if ((skip != 0U) &&
-        ((log_read_last(&s_log, skip, evtlog_skip, NULL, &page) != LOG_OK) || (page.page_count < skip)))
+        ((log_read_last(&event_log, skip, evtlog_skip, NULL, &page) != LOG_OK) || (page.page_count < skip)))
     {
         SHELL_LOG("evtlog: sayfa yok veya okuma basarisiz\r\n");
         return;
     }
     SHELL_LOG("offset=%u count=%u (newest first)\r\n", (unsigned)skip, (unsigned)count);
-    if (log_read_last(&s_log, count, visit_dump, &range, &page) != LOG_OK)
+    if (log_read_last(&event_log, count, visit_dump, &range, &page) != LOG_OK)
     {
         SHELL_LOG("evtlog: okuma basarisiz\r\n");
         return;
@@ -918,6 +961,14 @@ static int shell_iec104evtlog(int argc, char *argv[])
 
     return 0;
 }
+
+#if defined(UNIT_TEST)
+/* Host testleri RAM'deki aralik durumunu bu erisimle okur ve kurar. */
+iec104_evtlog_state_t *iec104_event_log_test_replay_state(void)
+{
+    return &replay_state;
+}
+#endif
 
 void iec104_event_log_shell_init(void)
 {

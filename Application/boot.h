@@ -126,6 +126,16 @@ uint32_t boot_get_download_address(void);
 const fw_info_t *boot_get_installed_fw_info(void);
 
 /**
+ * @brief Kurulu imajin bootloader tarafindan onaylandigini bildirir.
+ *
+ * Onay IPC ile istenir ve bootloader bir sonraki acilista superblock'a
+ * yazar; bu yuzden yeni kurulumdan sonraki ilk acilista false doner.
+ *
+ * @return Gecerli superblock var ve is_approved 1 ise true.
+ */
+bool boot_is_installed_fw_approved(void);
+
+/**
  * @brief Print the installed image identity (git hash, image build
  *        date-time, installation date) to the console log. Data comes
  *        from the cached superblock; unavailable parts are shown as

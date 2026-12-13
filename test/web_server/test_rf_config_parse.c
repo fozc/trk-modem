@@ -12,7 +12,7 @@
 TEST_SOURCE_FILE("json.c")
 #include "rf_config.h"
 #include "rf_scp_codec.h"
-#include "rf_nvram_fake.h"
+#include "settings_fake.h"
 #include "mock_iec104_config.h"
 #include "mock_iec104_process.h"
 #include "mock_modbus_config.h"
@@ -25,27 +25,20 @@ TEST_SOURCE_FILE("json_config.c")
 TEST_SOURCE_FILE("rf_config.c")
 TEST_SOURCE_FILE("rf_scp_codec.c")
 TEST_SOURCE_FILE("rf_scp.c")
-TEST_SOURCE_FILE("rf_nvram_fake.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("xprintf.c")
 
-void app_nvram_set_ioa_io(const iec104_local_io_config_t *settings)
-{
-    (void)settings;
-    TEST_FAIL_MESSAGE("RF config must not write digital IO addresses");
-}
-
 void setUp(void)
 {
-    rf_nvram_fake_reset();
-    rf_store_init();
+    settings_fake_reset();
     rf_feeder_t feeder;
     rf_config_defaults(&feeder);
     feeder.in_use = true;
     feeder.config.fider_id = 1U;
     feeder.config.nominal_current = 10.0F;
     feeder.config.ia_threshold = 12.0F;
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
 }
 
 void tearDown(void)
@@ -59,7 +52,10 @@ static bool parse_staged(const char *json)
     TEST_ASSERT_TRUE(rf_store_stage_begin());
     if (parse_rf_config(json, &config))
     {
-        rf_store_stage_commit();
+        const uint32_t saves_before = settings_fake_save_count();
+        TEST_ASSERT_EQUAL_INT(0, rf_store_sync());
+        /* RF ayari tek kayitla yalniz RF bloguna yazilir. */
+        TEST_ASSERT_EQUAL_UINT32(saves_before + 1U, settings_fake_save_count());
         return true;
     }
     rf_store_stage_abort();
@@ -89,7 +85,7 @@ void test_web_rejects_invalid_working_mode_on_inactive_feeder(void)
 {
     rf_feeder_t feeder = *rf_store_get(0U);
     feeder.in_use = false;
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
     TEST_ASSERT_FALSE(parse_staged("{\"CalismaModu\":[256],\"inUse\":[true]}"));
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
     TEST_ASSERT_TRUE(parse_staged("{\"CalismaModu\":[1]}"));
@@ -101,7 +97,7 @@ void test_web_rejects_invalid_trip_mode_regardless_of_activation_order(void)
 {
     rf_feeder_t feeder = *rf_store_get(0U);
     feeder.in_use = false;
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
     TEST_ASSERT_FALSE(parse_staged("{\"inUse\":[true],\"TripMode\":[256]}"));
     TEST_ASSERT_FALSE(parse_staged("{\"TripMode\":[256],\"inUse\":[true]}"));
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
@@ -118,7 +114,7 @@ void test_web_rejects_invalid_clp_enabled_on_inactive_feeder(void)
     rf_feeder_t feeder = *rf_store_get(0U);
     feeder.in_use = false;
     feeder.config.clp_enabled = 1U;
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
 
     TEST_ASSERT_FALSE(parse_staged("{\"ClpEnabled\":[256]}"));
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
@@ -153,7 +149,7 @@ void test_web_rejects_values_that_do_not_fit_in_inactive_rf_fields(void)
     };
     rf_feeder_t feeder = *rf_store_get(0U);
     feeder.in_use = false;
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
 
     for (size_t index = 0U; index < sizeof(cases) / sizeof(cases[0]); index++)
     {
@@ -176,7 +172,7 @@ void test_web_preserves_inactive_rf_values_that_fit_the_storage_type(void)
 {
     rf_feeder_t feeder = *rf_store_get(0U);
     feeder.in_use = false;
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
     TEST_ASSERT_TRUE(parse_staged("{\"HatFrekansi\":[0],\"ThresholdMs\":[0]}"));
     TEST_ASSERT_EQUAL_UINT8(0U, rf_store_get(0U)->config.line_frequency);
     TEST_ASSERT_EQUAL_UINT16(0U, rf_store_get(0U)->config.threshold_ms);
@@ -226,7 +222,7 @@ void test_web_rejects_invalid_retained_config_without_changing_store(void)
 {
     rf_feeder_t feeder = *rf_store_get(0U);
     feeder.config.trip_mode = 2U;
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
     TEST_ASSERT_FALSE(parse_staged("{}"));
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
 }
@@ -245,7 +241,7 @@ void test_assigned_rf_zone_cannot_be_changed_even_when_feeder_is_disabled(void)
     rf_feeder_t feeder = *rf_store_get(0U);
     feeder.r_eui64[0] = 1U;
     feeder.in_use = false;
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
     TEST_ASSERT_FALSE(parse_staged("{\"ZoneID\":[2]}"));
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
     TEST_ASSERT_TRUE(parse_staged("{\"ZoneID\":[1]}"));
@@ -256,7 +252,7 @@ void test_existing_zone_zero_is_retained_without_automatic_migration(void)
     rf_feeder_t feeder = *rf_store_get(0U);
     feeder.r_eui64[0] = 1U;
     feeder.config.zone_id = 0U;
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
     TEST_ASSERT_TRUE(parse_staged("{\"ZoneID\":[0]}"));
     TEST_ASSERT_EQUAL_UINT8(0U, rf_store_get(0U)->config.zone_id);
     TEST_ASSERT_FALSE(parse_staged("{\"ZoneID\":[1]}"));
@@ -269,12 +265,10 @@ void test_web_empty_eui_removes_only_selected_phase_and_survives_reload(void)
     TEST_ASSERT_TRUE(rf_eui64_from_hex(feeder.r_eui64, "00124B0038C9F101"));
     TEST_ASSERT_TRUE(rf_eui64_from_hex(feeder.s_eui64, "00124B0038C9F102"));
     TEST_ASSERT_TRUE(rf_eui64_from_hex(feeder.t_eui64, "00124B0038C9F103"));
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
 
     TEST_ASSERT_TRUE(parse_staged("{\"R_DEVICEID\":["
                                   "\"\",\"\",\"\",\"\",\"\",\"\",\"\"]}"));
-    TEST_ASSERT_EQUAL_INT(0, rf_store_sync());
-    rf_store_init();
 
     const rf_feeder_t *saved = rf_store_get(0U);
     TEST_ASSERT_TRUE(saved->in_use);
@@ -288,14 +282,14 @@ void test_web_invalid_eui_after_clear_preserves_all_existing_assignments(void)
     rf_feeder_t feeder = *rf_store_get(0U);
     TEST_ASSERT_TRUE(rf_eui64_from_hex(feeder.r_eui64, "00124B0038C9F101"));
     TEST_ASSERT_TRUE(rf_eui64_from_hex(feeder.s_eui64, "00124B0038C9F102"));
-    TEST_ASSERT_TRUE(rf_store_set(0U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(0U, &feeder));
 
     TEST_ASSERT_FALSE(
         parse_staged("{\"R_DEVICEID\":["
                      "\"\",\"\",\"\",\"\",\"\",\"\",\"\"],\"S_DEVICEID\":["
                      "\"invalid\",\"\",\"\",\"\",\"\",\"\",\"\"]}"));
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(0U), sizeof(feeder));
-    TEST_ASSERT_EQUAL_INT(0, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(0, (int)settings_fake_save_count());
 }
 
 void test_web_short_and_empty_arrays_preserve_unmentioned_feeders(void)

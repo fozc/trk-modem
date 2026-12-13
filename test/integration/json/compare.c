@@ -305,9 +305,6 @@ static bool set_device_u32(modem_config_t *config, size_t field,
     }
     switch (field)
     {
-        case DEVICE_TIME:
-            config->time = value;
-            break;
         case DEVICE_RESET_PERIOD:
             config->periodic_modem_reset_period = value;
             break;
@@ -324,17 +321,14 @@ static bool set_device_field(modem_config_t *config, size_t field,
     {
         return set_device_u16(config, field, token);
     }
-    if (field == DEVICE_TIME || field == DEVICE_RESET_PERIOD)
+    if (field == DEVICE_TIME)
     {
-        if (!set_device_u32(config, field, token))
-        {
-            return false;
-        }
-        if (field == DEVICE_TIME)
-        {
-            options->has_time = true;
-        }
-        return true;
+        options->has_time = true;
+        return json_token_uint32(token, &options->time) == JSON_ERROR_NONE;
+    }
+    if (field == DEVICE_RESET_PERIOD)
+    {
+        return set_device_u32(config, field, token);
     }
     if (field == DEVICE_RETAIN_OUTPUTS)
     {
@@ -374,7 +368,7 @@ uint32_t compare_old_device(const char *input, size_t length,
     modem_config_t config = {0};
     device_config_options_t options = {.retain_outputs = true};
     (void)length;
-    if (capacity < sizeof(config) + 2U ||
+    if (capacity < sizeof(config) + 2U + sizeof(options.time) ||
         parse_device_config(input, &config, &options) == 0)
     {
         return 0U;
@@ -382,7 +376,8 @@ uint32_t compare_old_device(const char *input, size_t length,
     memcpy(output, &config, sizeof(config));
     output[sizeof(config)] = options.retain_outputs ? 1 : 0;
     output[sizeof(config) + 1U] = options.has_time ? 1 : 0;
-    return (uint32_t)sizeof(config) + 2U;
+    memcpy(&output[sizeof(config) + 2U], &options.time, sizeof(options.time));
+    return (uint32_t)(sizeof(config) + 2U + sizeof(options.time));
 }
 
 uint32_t compare_new_device(const char *input, size_t length,
@@ -394,7 +389,7 @@ uint32_t compare_new_device(const char *input, size_t length,
     json_token_t token;
     char scratch[256];
     json_span_t text = {input, length};
-    if (capacity < sizeof(config) + 2U || !open_reader(&reader, scratch, text))
+    if (capacity < sizeof(config) + 2U + sizeof(options.time) || !open_reader(&reader, scratch, text))
     {
         return 0U;
     }
@@ -422,7 +417,8 @@ uint32_t compare_new_device(const char *input, size_t length,
     memcpy(output, &config, sizeof(config));
     output[sizeof(config)] = options.retain_outputs ? 1 : 0;
     output[sizeof(config) + 1U] = options.has_time ? 1 : 0;
-    return (uint32_t)sizeof(config) + 2U;
+    memcpy(&output[sizeof(config) + 2U], &options.time, sizeof(options.time));
+    return (uint32_t)(sizeof(config) + 2U + sizeof(options.time));
 }
 
 static system_status_t status_fixture =

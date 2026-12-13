@@ -22,7 +22,7 @@ TEST_SOURCE_FILE("json.c")
 #include "mock_http_response.h"
 #include "mock_elog.h"
 #include "mock_gsm_engine.h"
-#include "mock_app_nvram.h"
+#include "mock_settings.h"
 #include "mock_rtc.h"
 #include <string.h>
 
@@ -42,16 +42,46 @@ static const iec104_local_io_config_t default_local_io = IEC104_LOCAL_IO_DEFAULT
 static iec104_local_io_config_t current_local_io;
 static iec104_local_io_config_t saved_local_io;
 
-static void capture_local_io(const iec104_local_io_config_t *settings, int call_count)
+static settings_iec104_t iec104_view;
+static settings_system_t system_view;
+static settings_system_t saved_system;
+static uint32_t system_save_count;
+
+/* IEC104 blogu siniri: okuma guncel degerleri verir, kayit adayi yakalar. */
+static const settings_iec104_t *get_iec104(int call_count)
 {
     (void)call_count;
-    saved_local_io = *settings;
+    iec104_view.global = current_config;
+    iec104_view.local_io = current_local_io;
+    return &iec104_view;
 }
 
-static void capture_config(const iec104_config_t *config, int call_count)
+static nvram_result_t save_iec104(const settings_iec104_t *candidate, int call_count)
 {
     (void)call_count;
-    saved_config = *config;
+    saved_config = candidate->global;
+    saved_local_io = candidate->local_io;
+    return NVRAM_OK;
+}
+
+static const settings_system_t *get_system(int call_count)
+{
+    (void)call_count;
+    return &system_view;
+}
+
+static nvram_result_t save_system(const settings_system_t *candidate, int call_count)
+{
+    (void)call_count;
+    saved_system = *candidate;
+    system_save_count++;
+    return NVRAM_OK;
+}
+
+static void copy_writable(const modem_config_t *src, modem_config_t *dst, int call_count)
+{
+    (void)call_count;
+    *dst = *src;
 }
 
 void setUp(void)
@@ -72,8 +102,17 @@ void setUp(void)
     current_config.ioa_modem_reset = iec104_make_ioa_3byte(10001U);
     iec104_config_get_IgnoreAndReturn(&current_config);
     current_local_io = default_local_io;
-    app_nvram_get_ioa_io_IgnoreAndReturn(&current_local_io);
-    app_nvram_set_ioa_io_Stub(capture_local_io);
+    memset(&saved_local_io, 0, sizeof(saved_local_io));
+    memset(&iec104_view, 0, sizeof(iec104_view));
+    memset(&system_view, 0, sizeof(system_view));
+    memset(&saved_system, 0, sizeof(saved_system));
+    system_view.retain_output_states = 1U;
+    system_save_count = 0U;
+    settings_get_iec104_Stub(get_iec104);
+    settings_save_iec104_Stub(save_iec104);
+    settings_get_system_Stub(get_system);
+    settings_save_system_Stub(save_system);
+    modem_config_copy_writable_Stub(copy_writable);
     iec104_get_line_config_IgnoreAndReturn(NULL);
 }
 
@@ -83,9 +122,6 @@ void tearDown(void)
 
 static void expect_save(void)
 {
-    iec104_config_set_StubWithCallback(capture_config);
-    iec104_set_line_config_IgnoreAndReturn(true);
-    iec104_config_sync_ExpectAndReturn(0);
     iec104_process_config_changed_Expect();
     gsm_get_web_client_ip_ExpectAndReturn(0U);
     elog_log_config_change_Expect(ELOG_CONFIG_IEC104_CHANGED, ELOG_SOURCE_WEB,
@@ -259,6 +295,7 @@ void test_modbus_get_returns_settings_and_read_only_register_metadata(void)
         (modbus_configs_t){.device_addr = 37U, .baud_rate = 19200U};
     http_handlers_init(modbus_response, sizeof(modbus_response));
     modbus_config_get_ExpectAndReturn(&modbus_settings);
+    modbus_config_get_last_error_code_ExpectAndReturn(0U);
     modbus_config_get_last_error_time_ExpectAndReturn(123U);
     http_send_json_StubWithCallback(check_modbus_response);
     handle_get_modbus_config_json();
@@ -270,6 +307,7 @@ void test_modbus_get_rejects_an_undersized_response_buffer(void)
 {
     http_handlers_init(modbus_response, 256);
     modbus_config_get_ExpectAndReturn(&modbus_settings);
+    modbus_config_get_last_error_code_ExpectAndReturn(0U);
     modbus_config_get_last_error_time_ExpectAndReturn(0U);
     /* Yazma akisi ortak http_json_send uzerinden biter; tasan tampon icin
      * butun endpoint'ler ayni genel 500 mesajini gonderir. */
@@ -283,10 +321,6 @@ void test_device_post_saves_output_retention_with_device_configuration(void)
     device.web_interface_port = 80U;
     device.ntp_server_port = 123U;
     modem_config_get_IgnoreAndReturn(&device);
-    app_nvram_retain_output_states_ExpectAndReturn(true);
-    app_nvram_set_output_retention_ExpectAndReturn(false, true);
-    modem_config_set_Expect(&device);
-    modem_config_sync_ExpectAndReturn(0);
     gsm_get_web_client_ip_ExpectAndReturn(0U);
     elog_log_config_change_Expect(ELOG_CONFIG_DEVICE_CHANGED, ELOG_SOURCE_WEB,
                                   0U, "device", true);
@@ -294,6 +328,10 @@ void test_device_post_saves_output_retention_with_device_configuration(void)
         "{\"message\":\"Device configuration saved\",\"success\":true}";
     http_send_json_Expect(response, (int)strlen(response));
     handle_post_device_config_json("{\"PreserveOutputStates\":false}");
+    /* Cikis koruma ve modem ayari tek SYSTEM kaydinda yazilir. */
+    TEST_ASSERT_EQUAL_UINT32(1U, system_save_count);
+    TEST_ASSERT_EQUAL_UINT8(0U, saved_system.retain_output_states);
+    TEST_ASSERT_EQUAL_MEMORY(&device, &saved_system.modem, sizeof(device));
 }
 
 void test_invalid_output_retention_does_not_stage_or_save_any_configuration(
@@ -303,18 +341,14 @@ void test_invalid_output_retention_does_not_stage_or_save_any_configuration(
     device.web_interface_port = 80U;
     device.ntp_server_port = 123U;
     modem_config_get_IgnoreAndReturn(&device);
-    app_nvram_retain_output_states_ExpectAndReturn(true);
     http_send_error_Expect(400, "JSON parse error");
     handle_post_device_config_json("{\"PreserveOutputStates\":\"true\"}");
+    TEST_ASSERT_EQUAL_UINT32(0U, system_save_count);
 }
 
 static void expect_device_clock_save(modem_config_t *device, bool clock_ok)
 {
     modem_config_get_IgnoreAndReturn(device);
-    app_nvram_retain_output_states_ExpectAndReturn(true);
-    app_nvram_set_output_retention_ExpectAndReturn(true, true);
-    modem_config_set_Ignore();
-    modem_config_sync_ExpectAndReturn(0);
     static const rtc_t expected = {.day = 1U, .month = 1U, .year = 26U};
     rtc_sync_with_source_ExpectAndReturn(&expected, RTC_SOURCE_WEB, clock_ok);
     gsm_get_web_client_ip_ExpectAndReturn(0U);
@@ -351,12 +385,7 @@ void test_device_post_applies_options_and_fields_from_the_same_document(void)
     device.ntp_server_port = 123U;
     modem_config_t expected = device;
     expected.web_interface_port = 8081U;
-    expected.time = 1767225600U;
     modem_config_get_IgnoreAndReturn(&device);
-    app_nvram_retain_output_states_ExpectAndReturn(true);
-    app_nvram_set_output_retention_ExpectAndReturn(false, true);
-    modem_config_set_Expect(&expected);
-    modem_config_sync_ExpectAndReturn(0);
     static const rtc_t clock_time = {.day = 1U, .month = 1U, .year = 26U};
     rtc_sync_with_source_ExpectAndReturn(&clock_time, RTC_SOURCE_WEB, true);
     gsm_get_web_client_ip_ExpectAndReturn(0U);
@@ -368,6 +397,8 @@ void test_device_post_applies_options_and_fields_from_the_same_document(void)
     handle_post_device_config_json(
         "{\"PreserveOutputStates\":false,\"WebArayuzuPortu\":8081,"
         "\"Time\":1767225600}");
+    TEST_ASSERT_EQUAL_UINT8(0U, saved_system.retain_output_states);
+    TEST_ASSERT_EQUAL_MEMORY(&expected, &saved_system.modem, sizeof(expected));
 }
 
 void test_device_post_rejects_late_errors_before_any_settings_are_applied(void)
@@ -381,10 +412,10 @@ void test_device_post_rejects_late_errors_before_any_settings_are_applied(void)
     for (size_t index = 0U; index < sizeof(requests) / sizeof(requests[0]);
          ++index)
     {
-        app_nvram_retain_output_states_ExpectAndReturn(true);
         http_send_error_Expect(400, "JSON parse error");
         handle_post_device_config_json(requests[index]);
     }
+    TEST_ASSERT_EQUAL_UINT32(0U, system_save_count);
 }
 
 /*** end of file ***/

@@ -25,7 +25,6 @@ TEST_SOURCE_FILE("cp56time2a.c")
 #include "mock_modbus_gsm_stats.h"
 #include "mock_breaker.h"
 #include "mock_rf.h"
-#include "mock_app_nvram.h"
 #include "mock_fault_log.h"
 #include "mock_reboot.h"
 #include "mock_uart.h"
@@ -116,8 +115,8 @@ static void set_config(uint32_t baud, uint8_t stop)
     test_cfg.device_addr = 1U;
     test_cfg.stop_bits = stop;
     test_cfg.baud_rate = baud;
-    app_nvram_get_modbus_config_StopIgnore();
-    app_nvram_get_modbus_config_IgnoreAndReturn(&test_cfg);
+    modbus_config_get_StopIgnore();
+    modbus_config_get_IgnoreAndReturn(&test_cfg);
 }
 
 void setUp(void)
@@ -135,7 +134,7 @@ void setUp(void)
 
     bsp_get_tick_StubWithCallback(bsp_tick_cb);
     relay_set_IgnoreAndReturn(true);
-    app_nvram_get_modbus_device_addr_IgnoreAndReturn(1U);
+    modbus_config_get_device_addr_IgnoreAndReturn(1U);
     uart_send_buffer_rs485_Ignore();
     uart_set_rx_interrupt_Ignore();
     rf_get_phase_data_IgnoreAndReturn(false);
@@ -144,7 +143,7 @@ void setUp(void)
     modbus_system_stats_invalidate_snapshot_Ignore();
 
     /* Boot state: 115200 8N1 (matches the static initializers). */
-    s_modbus_tx_busy = false;
+    is_modbus_tx_busy = false;
     huart4.hdmatx = &dma_tx_handle;
     dma_tx_handle.State = HAL_DMA_STATE_READY;
     huart4.gState = HAL_UART_STATE_READY;
@@ -154,10 +153,10 @@ void setUp(void)
     test_cfg = (modbus_configs_t){ .device_addr = 1U,
                                     .stop_bits = 1U,
                                     .baud_rate = 115200U };
-    app_nvram_get_modbus_config_IgnoreAndReturn(&test_cfg);
+    modbus_config_get_IgnoreAndReturn(&test_cfg);
 
-    libmodbusrtu_slave_init(&s_modbus, 1U, millis, uart_write);
-    libmodbusrtu_register_critical_section(&s_modbus, noop_enter, noop_exit);
+    libmodbusrtu_slave_init(&modbus_slave, 1U, millis, uart_write);
+    libmodbusrtu_register_critical_section(&modbus_slave, noop_enter, noop_exit);
 }
 
 void tearDown(void)

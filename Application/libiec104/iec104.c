@@ -2195,7 +2195,7 @@ static bool emit_fault_record(const fault_log_t *record, bool tracked)
         return true;
     }
 
-    const power_line_t *line = breaker_get_power_line_by_idx(record->info.feeder);
+    const iec104_line_config_t *line = iec104_get_line_config(record->info.feeder);
 
     if (NULL == line)
     {
@@ -2231,9 +2231,9 @@ static bool emit_alarm_record(const iec104_alarm_record_t *record)
     {
         return true;
     }
-    const power_line_t *line = breaker_get_power_line_by_idx(record->feeder);
+    const iec104_line_config_t *line = iec104_get_line_config(record->feeder);
     if ((NULL == line) ||
-        (0U == iec104_ioa_3byte_to_uint32(line->iec104.trip_failed[record->phase])))
+        (0U == iec104_ioa_3byte_to_uint32(line->trip_failed[record->phase])))
     {
         return false;
     }
@@ -2247,7 +2247,7 @@ static bool emit_alarm_record(const iec104_alarm_record_t *record)
         (cot_t){.cause = COT_SPONTANEOUS}, config.originator_address,
         config.common_address, 1U, 0U);
     m_sp_tb_1_t *object = (m_sp_tb_1_t *)&packet.data[DATA_START_IDX];
-    object->ioa = line->iec104.trip_failed[record->phase];
+    object->ioa = line->trip_failed[record->phase];
     object->siq = (siq_t){.spi = (0U != record->active),
                          .invalid = record->time.iv_bit};
     object->timestamp = record->time;
@@ -2289,13 +2289,13 @@ static bool configured_ioa_overlaps(bool (*overlaps)(uint32_t first, uint32_t le
     const uint32_t span = TEMPORARY_FAULT_COUNT * TEMPORARY_FAULT_FIELDS_PER_RECORD * PHASE_MAX;
     for (uint32_t line_index = 0U; line_index < MAX_POWER_LINE_COUNT; line_index++)
     {
-        const power_line_t *line = breaker_get_power_line_by_idx(line_index);
-        if ((line == NULL) || (active_lines_only && (line->iec104.in_use == 0U)))
+        const iec104_line_config_t *line = iec104_get_line_config(line_index);
+        if ((line == NULL) || (active_lines_only && (line->in_use == 0U)))
         {
             continue;
         }
-        const ioa_3byte_t *points[] = {line->iec104.anlik_akim, line->iec104.trip_failed,
-            line->iec104.enerji_varyok, line->iec104.yuk_akimi_varyok, line->iec104.rf_haberlesme_varyok};
+        const ioa_3byte_t *points[] = {line->anlik_akim, line->trip_failed,
+            line->enerji_varyok, line->yuk_akimi_varyok, line->rf_haberlesme_varyok};
         for (size_t field = 0U; field < sizeof(points) / sizeof(points[0]); field++)
         {
             for (size_t phase = 0U; phase < PHASE_MAX; phase++)
@@ -2306,8 +2306,8 @@ static bool configured_ioa_overlaps(bool (*overlaps)(uint32_t first, uint32_t le
                 }
             }
         }
-        const uint32_t temporary = iec104_ioa_3byte_to_uint32(line->iec104.temporary_fault);
-        const uint32_t permanent = iec104_ioa_3byte_to_uint32(line->iec104.permanent_fault);
+        const uint32_t temporary = iec104_ioa_3byte_to_uint32(line->temporary_fault);
+        const uint32_t permanent = iec104_ioa_3byte_to_uint32(line->permanent_fault);
         if (overlaps(temporary + line_index * span, span) ||
             overlaps(permanent + line_index * span, span))
         {
@@ -2699,9 +2699,9 @@ bool iec104_send_phase_currents(cause_of_transmission_t cause)
 
     for (uint32_t power_line = 0U; power_line < MAX_POWER_LINE_COUNT; power_line++)
     {
-        const power_line_t *line = breaker_get_power_line_by_idx(power_line);
+        const iec104_line_config_t *line = iec104_get_line_config(power_line);
 
-        if (line == NULL || !line->iec104.in_use) {
+        if (line == NULL || !line->in_use) {
             continue;
         }
 
@@ -2713,7 +2713,7 @@ bool iec104_send_phase_currents(cause_of_transmission_t cause)
 
             iec_io.get_anlik_akim(power_line, phase, &value, &quality, &timestamp);
 
-            objects[obj_count].ioa = line->iec104.anlik_akim[phase];
+            objects[obj_count].ioa = line->anlik_akim[phase];
             objects[obj_count].value = value;
             objects[obj_count].quality = quality;
             objects[obj_count].timestamp = timestamp;
@@ -2781,9 +2781,9 @@ bool iec104_send_energy_states(cause_of_transmission_t cause)
 
     for (uint32_t power_line = 0U; power_line < MAX_POWER_LINE_COUNT; power_line++)
     {
-        const power_line_t *line = breaker_get_power_line_by_idx(power_line);
+        const iec104_line_config_t *line = iec104_get_line_config(power_line);
 
-        if (line == NULL || !line->iec104.in_use) {
+        if (line == NULL || !line->in_use) {
             continue;
         }
 
@@ -2794,7 +2794,7 @@ bool iec104_send_energy_states(cause_of_transmission_t cause)
 
             iec_io.get_enerji_varyok(power_line, phase, &siq, &timestamp);
 
-            objects[obj_count].ioa = line->iec104.enerji_varyok[phase];
+            objects[obj_count].ioa = line->enerji_varyok[phase];
             objects[obj_count].siq = siq;
             objects[obj_count].timestamp = timestamp;
             obj_count++;
@@ -2873,9 +2873,9 @@ bool iec104_send_load_current_states(cause_of_transmission_t cause)
 
     for (uint32_t power_line = 0U; power_line < MAX_POWER_LINE_COUNT; power_line++)
     {
-        const power_line_t *line = breaker_get_power_line_by_idx(power_line);
+        const iec104_line_config_t *line = iec104_get_line_config(power_line);
 
-        if (line == NULL || !line->iec104.in_use) {
+        if (line == NULL || !line->in_use) {
             continue;
         }
 
@@ -2886,7 +2886,7 @@ bool iec104_send_load_current_states(cause_of_transmission_t cause)
 
             iec_io.get_yuk_akimi_varyok(power_line, phase, &siq, &timestamp);
 
-            objects[obj_count].ioa = line->iec104.yuk_akimi_varyok[phase];
+            objects[obj_count].ioa = line->yuk_akimi_varyok[phase];
             objects[obj_count].siq = siq;
             objects[obj_count].timestamp = timestamp;
             obj_count++;
@@ -2985,9 +2985,9 @@ bool iec104_send_rf_communication_states(cause_of_transmission_t cause)
 
     for (uint32_t power_line = 0U; power_line < MAX_POWER_LINE_COUNT; power_line++)
     {
-        const power_line_t *line = breaker_get_power_line_by_idx(power_line);
+        const iec104_line_config_t *line = iec104_get_line_config(power_line);
 
-        if (line == NULL || !line->iec104.in_use) {
+        if (line == NULL || !line->in_use) {
             continue;
         }
 
@@ -2998,7 +2998,7 @@ bool iec104_send_rf_communication_states(cause_of_transmission_t cause)
 
             iec_io.get_rf_haberlesme_varyok(power_line, phase, &siq, &timestamp);
 
-            objects[obj_count].ioa = line->iec104.rf_haberlesme_varyok[phase];
+            objects[obj_count].ioa = line->rf_haberlesme_varyok[phase];
             objects[obj_count].siq = siq;
             objects[obj_count].timestamp = timestamp;
             obj_count++;
@@ -3008,7 +3008,7 @@ bool iec104_send_rf_communication_states(cause_of_transmission_t cause)
                 timestamp = (cp56time2a_t){.iv_bit = 1U};
                 (void)iec_io.get_trip_failed(power_line, phase,
                                              &siq, &timestamp);
-                objects[obj_count].ioa = line->iec104.trip_failed[phase];
+                objects[obj_count].ioa = line->trip_failed[phase];
                 objects[obj_count].siq = siq;
                 objects[obj_count].timestamp = timestamp;
                 obj_count++;
@@ -3292,8 +3292,8 @@ bool iec104_emit_feeder_permanent_faults(uint8_t feeder_id, phase_id_t phase,
 static bool send_live_line(uint32_t line_index, periodic_kind_t kind,
                            cause_of_transmission_t cause)
 {
-    const power_line_t *line = breaker_get_power_line_by_idx(line_index);
-    if ((NULL == line) || !line->iec104.in_use)
+    const iec104_line_config_t *line = iec104_get_line_config(line_index);
+    if ((NULL == line) || !line->in_use)
     {
         return true;
     }
@@ -3325,7 +3325,7 @@ static bool send_live_line(uint32_t line_index, periodic_kind_t kind,
         if (measured)
         {
             float value = 0.0F;
-            m_me_tf_1_t object = {.ioa = line->iec104.anlik_akim[phase],
+            m_me_tf_1_t object = {.ioa = line->anlik_akim[phase],
                 .quality = {.invalid = 1U}, .timestamp = {.iv_bit = 1U}};
             if (NULL != iec_io.get_anlik_akim)
             {
@@ -3343,7 +3343,7 @@ static bool send_live_line(uint32_t line_index, periodic_kind_t kind,
             switch (kind)
             {
                 case PERIODIC_ENERGY:
-                    object.ioa = line->iec104.enerji_varyok[phase];
+                    object.ioa = line->enerji_varyok[phase];
                     if (NULL != iec_io.get_enerji_varyok)
                     {
                         (void)iec_io.get_enerji_varyok(line_index, phase,
@@ -3351,7 +3351,7 @@ static bool send_live_line(uint32_t line_index, periodic_kind_t kind,
                     }
                     break;
                 case PERIODIC_LOAD:
-                    object.ioa = line->iec104.yuk_akimi_varyok[phase];
+                    object.ioa = line->yuk_akimi_varyok[phase];
                     if (NULL != iec_io.get_yuk_akimi_varyok)
                     {
                         (void)iec_io.get_yuk_akimi_varyok(line_index, phase,
@@ -3359,7 +3359,7 @@ static bool send_live_line(uint32_t line_index, periodic_kind_t kind,
                     }
                     break;
                 case PERIODIC_RF:
-                    object.ioa = line->iec104.rf_haberlesme_varyok[phase];
+                    object.ioa = line->rf_haberlesme_varyok[phase];
                     if (NULL != iec_io.get_rf_haberlesme_varyok)
                     {
                         (void)iec_io.get_rf_haberlesme_varyok(line_index,
@@ -3371,7 +3371,7 @@ static bool send_live_line(uint32_t line_index, periodic_kind_t kind,
                     {
                         return true;
                     }
-                    object.ioa = line->iec104.trip_failed[phase];
+                    object.ioa = line->trip_failed[phase];
                     (void)iec_io.get_trip_failed(line_index, phase,
                         &object.siq, &object.timestamp);
                     break;

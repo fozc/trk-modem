@@ -15,7 +15,7 @@
 #include "relay.h"
 #include "elog.h"
 #include "relay_pwm.h"
-#include "app_nvram.h"
+#include "settings.h"
 #include "contiki.h"
 #include "console_logger.h"
 #include "shell.h"
@@ -57,10 +57,10 @@ typedef enum
  *  Shell, Modbus, IEC104 ve role sureci ayni Contiki baglaminda calisir.
  * ====================================================================== */
 
-static relay_cmd_t          s_cmd[RELAY_CH_COUNT];
-static relay_state_t        s_state[RELAY_CH_COUNT];
-static clock_time_t         s_peak_deadline[RELAY_CH_COUNT];
-static struct etimer        s_timer;
+static relay_cmd_t          pending_cmd[RELAY_CH_COUNT];
+static relay_state_t        channel_state[RELAY_CH_COUNT];
+static clock_time_t         peak_deadline[RELAY_CH_COUNT];
+static struct etimer        hold_timer;
 
 PROCESS(relay_process, "relay");
 
@@ -73,27 +73,27 @@ PROCESS(relay_process, "relay");
  */
 static void relay_apply_cmd(uint8_t ch)
 {
-    relay_cmd_t cmd = s_cmd[ch];
+    relay_cmd_t cmd = pending_cmd[ch];
     if (cmd == RELAY_CMD_NONE)
     {
         return;
     }
 
-    s_cmd[ch] = RELAY_CMD_NONE;
+    pending_cmd[ch] = RELAY_CMD_NONE;
 
-    const bool was_energized = s_state[ch] != RELAY_STATE_OFF;
+    const bool was_energized = channel_state[ch] != RELAY_STATE_OFF;
     const bool energized = cmd == RELAY_CMD_ON;
     if (energized)
     {
         relay_pwm_set_duty((relay_pwm_channel_t)ch, RELAY_PEAK_DUTY_PERMILLE);
-        s_state[ch]         = RELAY_STATE_PEAK;
-        s_peak_deadline[ch] = (clock_time_t)(clock_time() + RELAY_PEAK_TICKS);
+        channel_state[ch]         = RELAY_STATE_PEAK;
+        peak_deadline[ch] = (clock_time_t)(clock_time() + RELAY_PEAK_TICKS);
         CSLOG("[RELAY] CH%u ON -> PEAK\r\n", (unsigned)(ch + 1U));
     }
     else
     {
         relay_pwm_set_duty((relay_pwm_channel_t)ch, 0U);
-        s_state[ch] = RELAY_STATE_OFF;
+        channel_state[ch] = RELAY_STATE_OFF;
         CSLOG("[RELAY] CH%u OFF\r\n", (unsigned)(ch + 1U));
     }
     if (energized != was_energized)
@@ -111,18 +111,18 @@ static void relay_service_peaks(void)
 
     for (uint8_t ch = 0U; ch < (uint8_t)RELAY_CH_COUNT; ch++)
     {
-        if (s_state[ch] != RELAY_STATE_PEAK)
+        if (channel_state[ch] != RELAY_STATE_PEAK)
         {
             continue;
         }
 
         /* Signed difference tolerates clock_time_t wrap-around. */
-        int32_t remaining = (int32_t)(s_peak_deadline[ch] - now);
+        int32_t remaining = (int32_t)(peak_deadline[ch] - now);
         if (remaining <= 0)
         {
             relay_pwm_set_duty((relay_pwm_channel_t)ch,
                                RELAY_HOLD_DUTY_PERMILLE);
-            s_state[ch] = RELAY_STATE_HOLD;
+            channel_state[ch] = RELAY_STATE_HOLD;
             CSLOG("[RELAY] CH%u PEAK -> HOLD\r\n", (unsigned)(ch + 1U));
         }
     }
@@ -141,12 +141,12 @@ static void relay_rearm_timer(void)
 
     for (uint8_t ch = 0U; ch < (uint8_t)RELAY_CH_COUNT; ch++)
     {
-        if (s_state[ch] != RELAY_STATE_PEAK)
+        if (channel_state[ch] != RELAY_STATE_PEAK)
         {
             continue;
         }
 
-        int32_t      diff      = (int32_t)(s_peak_deadline[ch] - now);
+        int32_t      diff      = (int32_t)(peak_deadline[ch] - now);
         clock_time_t remaining = (diff > 0) ? (clock_time_t)diff : 0U;
 
         if ((!has_pending) || (remaining < nearest))
@@ -158,11 +158,11 @@ static void relay_rearm_timer(void)
 
     if (has_pending)
     {
-        etimer_set(&s_timer, nearest);
+        etimer_set(&hold_timer, nearest);
     }
     else
     {
-        etimer_stop(&s_timer);
+        etimer_stop(&hold_timer);
     }
 }
 
@@ -305,8 +305,8 @@ void relay_init(void)
 
     for (uint8_t ch = 0U; ch < (uint8_t)RELAY_CH_COUNT; ch++)
     {
-        s_cmd[ch]   = RELAY_CMD_NONE;
-        s_state[ch] = RELAY_STATE_OFF;
+        pending_cmd[ch]   = RELAY_CMD_NONE;
+        channel_state[ch] = RELAY_STATE_OFF;
         relay_pwm_set_duty((relay_pwm_channel_t)ch, 0U);
     }
 
@@ -321,17 +321,13 @@ void relay_init(void)
 
     process_start(&relay_process, NULL);
 
-    const uint8_t states = app_nvram_retain_output_states()
-        ? app_nvram_get_relay_states() : 0U;
-    if (!app_nvram_retain_output_states())
-    {
-        (void)app_nvram_save_relay_states(0U);
-    }
+    /* settings_init() koruma kapaliysa durumu zaten 0'a ceker. */
+    const uint8_t states = settings_get_relay_states();
     for (uint8_t ch = 0U; ch < (uint8_t)RELAY_CH_COUNT; ch++)
     {
         if (0U != (states & (1U << ch)))
         {
-            s_cmd[ch] = RELAY_CMD_ON;
+            pending_cmd[ch] = RELAY_CMD_ON;
             process_poll(&relay_process);
         }
     }
@@ -345,15 +341,25 @@ bool relay_set(relay_channel_t channel, bool on)
     }
 
     const uint8_t bit = (uint8_t)(1U << (uint8_t)channel);
-    uint8_t states = app_nvram_get_relay_states();
+    uint8_t states = settings_get_relay_states();
     states = on ? (uint8_t)(states | bit) : (uint8_t)(states & ~bit);
-    if (!app_nvram_save_relay_states(states))
+    if (!settings_save_relay_states(states))
     {
         return false;
     }
-    s_cmd[channel] = on ? RELAY_CMD_ON : RELAY_CMD_OFF;
+    pending_cmd[channel] = on ? RELAY_CMD_ON : RELAY_CMD_OFF;
     process_poll(&relay_process);
     return true;
+}
+
+void relay_all_off(void)
+{
+    /* Bekleyen ON komutu ezilir ve kapatma surec beklenmeden uygulanir. */
+    for (uint8_t ch = 0U; ch < (uint8_t)RELAY_CH_COUNT; ch++)
+    {
+        pending_cmd[ch] = RELAY_CMD_OFF;
+        relay_apply_cmd(ch);
+    }
 }
 
 bool relay_is_on(relay_channel_t channel)
@@ -365,16 +371,16 @@ bool relay_is_on(relay_channel_t channel)
 
     /* Reflect a pending command so the getter is consistent before the
      * process has run. */
-    if (s_cmd[channel] == RELAY_CMD_ON)
+    if (pending_cmd[channel] == RELAY_CMD_ON)
     {
         return true;
     }
-    if (s_cmd[channel] == RELAY_CMD_OFF)
+    if (pending_cmd[channel] == RELAY_CMD_OFF)
     {
         return false;
     }
 
-    return (s_state[channel] != RELAY_STATE_OFF);
+    return (channel_state[channel] != RELAY_STATE_OFF);
 }
 
 /*** end of file ***/

@@ -21,11 +21,11 @@
 #include "rf_config.h"
 #include "rf_types.h"
 #include "rf_scp_codec.h"
-#include "rf_nvram_fake.h"
+#include "settings_fake.h"
 #include "../fixtures/rf_scp_vectors.h"
 #include <math.h>
 
-TEST_SOURCE_FILE("rf_nvram_fake.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("rf_scp_codec.c")
 TEST_SOURCE_FILE("rf_scp.c")
 
@@ -242,26 +242,30 @@ void test_store_and_staging(void)
     rf_feeder_t *rw = NULL;
     rf_feeder_t probe;
 
-    rf_nvram_fake_reset();
+    settings_fake_reset();
 
     /* Init: NVRAM aynasindan yukleme. */
-    rf_store_init();
     ro = rf_store_get(FEEDER_1);
     TEST_CHECK(ro != NULL, "store get OK");
     TEST_CHECK(ro->in_use == false, "init sonrasi in_use=false (mock sifir)");
 
-    /* Sync: RAM -> NVRAM aynasi. */
+    /* Aday disinda yazma erisimi ve kayit yoktur. */
+    TEST_CHECK(rf_store_get_mutable(FEEDER_1) == NULL, "aday yokken yazma erisimi yok");
+    TEST_CHECK(rf_store_sync() == -1, "aday yokken kayit reddedilir");
+    TEST_CHECK((int)settings_fake_save_count() == 0, "aday yokken RF blogu yazilmadi");
+
+    /* Aday -> kalici RF blogu. */
     probe = *ro;
-    probe.in_use = true;
-    probe.config.fider_id = 2U;
-    TEST_CHECK(rf_store_set(FEEDER_1, &probe) == true, "store set OK");
+    TEST_CHECK(rf_store_stage_begin() == true, "stage_begin OK");
+    rw = rf_store_get_mutable(FEEDER_1);
+    rw->in_use = true;
+    rw->config.fider_id = 2U;
     TEST_CHECK(rf_store_sync() == 0, "store sync OK");
-    TEST_CHECK(rf_nvram_fake_sync_count() == 1, "app_nvram_sync bir kez cagrildi");
-    TEST_CHECK(app_nvram_get_breaker_rw()->line[FEEDER_1].rf.config.fider_id == 2U,
-               "NVRAM aynasina yazildi");
+    TEST_CHECK((int)settings_fake_save_count() == 1, "RF blogu bir kez yazildi");
+    TEST_CHECK(settings_fake_rf()->feeder[FEEDER_1].config.fider_id == 2U,
+               "kalici bloga yazildi");
 
     /* Staging: yarim kalan POST kirletmemeli. */
-    rf_store_init();   /* NVRAM'den geri yukle (fider_id=2) */
     ro = rf_store_get(FEEDER_1);
     TEST_CHECK(ro->config.fider_id == 2U, "re-init NVRAM aynasindan yukler");
 
@@ -273,20 +277,82 @@ void test_store_and_staging(void)
     ro = rf_store_get(FEEDER_1);
     TEST_CHECK(ro->config.fider_id == 2U, "abort sonrasi committed deger korunur");
 
-    /* Commit yolu: staging -> committed. */
+    /* Kayit yolu: aday -> kalici. */
     TEST_CHECK(rf_store_stage_begin() == true, "ikinci stage_begin OK");
     rw = rf_store_get_mutable(FEEDER_1);
     rw->config.fider_id = 4U;
-    rf_store_stage_commit();
+    TEST_CHECK(rf_store_sync() == 0, "ikinci kayit OK");
     ro = rf_store_get(FEEDER_1);
-    TEST_CHECK(ro->config.fider_id == 4U, "commit sonrasi yeni deger gorunur");
+    TEST_CHECK(ro->config.fider_id == 4U, "kayit sonrasi yeni deger gorunur");
+    TEST_CHECK(rf_store_get_mutable(FEEDER_1) == NULL, "kayit adayi kapatir");
 
     /* Sinir kontrolleri. */
     TEST_CHECK(rf_store_get(MAX_POWER_LINE_COUNT) == NULL, "store get sinir disi NULL");
     TEST_CHECK(rf_store_get_mutable(MAX_POWER_LINE_COUNT) == NULL,
                "store get_mutable sinir disi NULL");
-    TEST_CHECK(rf_store_set(MAX_POWER_LINE_COUNT, &probe) == false,
+    TEST_CHECK(settings_fake_set_rf_feeder(MAX_POWER_LINE_COUNT, &probe) == false,
                "store set sinir disi reddi");
+}
+
+/* RF ayari ve envanter gunlugu ayni bloktadir: biri kaydedilirken digeri
+ * kalici degeriyle kalir. */
+void test_rf_settings_save_keeps_inventory_journal(void)
+{
+    settings_fake_reset();
+    settings_fake_rf()->journal.pending = 1U;
+    settings_fake_rf()->journal.count = 2U;
+    const rf_inventory_journal_t before = settings_get_rf()->journal;
+
+    TEST_ASSERT_TRUE(rf_store_stage_begin());
+    rf_store_get_mutable(FEEDER_1)->config.fider_id = 9U;
+    TEST_ASSERT_EQUAL_INT(0, rf_store_sync());
+
+    TEST_ASSERT_EQUAL_UINT8(9U, rf_store_get(FEEDER_1)->config.fider_id);
+    TEST_ASSERT_EQUAL_MEMORY(&before, rf_store_get_journal(), sizeof(before));
+}
+
+void test_rf_inventory_save_keeps_feeder_settings(void)
+{
+    settings_fake_reset();
+    settings_fake_rf()->feeder[FEEDER_1].config.fider_id = 5U;
+    const settings_rf_t before = *settings_get_rf();
+
+    TEST_ASSERT_TRUE(rf_store_stage_begin());
+    rf_store_get_journal_mutable()->pending = 1U;
+    TEST_ASSERT_EQUAL_INT(0, rf_store_sync());
+
+    TEST_ASSERT_EQUAL_UINT8(1U, rf_store_get_journal()->pending);
+    TEST_ASSERT_EQUAL_MEMORY(before.feeder, settings_get_rf()->feeder, sizeof(before.feeder));
+}
+
+/* Basarisiz RF kaydi adayi kapatir; sonraki envanter kaydi onu tasimaz. */
+void test_failed_rf_save_is_not_persisted_by_next_inventory_save(void)
+{
+    settings_fake_reset();
+    settings_fake_rf()->feeder[FEEDER_1].config.fider_id = 5U;
+
+    TEST_ASSERT_TRUE(rf_store_stage_begin());
+    rf_store_get_mutable(FEEDER_1)->config.fider_id = 9U;
+    settings_fake_set_save_result(NVRAM_ERR_WRITE);
+    TEST_ASSERT_EQUAL_INT(-1, rf_store_sync());
+    TEST_ASSERT_NULL(rf_store_get_mutable(FEEDER_1));
+
+    settings_fake_set_save_result(NVRAM_OK);
+    TEST_ASSERT_TRUE(rf_store_stage_begin());
+    rf_store_get_journal_mutable()->pending = 1U;
+    TEST_ASSERT_EQUAL_INT(0, rf_store_sync());
+
+    TEST_ASSERT_EQUAL_UINT8(5U, rf_store_get(FEEDER_1)->config.fider_id);
+    TEST_ASSERT_EQUAL_UINT8(1U, rf_store_get_journal()->pending);
+}
+
+/* Yedek kopya yazilamadiysa kayit basarili, fakat uyari kodu (1) doner. */
+void test_rf_save_reports_single_copy_as_warning(void)
+{
+    settings_fake_reset();
+    settings_fake_set_rf_health(NVRAM_HEALTH_SINGLE_COPY);
+    TEST_ASSERT_TRUE(rf_store_stage_begin());
+    TEST_ASSERT_EQUAL_INT(1, rf_store_sync());
 }
 
 void test_eui64(void)
@@ -315,7 +381,7 @@ void test_eui64(void)
 
 void setUp(void)
 {
-    rf_nvram_fake_reset();
+    settings_fake_reset();
 }
 
 void tearDown(void)
@@ -406,17 +472,16 @@ void test_write_preparation_supports_alias_without_changing_source_on_failure(vo
 
 void test_failed_staged_save_preserves_store_and_nvram_mirror(void)
 {
-    rf_store_init();
     const rf_feeder_t previous = *rf_store_get(FEEDER_1);
 
     TEST_ASSERT_TRUE(rf_store_stage_begin());
     rf_store_get_mutable(FEEDER_1)->config.ia_threshold = 27.0f;
-    rf_nvram_fake_set_sync_result(-1);
+    settings_fake_set_save_result(NVRAM_ERR_WRITE);
     TEST_ASSERT_EQUAL_INT(-1, rf_store_sync());
     TEST_ASSERT_EQUAL_MEMORY(&previous, rf_store_get(FEEDER_1),
                              sizeof(previous));
     TEST_ASSERT_EQUAL_MEMORY(&previous,
-                             &app_nvram_get_breaker_rw()->line[0].rf,
+                             &settings_fake_rf()->feeder[0],
                              sizeof(previous));
     TEST_ASSERT_TRUE(rf_store_stage_begin());
     rf_store_stage_abort();
@@ -424,17 +489,17 @@ void test_failed_staged_save_preserves_store_and_nvram_mirror(void)
 
 void test_primary_only_staged_save_publishes_the_persistent_candidate(void)
 {
-    rf_store_init();
     TEST_ASSERT_TRUE(rf_store_stage_begin());
     rf_store_get_mutable(FEEDER_1)->config.ia_threshold = 27.0f;
-    rf_nvram_fake_set_save_result(APP_NVRAM_SAVE_PRIMARY_ONLY);
+    settings_fake_set_rf_health(NVRAM_HEALTH_SINGLE_COPY);
     TEST_ASSERT_EQUAL_INT(1, rf_store_sync());
     TEST_ASSERT_EQUAL_FLOAT(27.0f,
                             rf_store_get(FEEDER_1)->config.ia_threshold);
     TEST_ASSERT_EQUAL_MEMORY(rf_store_get(FEEDER_1),
-                             &app_nvram_get_breaker_rw()->line[0].rf,
+                             &settings_fake_rf()->feeder[0],
                              sizeof(rf_feeder_t));
-    rf_nvram_fake_set_save_result(APP_NVRAM_SAVE_COMPLETE);
+    settings_fake_set_rf_health(NVRAM_HEALTH_REDUNDANT);
+    TEST_ASSERT_TRUE(rf_store_stage_begin());
     TEST_ASSERT_EQUAL_INT(0, rf_store_sync());
 }
 

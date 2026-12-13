@@ -12,15 +12,12 @@
 TEST_SOURCE_FILE("json.c")
 TEST_SOURCE_FILE("xprintf.c")
 bool rf_store_stage_begin_unused(void);
-void rf_store_stage_commit_unused(void);
 void rf_store_stage_abort_unused(void);
 /* Storage staging is a boundary double; EUI decoding remains production code. */
 #define rf_store_stage_begin rf_store_stage_begin_unused
-#define rf_store_stage_commit rf_store_stage_commit_unused
 #define rf_store_stage_abort rf_store_stage_abort_unused
 #include "../../Application/rf/rf_config.c"
 #undef rf_store_stage_begin
-#undef rf_store_stage_commit
 #undef rf_store_stage_abort
 TEST_SOURCE_FILE("rf_group_web.c")
 static uint32_t operator_ack_calls;
@@ -78,7 +75,7 @@ void rf_inventory_get_wait(rf_inventory_wait_t *out)
     *out = (rf_inventory_wait_t){.reason = "none"};
 }
 static bool can_save, parses, stages;
-static uint32_t parse_calls, commit_calls, save_calls, stage_aborts;
+static uint32_t parse_calls, save_calls, stage_aborts;
 static rf_apply_save_result_t save_result;
 bool rf_apply_can_save(void)
 {
@@ -86,17 +83,12 @@ bool rf_apply_can_save(void)
 }
 rf_apply_save_result_t rf_apply_save(void)
 {
-    TEST_ASSERT_TRUE(commit_calls == 0U);
     save_calls++;
     return save_result;
 }
 bool rf_store_stage_begin(void)
 {
     return stages;
-}
-void rf_store_stage_commit(void)
-{
-    commit_calls++;
 }
 void rf_store_stage_abort(void)
 {
@@ -168,7 +160,7 @@ static void check_save_and_abort_paths(void)
     TEST_ASSERT_TRUE(response_status == 400);
     handle_post_rf_config_json("{}");
     TEST_ASSERT_TRUE(response_status == 409);
-    TEST_ASSERT_TRUE(parse_calls == 0U && commit_calls == 0U && save_calls == 0U);
+    TEST_ASSERT_TRUE(parse_calls == 0U && save_calls == 0U);
     can_save = true;
     handle_post_rf_config_json("{}");
     TEST_ASSERT_TRUE(response_status == 500);
@@ -176,12 +168,12 @@ static void check_save_and_abort_paths(void)
     stages = true;
     handle_post_rf_config_json("{}");
     TEST_ASSERT_TRUE(response_status == 400);
-    TEST_ASSERT_TRUE(stage_aborts == 1U && commit_calls == 0U && save_calls == 0U);
+    TEST_ASSERT_TRUE(stage_aborts == 1U && save_calls == 0U);
     parses = true;
     save_result = RF_APPLY_SAVE_ERROR;
     handle_post_rf_config_json("{}");
     TEST_ASSERT_TRUE(response_status == 500);
-    TEST_ASSERT_TRUE(commit_calls == 0U && save_calls == 1U);
+    TEST_ASSERT_TRUE(save_calls == 1U);
     save_result = RF_APPLY_SAVE_PRIMARY_ONLY;
     handle_post_rf_config_json("{}");
     TEST_ASSERT_TRUE(response_status == 200);
@@ -189,13 +181,13 @@ static void check_save_and_abort_paths(void)
     save_result = RF_APPLY_SAVE_OK;
     handle_post_rf_config_json("{}");
     TEST_ASSERT_TRUE(response_status == 200);
-    TEST_ASSERT_TRUE(commit_calls == 0U && save_calls == 3U);
+    TEST_ASSERT_TRUE(save_calls == 3U);
     TEST_ASSERT_TRUE(strstr(output, "\"success\":true") != NULL);
     save_result = RF_APPLY_SAVE_MAINTENANCE;
     const uint32_t old_aborts = stage_aborts;
     handle_post_rf_config_json("{}");
     TEST_ASSERT_TRUE(response_status == 409);
-    TEST_ASSERT_TRUE(stage_aborts == old_aborts + 1U && commit_calls == 0U && save_calls == 4U);
+    TEST_ASSERT_TRUE(stage_aborts == old_aborts + 1U && save_calls == 4U);
     handle_post_rf_abort();
     TEST_ASSERT_TRUE(response_status == 409);
     accepts_abort = true;

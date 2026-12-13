@@ -19,7 +19,7 @@ TEST_SOURCE_FILE("json.c")
 #include "mock_modbus_config.h"
 #include "mock_modbus_process.h"
 #include "mock_modem_config.h"
-#include "mock_app_nvram.h"
+#include "mock_settings.h"
 #include "mock_rf_config.h"
 #include <string.h>
 #include <stdio.h>
@@ -112,9 +112,10 @@ void test_surplus_array_elements_are_drained_and_next_key_still_parses(void)
 
 void test_uint32_time_field_accepts_maximum_and_rejects_overflow(void)
 {
+    device_config_options_t options = {0};
     TEST_ASSERT_EQUAL_INT(
-        1, parse_device_config("{\"Time\":4294967295}", &device, NULL));
-    TEST_ASSERT_EQUAL_UINT32(4294967295U, device.time);
+        1, parse_device_config("{\"Time\":4294967295}", &device, &options));
+    TEST_ASSERT_EQUAL_UINT32(4294967295U, options.time);
     TEST_ASSERT_EQUAL_INT(
         0, parse_device_config("{\"Time\":4294967296}", &device, NULL));
     TEST_ASSERT_EQUAL_INT(0,

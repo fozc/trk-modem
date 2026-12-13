@@ -13,10 +13,9 @@
 #include "spi_flash_organization.h"
 #include "mock_w25qxx.h"
 #include "mock_spi.h"
-#include "mock_app_nvram.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"
-#include "mock_breaker.h"
+#include "mock_iec104_config.h"
 #include <string.h>
 
 TEST_SOURCE_FILE("flash_storage.c")
@@ -120,7 +119,7 @@ void test_test_command_zero_keeps_existing_records(void)
 void test_test_command_valid_count_adds_requested_records(void)
 {
     register_test_command();
-    breaker_get_power_line_by_idx_IgnoreAndReturn(NULL);
+    iec104_get_line_config_IgnoreAndReturn(NULL);
     const bsp_rtc_t datetime = {.day = 1U, .month = 1U};
     bsp_get_datetime_IgnoreAndReturn(datetime);
     char *args[] = {"iec104evtlog", "test", "2"};

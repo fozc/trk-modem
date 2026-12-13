@@ -11,6 +11,7 @@
 #include "iec104.h"
 #include "iec104_application.h"
 #include "iec104_platform_fake.h"
+#include "settings_fake.h"
 #include "iec104_config.h"
 #include "mock_iec104_replay.h"
 #include "contiki.h"
@@ -22,6 +23,7 @@
 TEST_SOURCE_FILE("iec104.c")
 TEST_SOURCE_FILE("iec104_application.c")
 TEST_SOURCE_FILE("iec104_platform_fake.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("iec104_config.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("cp56time2a.c")

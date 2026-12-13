@@ -27,16 +27,19 @@
 /* ------------------------------------------------------------------ */
 
 /** Cached backup_section field from the superblock. */
-static uint8_t s_backup_section = (uint8_t)BOOT_FW_SECTION_B;
+static uint8_t cached_backup_section = (uint8_t)BOOT_FW_SECTION_B;
 
 /** Flag set when xmodem download completes successfully. */
-static bool s_new_fw_downloaded = false;
+static bool is_new_fw_downloaded = false;
 
 /** Cached installed_fw from the last valid superblock read. */
-static fw_info_t s_installed_fw = {0};
+static fw_info_t cached_installed_fw = {0};
 
 /** True after boot_init() found a valid (primary or backup) superblock. */
-static bool s_installed_fw_valid = false;
+static bool has_installed_fw = false;
+
+/* Superblock'taki onay bayragi; bootloader yeni kurulumda 0 yapar. */
+static bool is_installed_fw_approved = false;
 
 /* ------------------------------------------------------------------ */
 /*  Internal helpers                                                  */
@@ -49,11 +52,12 @@ static bool s_installed_fw_valid = false;
  * burada zorlanir (7 karakter hash + NUL), boylece cagiranlar alani
  * dogrudan dizgi olarak kullanabilir.
  */
-static void cache_installed_fw(const boot_superblock_t *p_sb)
+static void cache_installed_fw(const boot_superblock_t *superblock)
 {
-    s_installed_fw = p_sb->installed_fw;
-    s_installed_fw.short_commit_hash[7] = 0U;
-    s_installed_fw_valid = true;
+    cached_installed_fw = superblock->installed_fw;
+    cached_installed_fw.short_commit_hash[7] = 0U;
+    has_installed_fw = true;
+    is_installed_fw_approved = (superblock->is_approved != 0U);
 
 
 }
@@ -61,22 +65,22 @@ static void cache_installed_fw(const boot_superblock_t *p_sb)
 /**
  * @brief Validate a superblock read from SPI flash.
  *
- * @param[in] p_sb  Pointer to the superblock data.
+ * @param[in] superblock  Pointer to the superblock data.
  * @return true if magic, format and CRC are valid.
  */
-static bool is_superblock_valid(const boot_superblock_t *p_sb)
+static bool is_superblock_valid(const boot_superblock_t *superblock)
 {
-    if (p_sb->magic != BOOTLOADER_SUPERBLOCK_MAGIC ||
-        p_sb->sb_format != BOOTLOADER_SUPERBLOCK_FORMAT)
+    if (superblock->magic != BOOTLOADER_SUPERBLOCK_MAGIC ||
+        superblock->sb_format != BOOTLOADER_SUPERBLOCK_FORMAT)
     {
         return false;
     }
 
     crc32_t crc = crc32_init();
-    crc = crc32_update(crc, p_sb, sizeof(*p_sb) - sizeof(p_sb->crc));
+    crc = crc32_update(crc, superblock, sizeof(*superblock) - sizeof(superblock->crc));
     crc = crc32_finalize(crc);
 
-    return (crc == p_sb->crc);
+    return (crc == superblock->crc);
 }
 
 /**
@@ -112,10 +116,10 @@ void boot_init(void)
 
     if (is_superblock_valid(&sb))
     {
-        s_backup_section = validated_backup_section(sb.backup_section);
+        cached_backup_section = validated_backup_section(sb.backup_section);
         cache_installed_fw(&sb);
         CSLOG("BOOT: Primary superblock OK, backup_section=%c\r\n",
-              (s_backup_section == (uint8_t)BOOT_FW_SECTION_A) ? 'A' : 'B');
+              (cached_backup_section == (uint8_t)BOOT_FW_SECTION_A) ? 'A' : 'B');
         return;
     }
 
@@ -127,21 +131,21 @@ void boot_init(void)
 
     if (is_superblock_valid(&sb))
     {
-        s_backup_section = validated_backup_section(sb.backup_section);
+        cached_backup_section = validated_backup_section(sb.backup_section);
         cache_installed_fw(&sb);
         CSLOG("BOOT: Backup superblock OK, backup_section=%c\r\n",
-              (s_backup_section == (uint8_t)BOOT_FW_SECTION_A) ? 'A' : 'B');
+              (cached_backup_section == (uint8_t)BOOT_FW_SECTION_A) ? 'A' : 'B');
         return;
     }
 
     /* Both invalid -- default: download to section A */
-    s_backup_section = (uint8_t)BOOT_FW_SECTION_B;
+    cached_backup_section = (uint8_t)BOOT_FW_SECTION_B;
     CSLOG_ERR("BOOT: Both superblocks invalid, defaulting download to section A\r\n");
 }
 
 boot_fw_section_t boot_get_download_section(void)
 {
-    if (s_backup_section == (uint8_t)BOOT_FW_SECTION_A)
+    if (cached_backup_section == (uint8_t)BOOT_FW_SECTION_A)
     {
         return BOOT_FW_SECTION_B;
     }
@@ -151,7 +155,7 @@ boot_fw_section_t boot_get_download_section(void)
 
 uint32_t boot_get_download_address(void)
 {
-    if (s_backup_section == (uint8_t)BOOT_FW_SECTION_A)
+    if (cached_backup_section == (uint8_t)BOOT_FW_SECTION_A)
     {
         return SPIFLASH_SECTION_ADDR(SPIFLASH_SECTION_FIRMWARE_B);
     }
@@ -161,38 +165,43 @@ uint32_t boot_get_download_address(void)
 
 const fw_info_t *boot_get_installed_fw_info(void)
 {
-    if (!s_installed_fw_valid)
+    if (!has_installed_fw)
     {
-    	s_installed_fw =  (fw_info_t){0};   /* Gecerli superblock yok */
+        cached_installed_fw = (fw_info_t){0};   /* Gecerli superblock yok */
     }
 
-    s_installed_fw.short_commit_hash[7] = 0U;
+    cached_installed_fw.short_commit_hash[7] = 0U;
 
-    return &s_installed_fw;
+    return &cached_installed_fw;
+}
+
+bool boot_is_installed_fw_approved(void)
+{
+    return has_installed_fw && is_installed_fw_approved;
 }
 
 void boot_log_installed_fw(void)
 {
     /* Getter artik hic NULL donmedigi icin gecerlilik bayragi burada
      * okunur; superblock yoksa ----- ile cik. */
-    if (!s_installed_fw_valid)
+    if (!has_installed_fw)
     {
         CSLOG("Git Commit: [-----]\r\n");
         return;
     }
 
     /* Hash alani cache'e alinirken NUL ile sonlandirilir */
-    CSLOG("Git Commit: [%s]\r\n", (const char *)s_installed_fw.short_commit_hash);
+    CSLOG("Git Commit: [%s]\r\n", (const char *)cached_installed_fw.short_commit_hash);
     CSLOG("Image Build: [%04u-%02u-%02u %02u:%02u:%02u]\r\n",
-          (unsigned)s_installed_fw.year, (unsigned)s_installed_fw.month,
-          (unsigned)s_installed_fw.day, (unsigned)s_installed_fw.hour,
-          (unsigned)s_installed_fw.minute, (unsigned)s_installed_fw.second);
+          (unsigned)cached_installed_fw.year, (unsigned)cached_installed_fw.month,
+          (unsigned)cached_installed_fw.day, (unsigned)cached_installed_fw.hour,
+          (unsigned)cached_installed_fw.minute, (unsigned)cached_installed_fw.second);
 
-    if (s_installed_fw.installation_date != 0U)
+    if (cached_installed_fw.installation_date != 0U)
     {
         datetime_t dt = {0};
 
-        dt_conv_from_epoch((time32_t)s_installed_fw.installation_date, &dt);
+        dt_conv_from_epoch((time32_t)cached_installed_fw.installation_date, &dt);
         CSLOG("Kurulum: [%04u-%02u-%02u %02u:%02u:%02u]\r\n",
               (unsigned)dt.date.year, (unsigned)dt.date.month, (unsigned)dt.date.day,
               (unsigned)dt.time.hour, (unsigned)dt.time.minute, (unsigned)dt.time.second);
@@ -206,10 +215,10 @@ void boot_log_installed_fw(void)
 
 bool boot_is_new_firmware_downloaded(void)
 {
-    return s_new_fw_downloaded;
+    return is_new_fw_downloaded;
 }
 
 void boot_mark_new_firmware_downloaded(bool downloaded)
 {
-    s_new_fw_downloaded = downloaded;
+    is_new_fw_downloaded = downloaded;
 }

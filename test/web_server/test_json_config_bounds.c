@@ -15,7 +15,7 @@ TEST_SOURCE_FILE("json.c")
 #include "mock_modbus_config.h"
 #include "mock_modbus_process.h"
 #include "mock_modem_config.h"
-#include "mock_app_nvram.h"
+#include "mock_settings.h"
 #include "mock_rf_config.h"
 #include <string.h>
 #include <stdio.h>
@@ -30,17 +30,40 @@ static iec104_config_t saved_iec;
 static iec104_line_config_t current_lines[MAX_ARRAYS];
 static iec104_line_config_t saved_line;
 static modbus_configs_t saved_modbus;
+static modbus_configs_t running_modbus;
+static nvram_result_t modbus_save_result;
+static uint32_t modbus_save_count;
+static settings_iec104_t iec_view;
+static nvram_result_t iec_save_result;
+static uint32_t iec_save_count;
 
-static void capture_iec(const iec104_config_t *config, int call_count)
+/* IEC104 blogu siniri: okuma guncel hat ayarlarini verir, kayit adayi
+ * yakalar; basarisiz kayitta blok degismez. */
+static const settings_iec104_t *get_iec104(int call_count)
 {
     (void)call_count;
-    saved_iec = *config;
+    (void)memcpy(iec_view.line, current_lines, sizeof(iec_view.line));
+    return &iec_view;
 }
 
-static void capture_modbus(const modbus_configs_t *config, int call_count)
+static nvram_result_t save_iec104(const settings_iec104_t *candidate, int call_count)
 {
     (void)call_count;
+    iec_save_count++;
+    if (iec_save_result == NVRAM_OK)
+    {
+        saved_iec = candidate->global;
+        saved_line = candidate->line[0];
+    }
+    return iec_save_result;
+}
+
+static nvram_result_t save_modbus(const modbus_configs_t *config, int call_count)
+{
+    (void)call_count;
+    modbus_save_count++;
     saved_modbus = *config;
+    return modbus_save_result;
 }
 
 void setUp(void)
@@ -50,6 +73,16 @@ void setUp(void)
     memset(&iec, 0, sizeof(iec));
     memset(&saved_iec, 0, sizeof(saved_iec));
     memset(&saved_modbus, 0, sizeof(saved_modbus));
+    memset(&running_modbus, 0, sizeof(running_modbus));
+    memset(&iec_view, 0, sizeof(iec_view));
+    modbus_save_result = NVRAM_OK;
+    modbus_save_count = 0U;
+    iec_save_result = NVRAM_OK;
+    iec_save_count = 0U;
+    modbus_config_get_IgnoreAndReturn(&running_modbus);
+    modbus_config_save_Stub(save_modbus);
+    settings_get_iec104_Stub(get_iec104);
+    settings_save_iec104_Stub(save_iec104);
     iec104_process_config_changed_Ignore();
     (void)strcpy(iec.scada_ip_address, "192.168.1.2");
     iec.scada_port = 2404U;
@@ -64,7 +97,6 @@ void setUp(void)
     iec.ioa_aku_uyarisi = 10000U;
     iec.ioa_modem_reset = 10001U;
     iec.local_io = (iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS;
-    app_nvram_set_ioa_io_Ignore();
     iec104_get_line_config_IgnoreAndReturn(NULL);
 }
 
@@ -119,6 +151,7 @@ void test_modbus_setter_rejects_invalid_device_id_without_storage_calls(void)
         /* Storage and runtime notification mocks must remain untouched. */
         TEST_ASSERT_EQUAL_INT(-1, set_modbus_config(&config));
     }
+    TEST_ASSERT_EQUAL_UINT32(0U, modbus_save_count);
 }
 
 void test_modbus_sync_failure_rolls_ram_back_and_skips_notify(void)
@@ -128,21 +161,18 @@ void test_modbus_sync_failure_rolls_ram_back_and_skips_notify(void)
     config.stop_bits = 1U;
     config.baud_rate = 115200U;
 
-    static modbus_configs_t running = {0};
-    running.device_addr = 5U;
-    running.stop_bits = 1U;
-    running.baud_rate = 9600U;
-    modbus_config_get_IgnoreAndReturn(&running);
-    modbus_config_set_Stub(capture_modbus);
-    modbus_config_sync_ExpectAndReturn(-1);
+    running_modbus.device_addr = 5U;
+    running_modbus.stop_bits = 1U;
+    running_modbus.baud_rate = 9600U;
+    modbus_save_result = NVRAM_ERR_WRITE;
 
     TEST_ASSERT_EQUAL_INT(-1, set_modbus_config(&config));
 
-    /* First write carries the new values; the failed Flash sync must be
-     * followed by a SECOND write restoring the previous running config,
-     * so RAM never stays ahead of Flash. No runtime notify may fire. */
-    TEST_ASSERT_EQUAL_UINT8(5U, saved_modbus.device_addr);
-    TEST_ASSERT_EQUAL_UINT32(9600U, saved_modbus.baud_rate);
+    /* Tek kayit denemesi yeni degerleri tasir; basarisiz kayit calisan
+     * ayara hic girmez (geri alma yazimi yok) ve bildirim yapilmaz. */
+    TEST_ASSERT_EQUAL_UINT32(1U, modbus_save_count);
+    TEST_ASSERT_EQUAL_UINT8(7U, saved_modbus.device_addr);
+    TEST_ASSERT_EQUAL_UINT8(5U, running_modbus.device_addr);
 }
 
 void test_modbus_stop_bits_valid_values_reach_storage(void)
@@ -152,12 +182,9 @@ void test_modbus_stop_bits_valid_values_reach_storage(void)
     config.stop_bits = 1U;
     config.baud_rate = 115200U;
 
-    modbus_config_get_IgnoreAndReturn(NULL);
-    modbus_config_set_Stub(capture_modbus);
     for (uint8_t bits = 1U; 2U >= bits; bits++)
     {
         config.stop_bits = bits;
-        modbus_config_sync_ExpectAndReturn(0);
         modbus_process_notify_config_changed_ExpectAndReturn(0);
 
         TEST_ASSERT_EQUAL_INT(0, set_modbus_config(&config));
@@ -179,6 +206,7 @@ void test_modbus_stop_bits_invalid_rejected_without_storage(void)
         /* Storage and notify mocks must remain untouched. */
         TEST_ASSERT_EQUAL_INT(-1, set_modbus_config(&config));
     }
+    TEST_ASSERT_EQUAL_UINT32(0U, modbus_save_count);
 }
 
 void test_modbus_stop_bits_missing_preserves_current_value(void)
@@ -192,11 +220,7 @@ void test_modbus_stop_bits_missing_preserves_current_value(void)
     /* stop_bits not set (0 from memset) - but the HTTP handler
      * pre-fills from NVRAM before parsing, so it's never truly 0. */
     /* Here we simulate what the handler does: pre-fill then parse. */
-    static modbus_configs_t running = {
-        .device_addr = 5U, .stop_bits = 2U, .baud_rate = 115200U};
-    modbus_config_get_IgnoreAndReturn(&running);
-    modbus_config_set_Stub(capture_modbus);
-    modbus_config_sync_ExpectAndReturn(0);
+    running_modbus = (modbus_configs_t){.device_addr = 5U, .stop_bits = 2U, .baud_rate = 115200U};
     modbus_process_notify_config_changed_ExpectAndReturn(0);
 
     /* Simulate partial POST: only CihazID and BaudRate in JSON. */
@@ -270,11 +294,7 @@ void test_parser_stop_bits_missing_preserves_current_value(void)
     TEST_ASSERT_EQUAL_UINT8(2U, parsed.stop_bits);
 
     /* Full chain: setter receives the parsed struct. */
-    static modbus_configs_t running = {
-        .device_addr = 1U, .stop_bits = 2U, .baud_rate = 115200U};
-    modbus_config_get_IgnoreAndReturn(&running);
-    modbus_config_set_Stub(capture_modbus);
-    modbus_config_sync_ExpectAndReturn(0);
+    running_modbus = (modbus_configs_t){.device_addr = 1U, .stop_bits = 2U, .baud_rate = 115200U};
     modbus_process_notify_config_changed_ExpectAndReturn(0);
     TEST_ASSERT_EQUAL_INT(0, set_modbus_config(&parsed));
     TEST_ASSERT_EQUAL_UINT8(2U, saved_modbus.stop_bits);
@@ -287,9 +307,6 @@ void test_modbus_device_id_247_reaches_storage_unchanged(void)
     config.device_addr = 247U;
     config.stop_bits = 1U;
     config.baud_rate = 9600U;
-    modbus_config_get_IgnoreAndReturn(NULL);
-    modbus_config_set_Stub(capture_modbus);
-    modbus_config_sync_ExpectAndReturn(0);
     modbus_process_notify_config_changed_ExpectAndReturn(0);
     TEST_ASSERT_EQUAL_INT(0, set_modbus_config(&config));
     TEST_ASSERT_EQUAL_UINT8(247U, saved_modbus.device_addr);
@@ -298,9 +315,6 @@ void test_modbus_device_id_247_reaches_storage_unchanged(void)
 void test_scada_ip_high_first_octet_is_saved(void)
 {
     iec104_config_get_IgnoreAndReturn(NULL);
-    iec104_config_set_Stub(capture_iec);
-    iec104_set_line_config_IgnoreAndReturn(true);
-    iec104_config_sync_ExpectAndReturn(0);
     TEST_ASSERT_EQUAL_INT(0, set_iec_config(&iec));
     TEST_ASSERT_EQUAL_HEX32(0xC0A80102U, saved_iec.scada_ip_address);
 }
@@ -358,6 +372,7 @@ void test_modbus_setter_rejects_invalid_device_id_before_writing(void)
 
     /* No mock write is expected on invalid input. */
     TEST_ASSERT_EQUAL_INT(-1, set_modbus_config(&config));
+    TEST_ASSERT_EQUAL_UINT32(0U, modbus_save_count);
 }
 
 void test_partial_iec_update_preserves_wide_address_in_storage(void)
@@ -366,9 +381,6 @@ void test_partial_iec_update_preserves_wide_address_in_storage(void)
     iec.originator_address = 255U;
     TEST_ASSERT_EQUAL_INT(1, parse_iec_config("{\"Port\":2405}", &iec));
     iec104_config_get_IgnoreAndReturn(NULL);
-    iec104_config_set_Stub(capture_iec);
-    iec104_set_line_config_IgnoreAndReturn(true);
-    iec104_config_sync_ExpectAndReturn(0);
     TEST_ASSERT_EQUAL_INT(0, set_iec_config(&iec));
     TEST_ASSERT_EQUAL_UINT16(300U, saved_iec.common_address);
     TEST_ASSERT_EQUAL_UINT8(255U, saved_iec.originator_address);
@@ -385,6 +397,7 @@ void test_sbo_setter_rejects_overflow_before_writing(void)
 {
     iec.sbo_timeout = 65536U;
     TEST_ASSERT_EQUAL_INT(-1, set_iec_config(&iec));
+    TEST_ASSERT_EQUAL_UINT32(0U, iec_save_count);
 }
 
 void test_sbo_keeps_existing_active_timeout_limits(void)
@@ -403,9 +416,6 @@ void test_modbus_valid_boundary_values_reach_storage_unchanged(void)
     config.device_addr = 1U;
     config.stop_bits = 1U;
     config.baud_rate = 9600U;
-    modbus_config_get_IgnoreAndReturn(NULL);
-    modbus_config_set_Stub(capture_modbus);
-    modbus_config_sync_ExpectAndReturn(0);
     modbus_process_notify_config_changed_ExpectAndReturn(0);
 
     TEST_ASSERT_EQUAL_INT(0, set_modbus_config(&config));
@@ -415,17 +425,6 @@ static const iec104_line_config_t *read_line(uint32_t index, int calls)
 {
     (void)calls;
     return &current_lines[index];
-}
-
-static bool capture_line(uint32_t index, const iec104_line_config_t *line,
-                         int calls)
-{
-    (void)calls;
-    if (0U == index)
-    {
-        saved_line = *line;
-    }
-    return true;
 }
 
 static void enable_valid_lines(void)
@@ -584,9 +583,6 @@ void test_iec_partial_save_preserves_fault_bases_and_inactive_settings(void)
     current_lines[0].anlik_akim[0] = iec104_make_ioa_3byte(1234U);
     TEST_ASSERT_EQUAL_INT(1, parse_iec_config("{\"Port\":2405}", &iec));
     iec104_config_get_IgnoreAndReturn(NULL);
-    iec104_config_set_Stub(capture_iec);
-    iec104_set_line_config_Stub(capture_line);
-    iec104_config_sync_ExpectAndReturn(0);
     TEST_ASSERT_EQUAL_INT(0, set_iec_config(&iec));
     TEST_ASSERT_FALSE(saved_line.in_use);
     TEST_ASSERT_EQUAL_MEMORY(&current_lines[0].temporary_fault,
@@ -596,7 +592,6 @@ void test_iec_partial_save_preserves_fault_bases_and_inactive_settings(void)
     TEST_ASSERT_EQUAL_MEMORY(&current_lines[0].anlik_akim[0],
                              &saved_line.anlik_akim[0], sizeof(ioa_3byte_t));
     iec.line.in_use[0] = true;
-    iec104_config_sync_ExpectAndReturn(0);
     TEST_ASSERT_EQUAL_INT(0, set_iec_config(&iec));
     TEST_ASSERT_TRUE(saved_line.in_use);
     TEST_ASSERT_EQUAL_MEMORY(&current_lines[0].temporary_fault,
@@ -615,9 +610,6 @@ void test_iec_fault_bases_can_be_repaired_without_factory_reset(void)
                             "\"PermanentFaultBase\":[200000]}}",
                             &iec));
     iec104_config_get_IgnoreAndReturn(NULL);
-    iec104_config_set_Stub(capture_iec);
-    iec104_set_line_config_Stub(capture_line);
-    iec104_config_sync_ExpectAndReturn(0);
     TEST_ASSERT_EQUAL_INT(0, set_iec_config(&iec));
     TEST_ASSERT_EQUAL_UINT32(
         100000U, iec104_ioa_3byte_to_uint32(saved_line.temporary_fault));
@@ -630,11 +622,7 @@ void test_iec_fault_bases_can_be_repaired_without_factory_reset(void)
 void test_trip_failure_ioas_parse_validate_and_reach_the_saved_line(void)
 {
     enable_valid_lines();
-    iec104_set_line_config_StopIgnore();
-    iec104_set_line_config_StubWithCallback(capture_line);
-    iec104_config_set_StubWithCallback(capture_iec);
     iec104_config_get_IgnoreAndReturn(NULL);
-    iec104_config_sync_ExpectAndReturn(0);
     TEST_ASSERT_EQUAL_INT(
         1, parse_iec_config(
                "{\"Hatlar\":{\"IOA_R_TripFailed\":[500000],"
@@ -662,9 +650,6 @@ void test_t3_json_accepts_full_supported_range_and_persists_without_truncation(
 {
     const uint16_t values[] = {20U, 60U, 255U, 256U, 65525U};
     iec104_config_get_IgnoreAndReturn(NULL);
-    iec104_config_set_Stub(capture_iec);
-    iec104_set_line_config_IgnoreAndReturn(true);
-    iec104_config_sync_IgnoreAndReturn(0);
     iec104_process_config_changed_StopIgnore();
     for (size_t index = 0U; index < 5U; index++)
     {
@@ -698,16 +683,16 @@ void test_invalid_t3_and_timeout_order_never_write_storage(void)
     TEST_ASSERT_EQUAL_INT(0, parse_iec_config("{\"T2\":16}", &iec));
     TEST_ASSERT_EQUAL_INT(-1, set_iec_config(&iec));
     TEST_ASSERT_EQUAL_UINT16(0U, saved_iec.t3_max);
+    TEST_ASSERT_EQUAL_UINT32(0U, iec_save_count);
 }
 
 void test_failed_save_does_not_apply_runtime_config(void)
 {
     iec104_process_config_changed_StopIgnore();
     iec104_config_get_IgnoreAndReturn(NULL);
-    iec104_config_set_Stub(capture_iec);
-    iec104_set_line_config_IgnoreAndReturn(true);
-    iec104_config_sync_ExpectAndReturn(-1);
+    iec_save_result = NVRAM_ERR_WRITE;
     TEST_ASSERT_EQUAL_INT(-1, set_iec_config(&iec));
+    TEST_ASSERT_EQUAL_UINT32(1U, iec_save_count);
 }
 
 void test_modbus_web_offered_230400_is_rejected_by_current_serial_profile(void)
@@ -787,7 +772,7 @@ void test_device_options_share_validation_and_duplicate_key_semantics(void)
     TEST_ASSERT_EQUAL_INT(1, parse_device_config(valid, &config, &options));
     TEST_ASSERT_FALSE(options.retain_outputs);
     TEST_ASSERT_TRUE(options.has_time);
-    TEST_ASSERT_EQUAL_UINT32(2U, config.time);
+    TEST_ASSERT_EQUAL_UINT32(2U, options.time);
     TEST_ASSERT_EQUAL_INT(
         0,
         parse_device_config("{\"PreserveOutputStates\":true,\"TimeZone\":99}",

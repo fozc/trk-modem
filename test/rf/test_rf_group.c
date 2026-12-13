@@ -15,7 +15,7 @@ TEST_SOURCE_FILE("json.c")
 #include "rf_apply.h"
 #include "rf_config.h"
 #include "rf_group_web.h"
-#include "rf_nvram_fake.h"
+#include "settings_fake.h"
 #include "mock_rf_comm.h"
 #include "mock_rf_inventory.h"
 #include "../fixtures/rf_scp_vectors.h"
@@ -24,7 +24,7 @@ TEST_SOURCE_FILE("json.c")
 #include <string.h>
 
 TEST_SOURCE_FILE("rf_config.c")
-TEST_SOURCE_FILE("rf_nvram_fake.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("rf_scp_codec.c")
 TEST_SOURCE_FILE("rf_scp.c")
 TEST_SOURCE_FILE("rf_group_web.c")
@@ -244,6 +244,20 @@ static void recover_idle_group(void)
     callback = NULL;
 }
 
+/* Uretimde rf_apply_save() her zaman acik bir aday icinde cagrilir (web
+ * RF kaydi). Aday yoksa acar; kayit adayi kapatir, kayit oncesi donuste
+ * aday atilir. */
+static rf_apply_save_result_t save_staged(void)
+{
+    if (rf_store_get_mutable(0U) == NULL)
+    {
+        TEST_ASSERT_TRUE(rf_store_stage_begin());
+    }
+    const rf_apply_save_result_t result = rf_apply_save();
+    rf_store_stage_abort();
+    return result;
+}
+
 void setUp(void)
 {
     elog_log_rf_commit_IgnoreAndReturn(true);
@@ -252,9 +266,8 @@ void setUp(void)
                          sizeof(rf_scp_vectors[0]);
     size_t members = 0U;
 
-    rf_nvram_fake_reset();
+    settings_fake_reset();
     rf_store_stage_abort();
-    rf_store_init();
     rf_group_init();
     rf_apply_init();
     (void)memset(second_bindings, 0, sizeof(second_bindings));
@@ -282,7 +295,7 @@ void setUp(void)
     (void)memcpy(feeder.r_eui64, bindings[0].eui64, 8U);
     (void)memcpy(feeder.s_eui64, bindings[1].eui64, 8U);
     (void)memcpy(feeder.t_eui64, bindings[2].eui64, 8U);
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     tick = 0U;
     transport_free = true;
     inventory_loaded = true;
@@ -342,7 +355,7 @@ void test_captured_group_is_written_three_times_and_verified_after_commit(void)
     TEST_ASSERT_EQUAL_HEX16(0x096DU, status().expected_crc);
     TEST_ASSERT_TRUE(rf_group_handle_status(&report));
     TEST_ASSERT_EQUAL_INT(RF_GROUP_APPLIED, status().state);
-    TEST_ASSERT_EQUAL_INT(0, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(0, (int)settings_fake_save_count());
     char json[768];
     size_t length;
 
@@ -350,11 +363,11 @@ void test_captured_group_is_written_three_times_and_verified_after_commit(void)
     TEST_ASSERT_NOT_NULL(strstr(json, "\"State\":\"applied\""));
     TEST_ASSERT_NOT_NULL(strstr(json, "\"MatchesDesired\":true"));
     feeder.config.nominal_current = 9.0F;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_TRUE(rf_group_status_json_build(json, sizeof(json), &length));
     TEST_ASSERT_NOT_NULL(strstr(json, "\"State\":\"applied\""));
     TEST_ASSERT_NOT_NULL(strstr(json, "\"MatchesDesired\":false"));
-    TEST_ASSERT_EQUAL_INT(0, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(0, (int)settings_fake_save_count());
 }
 
 void test_existing_applied_id_is_rejected_before_any_write(void)
@@ -381,7 +394,7 @@ void test_store_changes_after_start_do_not_mix_member_blocks(void)
     TEST_ASSERT_TRUE(rf_group_start(2U, 1U));
     unused_group();
     feeder.config.nominal_current = 9.0F;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     for (size_t index = 0U; index < 3U; index++)
     {
         rf_group_process(tick);
@@ -413,14 +426,14 @@ void test_incomplete_or_changed_ack_binding_rejects_start_and_commit(void)
 void test_start_rejects_missing_duplicate_members_and_invalid_settings(void)
 {
     (void)memset(feeder.r_eui64, 0, 8U);
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_start(2U, 1U));
     (void)memcpy(feeder.r_eui64, feeder.s_eui64, 8U);
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_start(2U, 1U));
     (void)memcpy(feeder.r_eui64, bindings[0].eui64, 8U);
     feeder.config.ia_threshold = NAN;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_start(2U, 1U));
     TEST_ASSERT_FALSE(rf_group_start(MAX_POWER_LINE_COUNT, 1U));
     TEST_ASSERT_EQUAL_UINT32(0U, request_count);
@@ -597,22 +610,22 @@ void test_uncertain_write_retry_rejects_changed_settings_and_keeps_job(void)
     reply(SCP_CMD_TIMEOUT, NULL);
     const rf_group_status_t previous = status();
 
-    TEST_ASSERT_TRUE(rf_store_set(3U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(3U, &feeder));
     TEST_ASSERT_FALSE(rf_group_start(3U, 1U));
     feeder.config.ia_threshold += 1.0F;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_start(2U, 1U));
     feeder.config.ia_threshold -= 1.0F;
     feeder.config.fider_id = 2U;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_start(2U, 1U));
     feeder.config.fider_id = previous.feeder;
     feeder.config.zone_id++;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_start(2U, 1U));
     feeder.config.zone_id--;
     feeder.r_eui64[7] ^= 1U;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_start(2U, 1U));
     rf_group_status_t current = status();
     TEST_ASSERT_EQUAL_MEMORY(&previous, &current, sizeof(current));
@@ -664,7 +677,7 @@ void test_fider_four_uses_ack_members_and_epoch_wait_blocks_start(void)
     {
         bindings[index].feeder = 4U;
     }
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     epoch_ready = false;
     TEST_ASSERT_FALSE(rf_group_start(2U, 1U));
     epoch_ready = true;
@@ -795,7 +808,7 @@ void test_changed_desired_settings_do_not_match_the_started_snapshot(void)
     TEST_ASSERT_EQUAL_UINT8(3U, status().line);
     TEST_ASSERT_TRUE(rf_group_matches_config());
     feeder.config.nominal_current = 9.0F;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_matches_config());
     TEST_ASSERT_EQUAL_INT(RF_GROUP_CHECKING, status().state);
 }
@@ -855,7 +868,7 @@ static void add_second_feeder(void)
     (void)memcpy(second.r_eui64, second_bindings[0].eui64, 8U);
     (void)memcpy(second.s_eui64, second_bindings[1].eui64, 8U);
     (void)memcpy(second.t_eui64, second_bindings[2].eui64, 8U);
-    TEST_ASSERT_TRUE(rf_store_set(6U, &second));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(6U, &second));
 }
 
 static void finish_batch_feeder(uint8_t result)
@@ -884,8 +897,8 @@ static void finish_batch_feeder(uint8_t result)
 void test_save_applies_every_active_feeder_in_order_even_when_unchanged(void)
 {
     add_second_feeder();
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
-    TEST_ASSERT_EQUAL_INT(1, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
+    TEST_ASSERT_EQUAL_INT(1, (int)settings_fake_save_count());
     TEST_ASSERT_EQUAL_HEX8(0x44U, batch_status().targets);
     TEST_ASSERT_FALSE(rf_apply_can_save());
     rf_apply_process();
@@ -900,7 +913,7 @@ void test_save_applies_every_active_feeder_in_order_even_when_unchanged(void)
     TEST_ASSERT_EQUAL_HEX8(0x44U, batch_status().applied);
     TEST_ASSERT_EQUAL_size_t(10U, request_count);
     TEST_ASSERT_TRUE(rf_apply_can_save());
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_UINT8(3U, status().line);
     TEST_ASSERT_EQUAL_UINT8(3U, status().group_id);
@@ -910,46 +923,46 @@ void test_nvram_failure_never_starts_rf_or_replaces_previous_batch(void)
 {
     rf_apply_status_t previous = batch_status();
 
-    rf_nvram_fake_set_sync_result(-1);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_ERROR, rf_apply_save());
+    settings_fake_set_save_result(NVRAM_ERR_WRITE);
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_ERROR, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(previous.state, batch_status().state);
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
     TEST_ASSERT_EQUAL_INT(RF_GROUP_IDLE, status().state);
-    rf_nvram_fake_set_sync_result(0);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    settings_fake_set_save_result(NVRAM_OK);
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
 }
 
 void test_busy_save_does_not_sync_or_replace_targets(void)
 {
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_BUSY, rf_apply_save());
-    TEST_ASSERT_EQUAL_INT(1, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_BUSY, save_staged());
+    TEST_ASSERT_EQUAL_INT(1, (int)settings_fake_save_count());
     TEST_ASSERT_EQUAL_HEX8(0x04U, batch_status().targets);
 }
 
 void test_empty_active_set_saves_without_rf_commands(void)
 {
     feeder.in_use = false;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_COMPLETE, batch_status().state);
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
-    TEST_ASSERT_EQUAL_INT(1, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(1, (int)settings_fake_save_count());
 }
 
 void test_failed_feeder_stops_queue_and_explicit_save_can_retry(void)
 {
     add_second_feeder();
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     finish_batch_feeder(4U);
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOPPED, batch_status().state);
     TEST_ASSERT_EQUAL_HEX8(0U, batch_status().applied);
     rf_apply_process();
     TEST_ASSERT_EQUAL_size_t(5U, request_count);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_UINT8(3U, status().line);
     TEST_ASSERT_EQUAL_UINT8(2U, status().group_id);
@@ -958,7 +971,7 @@ void test_failed_feeder_stops_queue_and_explicit_save_can_retry(void)
 void test_later_feeder_failure_preserves_completed_feeders(void)
 {
     add_second_feeder();
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     finish_batch_feeder(3U);
     finish_batch_feeder(4U);
@@ -971,7 +984,7 @@ void test_later_feeder_failure_preserves_completed_feeders(void)
 void test_uncertain_write_stops_batch_and_blocks_save(void)
 {
     add_second_feeder();
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     unused_group();
     rf_group_process(tick);
@@ -979,14 +992,14 @@ void test_uncertain_write_stops_batch_and_blocks_save(void)
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOPPED, batch_status().state);
     TEST_ASSERT_FALSE(rf_apply_can_save());
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_BUSY, rf_apply_save());
-    TEST_ASSERT_EQUAL_INT(1, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_BUSY, save_staged());
+    TEST_ASSERT_EQUAL_INT(1, (int)settings_fake_save_count());
     TEST_ASSERT_EQUAL_size_t(2U, request_count);
 }
 
 void test_terminal_used_ids_are_skipped_before_write(void)
 {
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     rf_group_process(tick);
     scp_packet_t packet = {.src = RF_SCP_ADDR_HUB, .dst = RF_SCP_ADDR_RTU,
@@ -1003,7 +1016,7 @@ void test_terminal_used_ids_are_skipped_before_write(void)
 
 void test_used_active_peer_stops_batch_without_writes(void)
 {
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     rf_group_process(tick);
     scp_packet_t packet = {.src = RF_SCP_ADDR_HUB, .dst = RF_SCP_ADDR_RTU,
@@ -1019,7 +1032,7 @@ void test_used_active_peer_stops_batch_without_writes(void)
 
 void test_all_255_used_ids_stop_without_zero_or_wrap_reprobe(void)
 {
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     for (uint16_t id = 1U; id <= UINT8_MAX; id++)
     {
@@ -1039,12 +1052,12 @@ void test_all_255_used_ids_stop_without_zero_or_wrap_reprobe(void)
 
 void test_abort_before_first_group_and_restart_never_auto_resume(void)
 {
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     TEST_ASSERT_TRUE(rf_apply_abort());
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOPPED, batch_status().state);
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_group_hub_restarted();
     rf_apply_hub_restarted();
     rf_apply_process();
@@ -1059,7 +1072,7 @@ void test_abort_before_first_group_and_restart_never_auto_resume(void)
 void test_missing_binding_stops_before_first_rf_request(void)
 {
     binding_valid = false;
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOPPED, batch_status().state);
     TEST_ASSERT_FALSE(batch_status().group_started);
@@ -1070,7 +1083,7 @@ void test_missing_binding_stops_before_first_rf_request(void)
 void test_late_applied_after_uncertain_does_not_resume_remaining_feeders(void)
 {
     add_second_feeder();
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     scp_packet_t missing = {.data_len = 1U,
         .data = {RF_SCP_ERR_INVALID_PARAM}};
@@ -1100,7 +1113,7 @@ void test_late_applied_after_uncertain_does_not_resume_remaining_feeders(void)
 
 void test_transport_busy_waits_without_starting_or_losing_targets(void)
 {
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     transport_free = false;
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_RUNNING, batch_status().state);
@@ -1144,8 +1157,8 @@ void test_durable_service_move_blocks_normal_save_before_storage_or_rf(void)
     rf_inventory_service_pending_StopIgnore();
     rf_inventory_service_pending_IgnoreAndReturn(true);
     TEST_ASSERT_FALSE(rf_apply_can_save());
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_BUSY, rf_apply_save());
-    TEST_ASSERT_EQUAL_INT(0, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_BUSY, save_staged());
+    TEST_ASSERT_EQUAL_INT(0, (int)settings_fake_save_count());
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
 }
 
@@ -1153,8 +1166,8 @@ void test_inventory_upload_or_drain_blocks_save_before_nvram(void)
 {
     inventory_active = true;
     TEST_ASSERT_FALSE(rf_apply_can_save());
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_BUSY, rf_apply_save());
-    TEST_ASSERT_EQUAL_INT(0, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_BUSY, save_staged());
+    TEST_ASSERT_EQUAL_INT(0, (int)settings_fake_save_count());
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
     inventory_active = false;
     TEST_ASSERT_TRUE(rf_apply_can_save());
@@ -1228,18 +1241,18 @@ void test_batch_reports_start_rejection_without_losing_saved_settings(void)
     char json[768];
     size_t length = 0U;
     inventory_loaded = false;
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOP_START_REJECTED,
                            batch_status().stop_reason);
     TEST_ASSERT_TRUE(rf_group_status_json_build(json, sizeof(json), &length));
     TEST_ASSERT_NOT_NULL(strstr(json, "\"StopReason\":\"start_rejected\""));
-    TEST_ASSERT_EQUAL_INT(1, rf_nvram_fake_sync_count());
+    TEST_ASSERT_EQUAL_INT(1, (int)settings_fake_save_count());
 }
 
 void test_batch_reports_peer_and_restart_reasons(void)
 {
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     rf_group_process(tick);
     scp_packet_t peer = {.src = RF_SCP_ADDR_HUB, .dst = RF_SCP_ADDR_RTU,
@@ -1249,7 +1262,7 @@ void test_batch_reports_peer_and_restart_reasons(void)
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOP_PEER_ACTIVE, batch_status().stop_reason);
     rf_group_hub_restarted();
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_hub_restarted();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOP_HUB_RESTARTED,
                            batch_status().stop_reason);
@@ -1257,8 +1270,8 @@ void test_batch_reports_peer_and_restart_reasons(void)
 
 void test_primary_only_save_never_starts_inventory_or_rf(void)
 {
-    rf_nvram_fake_set_save_result(APP_NVRAM_SAVE_PRIMARY_ONLY);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_PRIMARY_ONLY, rf_apply_save());
+    settings_fake_set_rf_health(NVRAM_HEALTH_SINGLE_COPY);
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_PRIMARY_ONLY, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOPPED, batch_status().state);
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOP_STORAGE, batch_status().stop_reason);
@@ -1269,7 +1282,7 @@ void test_assignment_save_waits_for_complete_inventory_before_group_write(void)
 {
     inventory_matches = false;
     rf_inventory_start_ExpectAndReturn(true);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     TEST_ASSERT_TRUE(batch_status().inventory_pending);
     TEST_ASSERT_FALSE(rf_apply_abort());
     inventory_active = true;
@@ -1289,13 +1302,13 @@ void test_partial_inventory_stops_and_next_save_retries_inventory(void)
 {
     inventory_matches = false;
     rf_inventory_start_ExpectAndReturn(true);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOP_INVENTORY,
                           batch_status().stop_reason);
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
     rf_inventory_start_ExpectAndReturn(true);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     TEST_ASSERT_TRUE(batch_status().inventory_pending);
 }
 
@@ -1303,7 +1316,7 @@ void test_inventory_start_rejection_keeps_saved_settings_without_rf(void)
 {
     inventory_matches = false;
     rf_inventory_start_ExpectAndReturn(false);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOP_INVENTORY,
                           batch_status().stop_reason);
     rf_apply_process();
@@ -1312,10 +1325,11 @@ void test_inventory_start_rejection_keeps_saved_settings_without_rf(void)
 
 void test_removing_all_assignments_waits_for_empty_inventory(void)
 {
+    TEST_ASSERT_TRUE(rf_store_stage_begin());
     rf_store_get_mutable(2U)->in_use = false;
     inventory_matches = false;
     rf_inventory_start_ExpectAndReturn(true);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     TEST_ASSERT_EQUAL_UINT8(0U, batch_status().targets);
     TEST_ASSERT_TRUE(batch_status().inventory_pending);
     inventory_active = true;
@@ -1332,7 +1346,7 @@ void test_mh_restart_stops_the_pending_inventory_sequence(void)
 {
     inventory_matches = false;
     rf_inventory_start_ExpectAndReturn(true);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_hub_restarted();
     TEST_ASSERT_FALSE(batch_status().inventory_pending);
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOP_HUB_RESTARTED,
@@ -1499,29 +1513,29 @@ void test_matches_config_before_and_after_applied_with_store_drift(void)
     TEST_ASSERT_EQUAL_INT(RF_GROUP_APPLIED, status().state);
     TEST_ASSERT_TRUE(rf_group_matches_config());
     feeder.config.fider_id = 5U;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_matches_config());
     feeder = saved;
     feeder.config.zone_id = 9U;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_matches_config());
     feeder = saved;
     feeder.s_eui64[0] ^= 0xA5U;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_matches_config());
     feeder = saved;
     feeder.r_eui64[7] ^= 0x5AU;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_matches_config());
     feeder = saved;
     feeder.t_eui64[0] ^= 0x3CU;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_matches_config());
     feeder = saved;
     feeder.in_use = false;
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
     TEST_ASSERT_FALSE(rf_group_matches_config());
-    TEST_ASSERT_TRUE(rf_store_set(2U, &saved));
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &saved));
     TEST_ASSERT_TRUE(rf_group_matches_config());
 }
 
@@ -1811,8 +1825,8 @@ void test_abort_rejections_for_idle_pending_and_terminal_states(void)
 void test_incomplete_feeder_reports_partial_without_three_member_write(void)
 {
     (void)memset(feeder.s_eui64, 0, 8U);
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_PARTIAL, batch_status().state);
     TEST_ASSERT_EQUAL_HEX8(4U, batch_status().skipped);
@@ -1830,8 +1844,8 @@ void test_incomplete_feeder_does_not_block_a_complete_other_feeder(void)
 {
     add_second_feeder();
     (void)memset(feeder.s_eui64, 0, 8U);
-    TEST_ASSERT_TRUE(rf_store_set(2U, &feeder));
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, rf_apply_save());
+    TEST_ASSERT_TRUE(settings_fake_set_rf_feeder(2U, &feeder));
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_OK, save_staged());
     rf_apply_process();
     TEST_ASSERT_EQUAL_UINT8(7U, status().line);
     finish_batch_feeder(3U);
@@ -1865,7 +1879,9 @@ void test_abort_capability_is_read_only_and_matches_transport_constraints(void)
 static bool stage_pending_inventory(int call_count)
 {
     (void)call_count;
-    rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
+    /* Uretimdeki gibi gunluk adayda degisir. */
+    rf_inventory_journal_t *journal = rf_store_get_journal_mutable();
+    TEST_ASSERT_NOT_NULL(journal);
     journal->pending = 1U;
     journal->count = 1U;
     journal->entries[0].eui64[0] = 0x11U;
@@ -1878,10 +1894,10 @@ void test_failed_target_save_restores_journal_and_never_starts_rf(void)
     TEST_ASSERT_TRUE(rf_store_stage_begin());
     rf_store_get_mutable(2U)->r_eui64[0] ^= 1U;
     rf_inventory_prepare_save_StubWithCallback(stage_pending_inventory);
-    rf_nvram_fake_set_save_result(APP_NVRAM_SAVE_FAILED);
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_ERROR, rf_apply_save());
-    TEST_ASSERT_EQUAL_UINT8(0U, app_nvram_get_rf_inventory_journal()->pending);
-    TEST_ASSERT_EQUAL_UINT8(0U, app_nvram_get_rf_inventory_journal()->count);
+    settings_fake_set_save_result(NVRAM_ERR_WRITE);
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_ERROR, save_staged());
+    TEST_ASSERT_EQUAL_UINT8(0U, (&settings_fake_rf()->journal)->pending);
+    TEST_ASSERT_EQUAL_UINT8(0U, (&settings_fake_rf()->journal)->count);
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(2U), sizeof(feeder));
 }
@@ -2004,10 +2020,10 @@ void test_relocation_save_stops_before_journal_storage_or_rf_activity(void)
     (void)memcpy(candidate->s_eui64, candidate->r_eui64, 8U);
     (void)memset(candidate->r_eui64, 0, 8U);
     relocation = true;
-    const int before = rf_nvram_fake_sync_count();
-    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_MAINTENANCE, rf_apply_save());
-    TEST_ASSERT_EQUAL_INT(before, rf_nvram_fake_sync_count());
-    TEST_ASSERT_EQUAL_UINT8(0U, app_nvram_get_rf_inventory_journal()->pending);
+    const int before = (int)settings_fake_save_count();
+    TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_MAINTENANCE, save_staged());
+    TEST_ASSERT_EQUAL_INT(before, (int)settings_fake_save_count());
+    TEST_ASSERT_EQUAL_UINT8(0U, (&settings_fake_rf()->journal)->pending);
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(2U), sizeof(feeder));
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
     TEST_ASSERT_FALSE(rf_apply_is_running());

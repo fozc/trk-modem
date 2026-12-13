@@ -215,7 +215,7 @@ def build_iec104_lines_config(feeders):
     """POST /config/iec104 body enabling lines with default IOA formulas.
 
     The POST seeds current values only for already-in-use lines, so the
-    full IOA arrays must accompany the inUse change (app_nvram.c factory
+    full IOA arrays must accompany the inUse change (settings.c factory
     formulas: base 1000+i*100, currents +30..32, enerji +40..42,
     yuk +50..52, rfhab +60..62, trip +70..72; fault bases 100000/200000
     + i*1000).

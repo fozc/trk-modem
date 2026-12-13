@@ -15,7 +15,6 @@
 #include "mock_device_auth.h"
 #include "mock_gsm_info.h"
 #include "mock_modem_config.h"
-#include "mock_app_nvram.h"
 #include "mock_rtc.h"
 #include "xprintf.h"
 #include "xscanf.h"
@@ -31,8 +30,8 @@ static modem_config_t stored_config;
 static char output[4096];
 static size_t output_used;
 static uint32_t save_calls;
-static app_nvram_save_result_t save_result;
-static bool storage_busy;
+static nvram_result_t save_result;
+static settings_system_t system_view;
 
 static void capture(int chr)
 {
@@ -52,25 +51,20 @@ static const modem_config_t *get_config(int call)
     return &current_config;
 }
 
-static modem_config_t *get_writable_config(int call)
+/* SYSTEM blogu siniri: konsol yalniz modem kismini degistirir. Basarisiz
+ * kayitta kalici ve calisan ayar degismez. */
+const settings_system_t *settings_get_system(void)
 {
-    (void)call;
-    return &current_config;
+    system_view.modem = current_config;
+    return &system_view;
 }
 
-static bool is_busy(int call)
+nvram_result_t settings_save_system(const settings_system_t *candidate)
 {
-    (void)call;
-    return storage_busy;
-}
-
-static app_nvram_save_result_t save(bool force, int call)
-{
-    (void)call;
-    TEST_ASSERT_FALSE(force);
     save_calls++;
-    if (save_result != APP_NVRAM_SAVE_FAILED)
+    if (save_result == NVRAM_OK)
     {
+        current_config = candidate->modem;
         stored_config = current_config;
     }
     return save_result;
@@ -106,12 +100,9 @@ void setUp(void)
     current_config.ntp_server_port = 123U;
     stored_config = current_config;
     save_calls = 0U;
-    save_result = APP_NVRAM_SAVE_COMPLETE;
-    storage_busy = false;
+    save_result = NVRAM_OK;
+    memset(&system_view, 0, sizeof(system_view));
     modem_config_get_Stub(get_config);
-    app_nvram_get_modem_config_rw_Stub(get_writable_config);
-    app_nvram_is_busy_Stub(is_busy);
-    app_nvram_save_Stub(save);
     shell_init("test", "testpass", capture);
     config_shell_register_real();
     command("su testpass");
@@ -320,26 +311,22 @@ void test_text_settings_reject_truncation_and_at_injection_and_allow_clear(void)
     TEST_ASSERT_EQUAL_STRING("", stored_config.ntp_server);
 }
 
-void test_failed_save_rolls_back_and_busy_storage_does_not_modify_ram(void)
+void test_failed_save_keeps_previous_configuration(void)
 {
-    save_result = APP_NVRAM_SAVE_FAILED;
+    save_result = NVRAM_ERR_WRITE;
+    command("config set serial 123");
+    TEST_ASSERT_EQUAL_UINT32(99999999U, current_config.serial_number);
+    TEST_ASSERT_EQUAL_UINT32(1U, save_calls);
+    TEST_ASSERT_NOT_NULL(strstr(output, "Save failed"));
+    TEST_ASSERT_NULL(strstr(output, "Saved."));
+}
+
+void test_uncertain_save_is_reported_as_failure(void)
+{
+    save_result = NVRAM_ERR_UNCERTAIN;
     command("config set serial 123");
     TEST_ASSERT_EQUAL_UINT32(99999999U, current_config.serial_number);
     TEST_ASSERT_NOT_NULL(strstr(output, "Save failed"));
-    TEST_ASSERT_NULL(strstr(output, "Saved."));
-    storage_busy = true;
-    command("config set apn internet");
-    TEST_ASSERT_EQUAL_UINT32(1U, save_calls);
-    TEST_ASSERT_EQUAL_STRING("", current_config.apn.apn);
-}
-
-void test_verified_primary_copy_is_success_with_backup_warning(void)
-{
-    save_result = APP_NVRAM_SAVE_PRIMARY_ONLY;
-    command("config set serial 123");
-    TEST_ASSERT_EQUAL_UINT32(123U, stored_config.serial_number);
-    TEST_ASSERT_EQUAL_UINT32(123U, current_config.serial_number);
-    TEST_ASSERT_NOT_NULL(strstr(output, "Backup copy incomplete"));
 }
 
 void test_non_admin_cannot_write_settings_or_start_secret_input(void)
@@ -514,7 +501,7 @@ void test_maximum_ntp_hostname_fits_shell_and_overlong_command_is_rejected(void)
 void test_password_save_failure_preserves_old_value_and_logout_revokes_pending_write(void)
 {
     strcpy(current_config.apn.user_pass, "original");
-    save_result = APP_NVRAM_SAVE_FAILED;
+    save_result = NVRAM_ERR_WRITE;
     command("config set apn-password");
     command("new-secret");
     TEST_ASSERT_EQUAL_STRING("original", current_config.apn.user_pass);

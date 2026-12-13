@@ -22,7 +22,6 @@
 #include "elog.h"
 #include "relay.h"
 #include "rtc.h"
-#include "app_nvram.h"
 #include "runtime_stats.h"
 #include "uart.h"
 #include "gpio_defs.h"
@@ -50,7 +49,7 @@ static void modbus_check_tx_timeout(void);
  */
 
 /* Modbus slave instance for the UART4 bus. Kept private so the ISR stays trivial. */
-static modbus_slave_t s_modbus;
+static modbus_slave_t modbus_slave;
 /* All FC03 callbacks run synchronously in cooperative process context.
  * Keep one age-check time for both words and all RF fields in a response.
  */
@@ -130,12 +129,12 @@ static uint8_t active_stop_bits = 1U;  /* 8N1 boot default */
  * landing in the UART FIFO during a section are delivered afterwards.
  */
 #if !RF_SCP_OVER_MODBUS_PORT
-static bool s_uart4_irq_was_enabled;
+static bool was_uart4_irq_enabled;
 
 static void modbus_rx_critical_enter(void)
 {
-    s_uart4_irq_was_enabled = (0U != NVIC_GetEnableIRQ(UART4_IRQn));
-    if (s_uart4_irq_was_enabled)
+    was_uart4_irq_enabled = (0U != NVIC_GetEnableIRQ(UART4_IRQn));
+    if (was_uart4_irq_enabled)
     {
         NVIC_DisableIRQ(UART4_IRQn);
     }
@@ -143,7 +142,7 @@ static void modbus_rx_critical_enter(void)
 
 static void modbus_rx_critical_exit(void)
 {
-    if (s_uart4_irq_was_enabled)
+    if (was_uart4_irq_enabled)
     {
         NVIC_EnableIRQ(UART4_IRQn);
     }
@@ -154,10 +153,10 @@ static void modbus_rx_critical_exit(void)
 static void modbus_apply_frame_silence(void)
 {
 #if !RF_SCP_OVER_MODBUS_PORT
-    libmodbusrtu_modbus_set_frame_silence_from_baud(&s_modbus, active_baud);
+    libmodbusrtu_modbus_set_frame_silence_from_baud(&modbus_slave, active_baud);
 #else
     /* HIL bench build: UART4 carries SCP at 230400 baud. */
-    libmodbusrtu_modbus_set_frame_silence_from_baud(&s_modbus, 230400U);
+    libmodbusrtu_modbus_set_frame_silence_from_baud(&modbus_slave, 230400U);
 #endif
 }
 
@@ -184,11 +183,11 @@ extern UART_HandleTypeDef huart4;
  * bytes must be copied somewhere that outlives the call for the background DMA
  * transfer to read from.
  */
-static uint8_t s_modbus_tx_dma_buf[MODBUS_BUFFER_SIZE];
+static uint8_t modbus_tx_dma_buf[MODBUS_BUFFER_SIZE];
 
 /* Set while a DMA response is in flight on the RS-485 bus. Cleared from the
  * UART4 transmission-complete callback once the last byte has been shifted out. */
-static volatile bool s_modbus_tx_busy = false;
+static volatile bool is_modbus_tx_busy = false;
 /* Main-context TX deadline inputs; the ISR only releases busy. */
 static uint32_t tx_started_ms;
 static uint16_t tx_frame_len;
@@ -197,22 +196,22 @@ static uint16_t tx_frame_len;
 static void uart_write(const uint8_t *data, uint16_t len)
 {
 #if (MODBUS_TX_USE_DMA != 0)
-    if ((data == NULL) || (len == 0U) || (len > sizeof(s_modbus_tx_dma_buf))) {
+    if ((data == NULL) || (len == 0U) || (len > sizeof(modbus_tx_dma_buf))) {
         return;
     }
 
     /* Modbus is strictly request/response, so a previous response has always
-     * left the bus before the next request is parsed: s_modbus_tx_busy is a
+     * left the bus before the next request is parsed: is_modbus_tx_busy is a
      * pure safety guard. If a transfer is somehow still in flight, drop this
      * response rather than block the cooperative scheduler. */
-    if (s_modbus_tx_busy) {
+    if (is_modbus_tx_busy) {
         runtime_stats_add(RUNTIME_MODBUS_TX_ERRORS, 1U);
         CSLOG_ERR("Modbus TX busy, dropping response\r\n");
         return;
     }
 
-    (void)memcpy(s_modbus_tx_dma_buf, data, len);
-    s_modbus_tx_busy = true;
+    (void)memcpy(modbus_tx_dma_buf, data, len);
+    is_modbus_tx_busy = true;
     tx_started_ms = HAL_GetTick();
     tx_frame_len = len;
 
@@ -227,11 +226,11 @@ static void uart_write(const uint8_t *data, uint16_t len)
      * fire the completion interrupt prematurely. */
     LL_USART_ClearFlag_TC(UART4);
 
-    if (HAL_UART_Transmit_DMA(&huart4, s_modbus_tx_dma_buf, len) != HAL_OK) {
+    if (HAL_UART_Transmit_DMA(&huart4, modbus_tx_dma_buf, len) != HAL_OK) {
         runtime_stats_add(RUNTIME_MODBUS_TX_ERRORS, 1U);
         /* Failed to start: release the bus and clear the busy flag. */
         gpio_set_pin(MODBUS_OE_BSP_GPIO, MODBUS_OE_BSP_PIN, GPIO_LOW);
-        s_modbus_tx_busy = false;
+        is_modbus_tx_busy = false;
     }
 #if 0
     // Debug print
@@ -259,7 +258,7 @@ void modbus_process_tx_complete_callback(void)
     /* The last byte has been fully shifted out: release the RS-485 bus so other
      * nodes (and our own receiver) can drive it, then allow the next response. */
     gpio_set_pin(MODBUS_OE_BSP_GPIO, MODBUS_OE_BSP_PIN, GPIO_LOW);
-    s_modbus_tx_busy = false;
+    is_modbus_tx_busy = false;
 #endif /* MODBUS_TX_USE_DMA */
 }
 
@@ -278,13 +277,13 @@ void modbus_process_tx_complete_callback(void)
 /* cppcheck-suppress constParameterPointer */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
-    if ((huart == &huart4) && s_modbus_tx_busy &&
+    if ((huart == &huart4) && is_modbus_tx_busy &&
         (0U != (huart->ErrorCode & HAL_UART_ERROR_DMA)))
     {
         (void)atomic_fetch_add_explicit(&tx_error_count, 1U,
                                         memory_order_relaxed);
         gpio_set_pin(MODBUS_OE_BSP_GPIO, MODBUS_OE_BSP_PIN, GPIO_LOW);
-        s_modbus_tx_busy = false;
+        is_modbus_tx_busy = false;
         /* Hata logu process baglaminda yazilir; process'i uyandir. */
         modbus_process_poll();
     }
@@ -350,10 +349,10 @@ static uint16_t aku_uyarisi_value(void)
 /**
  * @brief Read-register callback for FC03 (Read Holding Registers).
  * @param[in]  reg_addr Resolved logical register reference.
- * @param[out] p_value  Destination for the register value.
+ * @param[out] value  Destination for the register value.
  * @return MODBUS_REG_OK if mapped, MODBUS_REG_ERR_ADDRESS otherwise.
  */
-static modbus_reg_status_t fc03_read_callback(uint16_t reg_addr, uint16_t *p_value)
+static modbus_reg_status_t fc03_read_callback(uint16_t reg_addr, uint16_t *value)
 {
     /* Feeder blocks (fixed map, modbus_map.h): every address inside the four
      * feeder blocks answers OK; undefined feeders and reserved gaps read back
@@ -361,7 +360,7 @@ static modbus_reg_status_t fc03_read_callback(uint16_t reg_addr, uint16_t *p_val
     if ((reg_addr >= MODBUS_MAP_LINE_ADDR_FIRST) &&
         (reg_addr <= MODBUS_MAP_LINE_ADDR_LAST))
     {
-        (void)modbus_line_data_read(reg_addr, rf_sample_ms, p_value);
+        (void)modbus_line_data_read(reg_addr, rf_sample_ms, value);
         return MODBUS_REG_OK;
     }
 
@@ -371,46 +370,46 @@ static modbus_reg_status_t fc03_read_callback(uint16_t reg_addr, uint16_t *p_val
     {
         const relay_channel_t channel =
             (MODBUS_MAP_CTRL_RELAY1 == reg_addr) ? RELAY_CH_1 : RELAY_CH_2;
-        *p_value = relay_is_on(channel) ? 1U : 0U;
+        *value = relay_is_on(channel) ? 1U : 0U;
         return MODBUS_REG_OK;
     }
 
     if (reg_addr == MODBUS_MAP_CTRL_AKU_UYARISI) {
-        *p_value = aku_uyarisi_value();
+        *value = aku_uyarisi_value();
         return MODBUS_REG_OK;
     }
 
     if (reg_addr == MODBUS_MAP_CTRL_MODEM_RESET) {
         /* Write-only command register: reads back as 0. */
-        *p_value = 0U;
+        *value = 0U;
         return MODBUS_REG_OK;
     }
 
     /* System statistics block (base 49000): uptime, RTC, reset reason,
      * supply voltages... Read-only, contiguous and bulk-readable in a single
      * FC03 window. */
-    if (modbus_system_stats_read(reg_addr, p_value)) {
+    if (modbus_system_stats_read(reg_addr, value)) {
         return MODBUS_REG_OK;
     }
 
     /* PowerBoard telemetry block (base 49200): battery/PV/DC voltages,
      * charge & bus currents, temperatures, SoC/SoH and alarms. Read-only,
      * contiguous and bulk-readable in a single FC03 window. */
-    if (modbus_power_stats_read(reg_addr, p_value)) {
+    if (modbus_power_stats_read(reg_addr, value)) {
         return MODBUS_REG_OK;
     }
 
     /* BMS telemetry block (base 49300): pack voltage/current, SoC/SoH,
      * per-cell voltages, temperatures, work state, MOS and fault bitfields.
      * Read-only, contiguous and bulk-readable in a single FC03 window. */
-    if (modbus_bms_stats_read(reg_addr, p_value)) {
+    if (modbus_bms_stats_read(reg_addr, value)) {
         return MODBUS_REG_OK;
     }
 
     /* GSM-status block (base 49400): GSM modem state/signal/RAT and the
      * last Modbus exception code/time. Read-only, contiguous and
      * bulk-readable in a single FC03 window. */
-    if (modbus_gsm_stats_read(reg_addr, p_value)) {
+    if (modbus_gsm_stats_read(reg_addr, value)) {
         return MODBUS_REG_OK;
     }
 
@@ -468,13 +467,13 @@ static bool modbus_abort_tx(void)
 {
     gpio_set_pin(MODBUS_OE_BSP_GPIO, MODBUS_OE_BSP_PIN, GPIO_LOW);
     const bool stopped = uart_abort_tx(UART_4);
-    s_modbus_tx_busy = false;
+    is_modbus_tx_busy = false;
     return stopped;
 }
 
 static void modbus_check_tx_timeout(void)
 {
-    if (s_modbus_tx_busy)
+    if (is_modbus_tx_busy)
     {
         /* One start bit, eight data bits and the configured stop bits.
          * Allow the core's conservative frame-silence interval after the
@@ -488,7 +487,7 @@ static void modbus_check_tx_timeout(void)
         {
             timeout_ms++;
         }
-        timeout_ms += s_modbus.frame_silence_ms;
+        timeout_ms += modbus_slave.frame_silence_ms;
         if ((HAL_GetTick() - tx_started_ms) >= timeout_ms)
         {
             runtime_stats_add(RUNTIME_MODBUS_TX_ERRORS, 1U);
@@ -516,7 +515,7 @@ static bool modbus_uart_apply_config(void)
      * a stale web save of the Modbus config must not reprogram it. */
     return true;
 #else
-    const modbus_configs_t *cfg = app_nvram_get_modbus_config();
+    const modbus_configs_t *cfg = modbus_config_get();
 
     /* Validate FIRST: invalid values leave UART/RAM/active untouched. */
     if ((cfg->baud_rate == 0U) ||
@@ -528,7 +527,7 @@ static bool modbus_uart_apply_config(void)
     if ((cfg->baud_rate == active_baud) &&
         (cfg->stop_bits == active_stop_bits)
 #if (MODBUS_TX_USE_DMA != 0)
-        && (s_modbus_tx_busy ||
+        && (is_modbus_tx_busy ||
             ((HAL_UART_STATE_READY == huart4.gState) &&
              (NULL != huart4.hdmatx) &&
              (HAL_DMA_STATE_READY == huart4.hdmatx->State)))
@@ -545,7 +544,7 @@ static bool modbus_uart_apply_config(void)
         return false;
     }
 #endif
-    libmodbusrtu_modbus_reset_rx(&s_modbus);
+    libmodbusrtu_modbus_reset_rx(&modbus_slave);
 
     if (!uart_set_line_config(UART_4, cfg->baud_rate, cfg->stop_bits))
     {
@@ -568,18 +567,18 @@ PROCESS_THREAD(modbus_process, ev, data)
 
 	PROCESS_BEGIN();
 
-	uint8_t id = app_nvram_get_modbus_device_addr();
-	libmodbusrtu_slave_init(&s_modbus, id, millis, uart_write);
+    uint8_t id = modbus_config_get_device_addr();
+	libmodbusrtu_slave_init(&modbus_slave, id, millis, uart_write);
 #if !RF_SCP_OVER_MODBUS_PORT
-	libmodbusrtu_register_critical_section(&s_modbus,
+	libmodbusrtu_register_critical_section(&modbus_slave,
 	                                       modbus_rx_critical_enter,
 	                                       modbus_rx_critical_exit);
 #endif
 	modbus_apply_frame_silence();
 
 	// Register per-register read/write callbacks
-	libmodbusrtu_register_read_callback(&s_modbus, fc03_read_callback);
-	libmodbusrtu_register_write_callback(&s_modbus, fc06_write_callback);
+	libmodbusrtu_register_read_callback(&modbus_slave, fc03_read_callback);
+	libmodbusrtu_register_write_callback(&modbus_slave, fc06_write_callback);
 
 	// Enable the UART4 RX interrupt so received bytes reach the slave core
 	uart_set_rx_interrupt(UART_4, UART_RX_INT_ENABLE);
@@ -601,13 +600,13 @@ PROCESS_THREAD(modbus_process, ev, data)
 		    ((ev == PROCESS_EVENT_TIMER) && (data == &rx_timer)))
 		{
 			// Try to frame and process the buffered bytes.
-			modbus_poll_result_t result = modbus_poll(&s_modbus);
+			modbus_poll_result_t result = modbus_poll(&modbus_slave);
 
 			if (result == MODBUS_POLL_HANDLED)
 			{
 				// Mirror the last Modbus exception so the web UI can report it.
 				uint8_t exc =
-				    libmodbusrtu_modbus_get_last_exception(&s_modbus);
+				    libmodbusrtu_modbus_get_last_exception(&modbus_slave);
 
 				/* Yalniz cihazin gonderdigi istisnalar kaydedilir. CRC
 				 * isareti (0xF0) yanit gonderilmeyen, baska slave'lere ait
@@ -649,14 +648,14 @@ PROCESS_THREAD(modbus_process, ev, data)
              * including when the master sends no further requests. */
             if ((MODBUS_POLL_RECEIVING == result)
 #if (MODBUS_TX_USE_DMA != 0)
-                || s_modbus_tx_busy
+                || is_modbus_tx_busy
 #endif
                )
             {
                 clock_time_t poll_ticks = MODBUS_RX_GAP_TICKS;
                 /* RX beklerken aktif baud hizinin cerceve araligini kullan. */
-                if ((result == MODBUS_POLL_RECEIVING) && (s_modbus.frame_silence_ms < poll_ticks)) {
-                    poll_ticks = s_modbus.frame_silence_ms;
+                if ((result == MODBUS_POLL_RECEIVING) && (modbus_slave.frame_silence_ms < poll_ticks)) {
+                    poll_ticks = modbus_slave.frame_silence_ms;
                 }
                 etimer_set(&rx_timer, poll_ticks);
             }
@@ -698,15 +697,15 @@ int modbus_process_notify_config_changed(void)
 	 * de aninda uygula (API 1..247 disini reddeder, web tarafi zaten
 	 * dogruluyor). Yoksa kullanici "kaydedildi" alir ama cihaz eski
 	 * adresten yanitlamaya devam ederdi. */
-	uint8_t id = app_nvram_get_modbus_device_addr();
-	libmodbusrtu_modbus_set_slave_id(&s_modbus, id);
+    uint8_t id = modbus_config_get_device_addr();
+	libmodbusrtu_modbus_set_slave_id(&modbus_slave, id);
 	CSLOG_WARN("MODBUS: cihaz adresi %u olarak uygulandi\r\n", (unsigned)id);
 	return 0;
 }
 
 void modbus_process_isr_rx_byte(uint8_t byte)
 {
-	libmodbusrtu_modbus_rx_byte(&s_modbus, byte);
+	libmodbusrtu_modbus_rx_byte(&modbus_slave, byte);
 #if (MODBUS_USE_HW_RTO == 0)
 	/* Software mode: wake the loop so it can frame and parse the bytes. */
 	process_poll(&modbus_process);
@@ -717,13 +716,13 @@ void modbus_process_isr_rx_error(void)
 {
 	rx_error_count++;
 	/* UART4 line error (PE/FE/NE/ORE): invalidate the frame in flight. */
-	libmodbusrtu_modbus_rx_error(&s_modbus);
+	libmodbusrtu_modbus_rx_error(&modbus_slave);
 }
 
 #if (MODBUS_USE_HW_RTO == 1)
 void modbus_process_isr_rx_timeout(void)
 {
-	libmodbusrtu_modbus_rx_timeout(&s_modbus);
+	libmodbusrtu_modbus_rx_timeout(&modbus_slave);
 	process_poll(&modbus_process);
 }
 #endif

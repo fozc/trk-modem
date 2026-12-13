@@ -15,6 +15,7 @@ TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("cp56time2a.c")
 TEST_SOURCE_FILE("modbus_map_json.c")
 TEST_SOURCE_FILE("utils.c")
+TEST_SOURCE_FILE("settings_fake.c")
 
 static FILE *json_output;
 static char canvas[8194];
@@ -48,11 +49,7 @@ const iec104_config_t *iec104_config_get(void)
 {
     return &iec;
 }
-const iec104_local_io_config_t *app_nvram_get_ioa_io(void);
-const iec104_local_io_config_t *app_nvram_get_ioa_io(void)
-{
-    return &ioa_io;
-}
+
 const modbus_configs_t *modbus_config_get(void)
 {
     return &modbus;
@@ -69,6 +66,10 @@ uint32_t modbus_config_get_last_error_time(void)
 {
     return 42U;
 }
+uint8_t modbus_config_get_last_error_code(void)
+{
+    return 0U;
+}
 uint32_t rtc_get_epoch(void)
 {
     return 123456U;
@@ -81,10 +82,6 @@ bsp_rtc_t bsp_get_datetime(void)
 {
     bsp_rtc_t date = {0};
     return date;
-}
-bool app_nvram_retain_output_states(void)
-{
-    return true;
 }
 void http_send_json(const char *text, int length)
 {
@@ -266,6 +263,10 @@ void test_http_json_outputs_and_invalid_requests_use_current_handlers(void)
 
 void setUp(void)
 {
+    /* Bloklar settings_fake.c'dedir; JSON yollari yalniz okur. */
+    settings_fake_reset();
+    settings_fake_iec104()->local_io = ioa_io;
+    settings_fake_system()->retain_output_states = 1U;
     const char *path = getenv("HTTP_JSON_OUTPUT");
     if (path != NULL)
     {

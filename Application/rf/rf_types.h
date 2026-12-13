@@ -161,9 +161,9 @@ typedef struct
 } rf_feeder_t;
 
 /* Istemeyerek yerlesim degisikligini derleme hatasi yap: bu deger
- * degisirse NVRAM_SCHEMA_VERSION ile birlikte artirilmalidir. */
+ * degisirse settings.c SETTINGS_RF_VERSION ile birlikte artirilmalidir. */
 _Static_assert(sizeof(rf_feeder_t) == (96U + 24U + 1U),
-               "rf_feeder_t layout changed - bump NVRAM_SCHEMA_VERSION");
+               "rf_feeder_t layout changed - bump SETTINGS_RF_VERSION");
 
 
 

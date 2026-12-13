@@ -158,13 +158,12 @@ tutulmalıdır.
 
 ### Persistent-data layout
 
-- Kalıcı veri alanları, biçimleri ve sürümleme sözleşmesi:
-  `Application/types.h` (`NVRAM_SCHEMA_VERSION`), `doc/nvram.md`.
-- Uyumluluk, migration ve bütünlük denetimi kuralları: alanlar yalnız
-  sona (`crc` öncesine) eklenir; `sizeof`/`offsetof` assert'leri
-  güncellenir; sahada cihaz varsa migration ve host testi yazılır.
-  İmaj başlığı (magic/version/length/sequence) kendini tanımlar; çift
-  kopya `sequence` ile seçilir; bu iki özellik korunmalıdır.
+- Kalıcı veri alanları ve blok sürümleri: `Application/settings.h`,
+  `Application/settings.c` (`SETTINGS_*_VERSION`). Kütüphane sözleşmesi:
+  `Application/libnvram/README.md`. Flash bölgeleri:
+  `Application/libs/spi_flash_organization.h`.
+- Uyumluluk, migration, belirsiz yazım ve günlük kuralları:
+  `engineering-guidelines/architecture.md` A06. Bu kurallar bağlayıcıdır.
 - Güç kesintisi davranışı ve Flash dayanımı sınırları: `architecture.md` A06.
 
 ## Project decisions
@@ -209,9 +208,8 @@ A08-A11 bölümlerindedir. İlgili davranış değiştirilmeden önce okunmalıd
   vermez.
 - Çalışma sayaçları onaylı iki sektörlü SPI Flash log'u ve 15 dakikalık
   checkpoint kullanır (kullanıcı kararı 2026-10-24). Sahada cihaz yoktur;
-  eski NVRAM sayaç alanları ve migration kodu kaldırılmıştır. Şema açık
-  kullanıcı kararıyla 1'de kalır; uzunluk kontrolü eski düzenleri
-  varsayılanlara yönlendirir. Boş istatistik log'u sıfırdan başlar.
+  eski NVRAM sayaç alanları ve migration kodu kaldırılmıştır. Boş
+  istatistik log'u sıfırdan başlar.
   `spi_flash_log` yeniden kullanılmalı ve Flash dayanımı hesaba katılmalıdır.
 - BSP erişilebilirlik amaçlı rastgele sayı fallback'i ile güvenli rastgele
   sayı API'leri ayrı tutulmalıdır. HAL başlatma main/CubeMX'e aittir;
@@ -224,6 +222,10 @@ A08-A11 bölümlerindedir. İlgili davranış değiştirilmeden önce okunmalıd
   `rf disc|reset|epoch|cfg-apply|cfg-abort`, `pwrboard cfg-set|battery-replaced`
   ve `rf-bridge on`. Okuma ve durum komutları kullanıcı düzeyinde kalır.
   `su` deneme sınırı ve oturum zaman aşımı hâlâ açıktır (A02).
+- Ayarlar dört bağımsız `libnvram` bloğunda (SYSTEM, IEC104, RF, AUTH),
+  sık değişen durumlar `spi_flash_log` günlüklerinde tutulur (kullanıcı
+  kararı 2026-12). Eski tek parça NVRAM görüntüsü ve geriye uyumluluk
+  kodu kaldırılmıştır; ilk açılış varsayılanlarla başlar.
 - Geliştirme anahtarları bilinçli olarak şimdilik izlenmektedir;
   `keys/README.md` izlenmelidir. Anahtarlar otomatik olarak kaldırılmamalı,
   değiştirilmemeli, arşivlenmemeli ve Git geçmişi yeniden yazılmamalıdır.

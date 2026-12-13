@@ -13,16 +13,18 @@
 #include "shell.h"
 #include <string.h>
 #include "bsp.h"
-#include "app_nvram.h"
+#include "settings.h"
 
 bool console_logger_is_enabled_flag = false;
 
 void console_logger_set_enabled(bool enabled, bool persist)
 {
 	console_logger_is_enabled_flag = enabled;
-	if(persist){
-		app_nvram_set_cslog_enabled(console_logger_is_enabled_flag);
-		app_nvram_sync(false);
+    if (persist)
+    {
+        settings_system_t candidate = *settings_get_system();
+        candidate.log.is_console_enabled = enabled ? 1U : 0U;
+        (void)settings_save_system(&candidate);
 	}
 }
 
@@ -57,29 +59,31 @@ void console_logger_set_level(log_mod_t module, log_lvl_t level)
 
 	levels[module] = (uint8_t)level;
 
+    settings_system_t candidate = *settings_get_system();
+
 	switch (module)
 	{
 		case LOG_MOD_GSM:
 		case LOG_MOD_HTTP:
-			/* Ayni NVRAM alanini paylasirlar: birlikte guncellenirler. */
+            /* Ayni kalici alani paylasirlar: birlikte guncellenirler. */
 			levels[LOG_MOD_GSM]  = (uint8_t)level;
 			levels[LOG_MOD_HTTP] = (uint8_t)level;
-			app_nvram_set_gsm_log_level((uint8_t)level);
-			break;
+            candidate.log.gsm_level = (uint8_t)level;
+        break;
 
 		case LOG_MOD_RF:
-			app_nvram_set_rf_log_level((uint8_t)level);
-			break;
+            candidate.log.rf_level = (uint8_t)level;
+        break;
 
 		case LOG_MOD_IEC104:
-			app_nvram_set_iec104_log_level((uint8_t)level);
-			break;
+            candidate.log.iec104_level = (uint8_t)level;
+        break;
 
 		default:             /* MISRA 16.4 */
-			break;
+        break;
 	}
 
-	app_nvram_sync(false);
+    (void)settings_save_system(&candidate);
 }
 
 log_lvl_t console_logger_get_level(log_mod_t module)
@@ -259,11 +263,13 @@ static int console_log_shell_handler(int argc, char *argv[])
 
 void console_logger_init(void)
 {
-	console_logger_is_enabled_flag = app_nvram_is_cslog_enabled();
+    const console_log_config_t *log_config = &settings_get_system()->log;
 
-	levels[LOG_MOD_GSM]    = clamped(app_nvram_get_gsm_log_level());
-	levels[LOG_MOD_RF]     = clamped(app_nvram_get_rf_log_level());
-	levels[LOG_MOD_IEC104] = clamped(app_nvram_get_iec104_log_level());
+    console_logger_is_enabled_flag = (log_config->is_console_enabled != 0U);
+
+    levels[LOG_MOD_GSM]    = clamped(log_config->gsm_level);
+    levels[LOG_MOD_RF]     = clamped(log_config->rf_level);
+    levels[LOG_MOD_IEC104] = clamped(log_config->iec104_level);
 	levels[LOG_MOD_HTTP]   = levels[LOG_MOD_GSM];
 
 	shell_register_command(&(shell_cmd_t){.cmd = "cslog",

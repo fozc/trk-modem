@@ -20,7 +20,7 @@
 #include "mock_fault_log.h"
 #include "mock_w25qxx.h"
 #include "mock_spi.h"
-#include "mock_app_nvram.h"
+#include "settings_fake.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"
 #include "mock_breaker.h"
@@ -36,6 +36,7 @@
 #include <string.h>
 
 TEST_SOURCE_FILE("flash_storage.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("contiki_replay_scheduler.c")
 TEST_SOURCE_FILE("spi_flash_log.c")
 TEST_SOURCE_FILE("crc32.c")
@@ -71,8 +72,7 @@ PROCESS_THREAD(iec104_send_permanent_faults, ev, data)
 }
 
 static clock_time_t now;
-static breaker_t breaker_state;
-static iec104_config_t config;
+#define config (settings_fake_iec104()->global)
 static uint32_t gsm_submissions;
 static uint8_t gsm_payload[1024];
 static uint16_t gsm_length;
@@ -86,12 +86,6 @@ uint32_t HAL_GetTick(void);
 uint32_t HAL_GetTick(void)
 {
     return now;
-}
-
-static const power_line_t *get_line(uint32_t index, int call_count)
-{
-    (void)call_count;
-    return (MAX_POWER_LINE_COUNT > index) ? &breaker_state.line[index] : NULL;
 }
 
 static uint32_t submit_gsm(const void *data, uint16_t length, uint32_t socket,
@@ -170,21 +164,18 @@ static void add_records(bool alarm)
 void setUp(void)
 {
     static iec104_local_io_config_t local_io = IEC104_LOCAL_IO_DEFAULTS;
-    app_nvram_get_ioa_io_IgnoreAndReturn(&local_io);
     power_board_get_snapshot_IgnoreAndReturn(false);
     config_apply_pending = false;
     reset_fixture();
     now = 0U;
-    (void)memset(&breaker_state, 0, sizeof(breaker_state));
+    settings_fake_reset();
+    settings_fake_iec104()->local_io = local_io;
     config = (iec104_config_t){.k_max = 12U, .w_max = 8U,
         .t1_max = 45U, .t2_max = 10U, .t3_max = 60U, .common_address = 1U};
-    breaker_state.line[0].iec104.temporary_fault =
+    settings_fake_iec104()->line[0].temporary_fault =
         iec104_make_ioa_3byte(100000U);
-    breaker_state.line[2].iec104.trip_failed[1] =
+    settings_fake_iec104()->line[2].trip_failed[1] =
         iec104_make_ioa_3byte(300001U);
-    app_nvram_get_breaker_rw_IgnoreAndReturn(&breaker_state);
-    app_nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
-    breaker_get_power_line_by_idx_StubWithCallback(get_line);
     breaker_get_active_powerline_count_IgnoreAndReturn(0U);
     gsm_get_tx_state_IgnoreAndReturn(GSM_TX_READY);
     gsm_send_to_socket_StubWithCallback(submit_gsm);
@@ -208,7 +199,7 @@ void tearDown(void)
 
 void test_operator_ack_replays_after_restart_and_waits_for_real_apci_ack(void)
 {
-    breaker_state.line[2].iec104.trip_failed[1] = iec104_make_ioa_3byte(1071U);
+    settings_fake_iec104()->line[2].trip_failed[1] = iec104_make_ioa_3byte(1071U);
     const iec104_alarm_ack_record_t entry = {.feeder = 2U, .phase = 1U,
         .source = IEC104_ALARM_ACK_SOURCE_WEB, .user = IEC104_ALARM_ACK_USER_ADMIN,
         .event = 105U, .boot = 5U, .uptime = 1234U,
@@ -471,7 +462,6 @@ void test_runtime_config_waits_for_close_without_losing_unacknowledged_records(v
     const uint16_t unsent = iec104_event_log_get_unsent_count();
     const uint16_t send_sn_before = iec104_get_send_sn();
     config.t3_max = 120U;
-    app_nvram_get_iec104_config_IgnoreAndReturn(&config);
     gsm_get_socket_state_ExpectAndReturn(IEC104_LISTENER_SOCKET,
         SOCKET_CONNECTED);
     iec104_application_event_handler_StopIgnore();
@@ -498,7 +488,6 @@ void test_runtime_config_without_connected_master_prepares_new_listener(void)
 {
     iec104_reset();
     config.t3_max = 65525U;
-    app_nvram_get_iec104_config_IgnoreAndReturn(&config);
     gsm_get_socket_state_ExpectAndReturn(IEC104_LISTENER_SOCKET,
         SOCKET_LISTENING);
     iec104_application_event_handler_StopIgnore();

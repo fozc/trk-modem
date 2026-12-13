@@ -19,7 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define NOR_MODEL_SIZE    0x10000U
+#define NOR_MODEL_SIZE    0x28000U
 
 /** @brief Kural ihlali sayaclari; dogru surucu hepsini sifirda tutar. */
 typedef struct

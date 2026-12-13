@@ -41,7 +41,7 @@ const uint32_t fault_log_feeder_addresses[MAX_POWER_LINE_COUNT] = {
 };
 
 /* =====================================================================
- * Iki slotlu (A ana / B yedek) depolama cekirdegi - app_nvram.c portudur
+ * Iki slotlu (A ana / B yedek) depolama cekirdegi - eski app_nvram.c portudur
  * (doc/nvram.md sozlesmesi; feeder basina bir A/B slot catali):
  *   - A silinmeden once B, guncel goruntunun DOGRULANMIS kopyasini tasir.
  *   - Basarili save sonunda A ve B ayni goruntudedir.
@@ -52,9 +52,8 @@ const uint32_t fault_log_feeder_addresses[MAX_POWER_LINE_COUNT] = {
  *     goruntusu YOKTUR).
  *   - Sequence yalnizca yeni kayitta, flash'taki son gecerli surumden
  *     hazirlanir; salt onarimda artmaz. Ilk kurulum disinda sifirlanmaz.
- * NOT (senkron sozlesmesi): app_nvram.c'de bu cekirdege davranis degisikligi
- * yapilirsa ayni degisiklik buraya da uygulanmalidir - ortak cekirdek
- * modulu cikarilana kadar iki dosya elle es tutulur.
+ * NOT: app_nvram.c kaldirildi; bu cekirdegin artik tek kopyasi buradadir.
+ * Ayarlar libnvram kullanir; fault log'un ona tasinmasi ayri bir istir.
  * ===================================================================== */
 
 #define FAULT_LOG_MAGIC          0x54524B46U   /* "TRKF" */
@@ -79,7 +78,7 @@ typedef struct
 	crc32_t crc;
 }fault_log_feeder_history_t;
 
-/* Layout kaymasini derleme zamanina cevir (app_nvram_t bekcilerinin esleri). */
+/* Layout kaymasini derleme zamanina cevir. */
 _Static_assert(sizeof(fault_log_feeder_history_t) == 1852U,
                "32-bit fault durations must fit the existing sector");
 _Static_assert(offsetof(fault_log_feeder_history_t, magic) == 0U, "fault_log: magic@0");

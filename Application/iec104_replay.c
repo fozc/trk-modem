@@ -286,7 +286,7 @@ void iec104_report_fault_event(float fault_current, uint32_t fault_duration_ms,
         (void)iec104_replay_send_record(&event, seq);
 	}
 
-	/* Kayit basina bir app_nvram_sync() kabul edilebilir - olaylar seyrek. */
+    /* Kayit basina bir gunluk yazimi; olaylar seyrek. */
 	(void)iec104_event_log_sync();
 }
 

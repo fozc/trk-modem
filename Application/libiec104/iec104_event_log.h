@@ -128,9 +128,9 @@ bool iec104_event_log_read_newest_unsent(iec104_event_record_t *out,
 void iec104_event_log_mark_sent(uint16_t seq);
 
 /**
- * Replay durumunu NVRAM'e yazar. Cagrilmasi gereken yerler: hat kapaliyken
- * kayit eklendiginde ve replay bittiginde/kesildiginde. Kayit basina
- * cagrilmaz - app_nvram_sync() 8 KB'lik bolgeyi yeniden yazar.
+ * Replay durumunu kendi gunlugune dogrulayarak yazar (tek kayit). Kayit
+ * eklenirken add yolu bunu kendisi cagirir; replay bittiginde veya
+ * kesildiginde de cagrilir. Basarida 0, hata veya belirsiz yazimda -1.
  */
 int iec104_event_log_sync(void);
 

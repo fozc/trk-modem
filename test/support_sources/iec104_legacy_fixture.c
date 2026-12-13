@@ -15,6 +15,7 @@
 #include "iec104.h"
 #include "iec104_config.h"
 #include "iec104_platform_fake.h"
+#include "settings_fake.h"
 #include "iec104_util.h"
 
 #include <string.h>
@@ -128,9 +129,7 @@ static bool configure_lines(void)
             line.rf_haberlesme_varyok[phase] = iec104_make_ioa_3byte(base + (3U * GROUP_IOA_STEP));
         }
 
-        if (!iec104_set_line_config(index, &line)) {
-            return false;
-        }
+        settings_fake_iec104()->line[index] = line;
     }
 
     return true;

@@ -514,6 +514,7 @@ if __name__ == "__main__":
                     str(ROOT / "Application/libefw/efw_crc.c"),
                     str(ROOT / "Application/libs/sha256.c"),
                     str(ROOT / "Application/libs/hmac_sha256.c"),
+                    str(ROOT / "Application/libs/spi_flash_log.c"),
                     str(HERE / "fixture.c"), "-o", str(library)], check=True)
     LIB = ctypes.CDLL(str(library))
     for name in ("fixture_reset", "fixture_advance_tick", "fixture_progress"):

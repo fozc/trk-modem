@@ -124,8 +124,9 @@ typedef struct
 /* Partial Parser Functions - Alt bolumleri parse et */
 typedef struct
 {
-    bool retain_outputs;
-    bool has_time;
+    bool     retain_outputs;
+    bool     has_time;
+    uint32_t time;    /* Yalniz RTC ayari icin; kalici ayar degildir. */
 } device_config_options_t;
 
 /* Optional options are published only after the complete document is valid. */
@@ -144,7 +145,7 @@ const modem_config_t *get_device_config(void);
 /* Setters return 0 when the change was persisted to flash, -1 when the
  * NVRAM sync failed (the change stays in RAM and is retried on the next
  * save attempt). */
-int set_device_config(const modem_config_t *config);
+int set_device_config(const modem_config_t *config, bool retain_outputs);
 
 /* IEC104 and Modbus config setters - No getters needed, use config managers
  * directly */

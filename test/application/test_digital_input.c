@@ -21,7 +21,8 @@
 #include "mock_debouncer.h"
 #include "mock_elog.h"
 #include "mock_gpio.h"
-#include "mock_app_nvram.h"
+#include "mock_relay.h"
+#include "mock_settings.h"
 
 #define TEST_RESET_TICKS  ((uint32_t)CLOCK_CONF_SECOND * 3U)
 #define TEST_NVRAM_TICKS  ((uint32_t)CLOCK_CONF_SECOND * 10U)
@@ -37,6 +38,7 @@ static uint32_t defaults_count;
 static uint32_t sync_count;
 static bool sync_force;
 static int sync_result;
+static uint32_t relay_off_count;
 static uint32_t reset_count;
 static clock_time_t fake_now;
 static uint8_t din_change_count;
@@ -89,18 +91,22 @@ static uint8_t read_pin_callback(gpio_port_t port, gpio_pin_t pin,
     return pin_levels[port][pin];
 }
 
-static void set_defaults_callback(int call_count)
+static void relay_off_callback(int call_count)
 {
     (void)call_count;
-    defaults_count++;
+    relay_off_count++;
 }
 
-static int sync_callback(bool force, int call_count)
+/* Fabrika ayari: varsayilanlar ve kalici yazim tek cagridadir. Roleler
+ * ondan once birakilmis olmalidir (F16). */
+static bool factory_reset_callback(int call_count)
 {
     (void)call_count;
-    sync_force = force;
+    TEST_ASSERT_EQUAL_UINT32(1U, relay_off_count);
+    defaults_count++;
     sync_count++;
-    return sync_result;
+    sync_force = true;
+    return sync_result == 0;
 }
 
 static void reset_callback(int call_count)
@@ -139,8 +145,9 @@ void setUp(void)
     gpio_read_pin_StubWithCallback(read_pin_callback);
     debouncer_StubWithCallback(debounce_callback);
     elog_log_din_change_Ignore();
-    app_nvram_set_defaults_StubWithCallback(set_defaults_callback);
-    app_nvram_sync_StubWithCallback(sync_callback);
+    relay_off_count = 0U;
+    relay_all_off_StubWithCallback(relay_off_callback);
+    settings_factory_reset_StubWithCallback(factory_reset_callback);
     bsp_system_reset_StubWithCallback(reset_callback);
 }
 

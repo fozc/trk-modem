@@ -11,7 +11,7 @@
 #include "cp56time2a.h"
 #include "iec104_config.h"
 #include "iec104_util.h"
-#include "app_nvram.h"
+#include "settings.h"
 #include "power_board_scp.h"
 #include "rf.h"
 #include "rtc.h"
@@ -218,12 +218,12 @@ static modem_point_result_t read_live(iec104_modem_t *modem, const modem_live_gr
     size_t field             = index / (MAX_POWER_LINE_COUNT * PHASE_MAX);
     size_t feeder            = (index / PHASE_MAX) % MAX_POWER_LINE_COUNT;
     size_t phase             = index % PHASE_MAX;
-    const power_line_t *line = breaker_get_power_line_by_idx((uint32_t)feeder);
-    if ((line == NULL) || (line->iec104.in_use == 0U) || ((group->fields & (1U << field)) == 0U))
+    const iec104_line_config_t *line = iec104_get_line_config((uint32_t)feeder);
+    if ((line == NULL) || (line->in_use == 0U) || ((group->fields & (1U << field)) == 0U))
     {
         return MODEM_POINT_SKIP;
     }
-    *point = (iec104_point_t){ .ioa = live_ioa(&line->iec104, field, phase) };
+    *point = (iec104_point_t){ .ioa = live_ioa(line, field, phase) };
     if (point->ioa == 0U)
     {
         return MODEM_POINT_SKIP;
@@ -307,12 +307,12 @@ static modem_point_result_t read_fault(uint8_t qoi, size_t index, iec104_point_t
     uint8_t phase            = (uint8_t)((index / (TEMPORARY_FAULT_COUNT * MODEM_FAULT_FIELD_COUNT)) % PHASE_MAX);
     uint8_t record           = (uint8_t)((index / MODEM_FAULT_FIELD_COUNT) % TEMPORARY_FAULT_COUNT);
     uint8_t field            = (uint8_t)(index % MODEM_FAULT_FIELD_COUNT);
-    const power_line_t *line = breaker_get_power_line_by_idx((uint32_t)feeder);
+    const iec104_line_config_t *line = iec104_get_line_config((uint32_t)feeder);
     bool permanent           = qoi == IEC104_QOI_GROUP_4;
     uint32_t base            = line == NULL ? 0U :
-                                              iec104_ioa_3byte_to_uint32(permanent ? line->iec104.permanent_fault :
-                                                                                     line->iec104.temporary_fault);
-    if ((line == NULL) || (line->iec104.in_use == 0U) || (base == 0U))
+                                              iec104_ioa_3byte_to_uint32(permanent ? line->permanent_fault :
+                                                                                     line->temporary_fault);
+    if ((line == NULL) || (line->in_use == 0U) || (base == 0U))
     {
         return MODEM_POINT_SKIP;
     }
@@ -515,7 +515,7 @@ bool iec104_modem_init(iec104_modem_t *modem, const iec104_modem_io_t *io)
 {
     /* Bu getter Flash okumaz: baslangicta yuklenmis NVRAM ayarlarinin RAM goruntusunu verir.
      * Global ayarlar burada kopyalanir; fider IOA'lari read_live/read_fault yolunda cozulur. */
-    const iec104_config_t *config = app_nvram_get_iec104_config();
+    const iec104_config_t *config = iec104_config_get();
     if ((modem == NULL) || (io == NULL) || (config == NULL) || (io->write == NULL) || (io->request_close == NULL) ||
         (io->request_reset == NULL) || (config->periodical_send_interval > INT32_MAX / 1000U))
     {
@@ -667,13 +667,13 @@ static bool replay_points(iec104_modem_t *modem, iec104_point_t points[2], size_
     if (record->kind == IEC104_EVENT_TRIP_FAILURE)
     {
         const iec104_alarm_record_t *alarm = &record->payload.alarm;
-        const power_line_t *line           = breaker_get_power_line_by_idx(alarm->feeder);
-        if ((line == NULL) || (line->iec104.in_use == 0U) || (alarm->phase >= PHASE_MAX))
+        const iec104_line_config_t *line           = iec104_get_line_config(alarm->feeder);
+        if ((line == NULL) || (line->in_use == 0U) || (alarm->phase >= PHASE_MAX))
         {
             return false;
         }
         iec104_time_t time = source_time(&alarm->time);
-        uint32_t ioa       = live_ioa(&line->iec104, MODEM_LIVE_TRIP_FAILED, alarm->phase);
+        uint32_t ioa       = live_ioa(line, MODEM_LIVE_TRIP_FAILED, alarm->phase);
         if (!iec104_point_set_single(&points[0], ioa, alarm->active != 0U, 0U, &time))
         {
             return false;
@@ -687,10 +687,10 @@ static bool replay_points(iec104_modem_t *modem, iec104_point_t points[2], size_
         return false;
     }
     const fault_log_t *fault = &record->payload.fault;
-    const power_line_t *line = breaker_get_power_line_by_idx(fault->info.feeder);
-    if ((line == NULL) || (line->iec104.in_use == 0U) || (fault->info.phase >= PHASE_MAX) ||
-        (iec104_ioa_3byte_to_uint32(fault->info.type != 0U ? line->iec104.permanent_fault :
-                                                             line->iec104.temporary_fault) == 0U))
+    const iec104_line_config_t *line = iec104_get_line_config(fault->info.feeder);
+    if ((line == NULL) || (line->in_use == 0U) || (fault->info.phase >= PHASE_MAX) ||
+        (iec104_ioa_3byte_to_uint32(fault->info.type != 0U ? line->permanent_fault :
+                                                             line->temporary_fault) == 0U))
     {
         return false;
     }

@@ -91,26 +91,64 @@ Headless CI/Docker işi kullanıcı kararıyla ertelidir.
 
 ## A06. Bellek ve kalıcı veri
 
-Mevcut NVRAM ABI korunmalıdır. Kaynaklar:
-[types.h](../Application/types.h), [app_nvram.c](../Application/app_nvram.c).
+Kalıcı veri, harici W25Qxx SPI NOR Flash'ta iki ayrı altyapıyla tutulur.
+Flash erişimi her iki altyapıda da
+[flash_storage.c](../Application/libs/flash_storage.c) üzerinden yapılır;
+bölge adresleri
+[spi_flash_organization.h](../Application/libs/spi_flash_organization.h)
+içindedir.
 
-24.10.2026 kullanıcı kararı: sahada cihaz yoktur; NVRAM_SCHEMA_VERSION
-1U olarak kalır ve migration yapılmaz. `app_nvram_t` boyutu 1976U, crc ofseti
-1972U'dur. Değerler GCC 14.3 / Cortex-M33 derlemesindeki assert'lerle
-doğrulanmıştır. Header magic/version/length/sequence taşır; eski boyuttaki
-görüntüler length kontrolünden geçemediğinde mevcut default yolu kullanılır.
+**Ayar blokları ([libnvram](../Application/libnvram/README.md)).**
+Seyrek değişen ayarlar [settings.c](../Application/settings.c) içindeki dört
+bağımsız blokta tutulur: SYSTEM, IEC104, RF ve AUTH. Her blok kendi kimliği,
+sürümü, CRC32'si ve A/B kopyasıyla kaydedilir. Uygulama blokları yalnız
+`settings.h` içindeki tipli get/save işlevleriyle kullanır.
 
-Mevcut değişiklik kuralı: alanlar crc öncesinde kuyruğa eklenir;
-şema sürümü artırılır; hedef sizeof/offsetof kontrolleri güncellenir.
-Saha uyumluluğu gerektiğinde migration ve host testi zorunludur.
-Saha cihazı olmasa bile eski şemayı reddetme/default davranışı ve
-güç kesintisi sonucu test kapsamına alınmalıdır.
-CRC ve sequence ile iki kopya seçimi korunmalıdır.
+**Durum günlükleri (`spi_flash_log`).** Sık değişen küçük durumlar
+günlüklerde tutulur: röle durumu ve bekleyen fabrika sıfırlaması
+(cihaz durumu günlüğü), IEC104 replay aralığı ve RFWU oturumu.
 
-[AÇIK] Saha cihazı durumu, migration/rollback politikası, RAM/stack/Flash
-bütçesi, pool/kuyruk kapasitesi ve taşma davranışları tamamlanmalıdır.
-Yeni serialization ilkesi mevcut NVRAM ABI'yi sessizce değiştirme izni
-vermez.
+Kurallar:
+
+- Bir bloğun yapısı değişirse yalnız o bloğun sürümü artırılmalıdır.
+  Sürüm uyuşmazlığında kütüphane normal kaydı reddeder ve Flash'taki eski
+  veriyi korur; varsayılana dönüş yalnız açık fabrika ayarıyla yapılmalıdır.
+- Blok yapıları packed değildir. Her blok için `sizeof` ve kritik alanların
+  `offsetof` değeri `_Static_assert` ile denetlenmelidir. Örtük dolgu
+  bırakılmamalıdır; gerekirse açık `reserved` alanı eklenmelidir.
+- Sahada cihaz varsa yapı değişikliği için migration ve host testi
+  yazılmalıdır. 2026-12-13 itibarıyla sahada cihaz yoktur; yeni düzen eski
+  NVRAM görüntüsünü okumaz ve ilk açılışta varsayılanlarla başlar.
+- RAM'deki ayar ancak Flash kaydı doğrulandıktan sonra güncellenmelidir.
+  Değişiklik yerel bir aday kopya üzerinde hazırlanmalıdır.
+- Belirsiz yazım (`NVRAM_ERR_UNCERTAIN`, doğrulanamayan günlük kaydı)
+  başarılı sayılmamalıdır; Flash'ın eski değerde kaldığı da varsayılmamalıdır.
+- Okunamayan veya bozuk AUTH bloğu girişe izin vermemelidir. Boş Flash ile
+  bozuk Flash ayrı sonuçlarla raporlanmalıdır.
+- Sık değişen veri ayar bloğuna değil günlüğe yazılmalıdır. Flash dayanımı
+  yeni bir alan eklenirken hesaplanmalıdır.
+
+- Röle durumu günlüğüne yazım hata dönerse kayıt bir kez geri okunmalıdır.
+  İstenen kayıt okunursa işlem başarılı, önceki kayıt okunursa başarısız
+  sayılmalıdır. Sonuç belirlenemezse komut uygulanmamalı ve röle kayıtları
+  yeniden başlatmaya kadar kilitlenmelidir. Açılışta cihaz durumu okunamazsa
+  ve koruma açılırken SYSTEM kaydı belirsiz kalırsa da aynı kilit
+  uygulanmalıdır.
+
+[AÇIK] RAM/stack/Flash bütçesi, pool/kuyruk kapasitesi ve taşma
+davranışları tamamlanmalıdır. `fault_log.c` hâlâ kendi A/B kayıt
+mantığını taşır; uygun altyapı ayrı bir incelemede belirlenecektir.
+
+[AÇIK] Ürün kararı bekleyen iki kalan risk vardır; ek mekanizma
+eklenmemiştir:
+
+- Röle kaydı Flash'a ulaşmış ama geri okuma da başarısız olmuşsa komut
+  SCADA'ya başarısız bildirilir. Koruma açıksa kayıt yeniden başlatmada
+  uygulanır. Açılışta Flash'ın okunabilmesi bu riski kapatmaz: Flash neyin
+  saklandığını gösterir, SCADA'ya hangi sonucun bildirildiğini göstermez.
+- Kilit sürerken ON ve OFF komutlarının ikisi de reddedilir; röle son kabul
+  edilen durumda kalır ve yeniden başlatmaya kadar uzaktan
+  kumanda edilemez.
 
 ## A07. Zaman, hata ve toparlanma
 

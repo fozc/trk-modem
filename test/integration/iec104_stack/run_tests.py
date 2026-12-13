@@ -31,7 +31,8 @@ SOURCES = [ROOT / "Application/iec104_stack" / name for name in
 SOURCES += [ROOT / "Application/iec104_modem/iec104_modem.c"]
 SOURCES += [ROOT / "Application/libiec104" / name for name in
             ("iec104_config.c", "iec104_util.c")]
-SOURCES += [ROOT / "test/support_sources/iec104_modem_fixture.c"]
+SOURCES += [ROOT / "test/support_sources" / name for name in
+            ("iec104_modem_fixture.c", "settings_fake.c")]
 
 
 def get_compiler():

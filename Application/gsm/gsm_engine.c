@@ -1501,9 +1501,8 @@ bool gsm_cusd_parse_phone_number(const char *msg)
 	if(memcmp(new_number.number, prev_number.number, 10) != 0) /* Sim kart no degismis mi ? */
 	{
 		LOG(_GSM_, "Yeni Sim: %s Eski: %s", new_number.number, prev_number.number);
-		modem_config_set_simcard_phone_number(&new_number);
 		gsm_elog_modem_event_with_arg(ELOG_GSM_EVENT_SIMCARD_CHANGED, &new_number, sizeof(new_number));
-		modem_config_sync();
+        (void)modem_config_save_phone_number(&new_number);
 	}
 
 	return true;
@@ -2530,7 +2529,6 @@ int32_t gsm_CGSN_cb(void)
 				imei[15] = 0;
 				memcpy(gsm_info.imei, imei, 16);
 				gsm_info_set_imei(imei);
-				modem_config_set_imei(imei);
 				LOG(_GSM_, "IMEI: %s", gsm_info_get_imei());
 			}
 		}

@@ -26,9 +26,9 @@ TEST_SOURCE_FILE("json.c")
 #include "rf_config.h"
 #include "rf_discovery.h"
 #include "xprintf.h"
-#include "rf_nvram_fake.h"
+#include "settings_fake.h"
 
-TEST_SOURCE_FILE("rf_nvram_fake.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("rf_scp_codec.c")
 TEST_SOURCE_FILE("rf_scp.c")
 
@@ -88,8 +88,7 @@ static void setup_state(void)
 {
     rf_feeder_t f;
 
-    rf_nvram_fake_reset();
-    rf_store_init();
+    settings_fake_reset();
 
     for (int i = 0; i < MAX_POWER_LINE_COUNT; i++)
     {
@@ -102,7 +101,7 @@ static void setup_state(void)
             (void)memcpy(f.t_eui64, EUI_ASSIGNED_LATER, RF_EUI64_LEN);
         }
 
-        (void)rf_store_set((feeder_id_t)i, &f);
+        (void)settings_fake_set_rf_feeder((feeder_id_t)i, &f);
 
     }
 

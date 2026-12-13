@@ -18,6 +18,7 @@
 #include "iec104_config.h"
 #include "iec104_config.h"
 #include "iec104_platform_fake.h"
+#include "settings_fake.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -25,6 +26,7 @@
 #include <string.h>
 
 TEST_SOURCE_FILE("iec104_platform_fake.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("iec104_config.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("cp56time2a.c")
@@ -447,7 +449,7 @@ static void configure_line(void)
                                  {0x8BU, 0x67U, 0x45U}},
         .temporary_fault = {0U, 0U, 1U}
     };
-    TEST_ASSERT_TRUE(iec104_set_line_config(0U, &line));
+    settings_fake_iec104()->line[0U] = line;
 }
 
 static void initialize_stack(void)
@@ -753,7 +755,7 @@ void test_golden_battery_warning_full_spontaneous_frame(void)
         0x00U, 0x00U, 0x01U, 0x01U, 0x03U, 0x5AU, 0x34U, 0x12U,
         0x10U, 0x27U, 0x00U, 0x81U};
     iec104_init(&io, &config);
-    iec104_config_set_ioa_aku_uyarisi(iec104_make_ioa_3byte(10000U));
+    settings_fake_iec104()->global.ioa_aku_uyarisi = iec104_make_ioa_3byte(10000U);
     captured_count = 0U;
     feed_frame(start_act, sizeof(start_act));
     TEST_ASSERT_EQUAL_UINT32(3U, captured_count);

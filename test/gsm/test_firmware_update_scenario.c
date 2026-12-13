@@ -14,8 +14,11 @@
 #include "hmac_sha256.h"
 #include "efw_crc.h"
 #include "rfwu_product_key.h"
+#include "spi_flash_log.h"
+#include "spi_flash_organization.h"
+#include "flash_storage.h"
 #include "mock_w25qxx.h"
-#include "mock_app_nvram.h"
+#include "mock_spi.h"
 #include "mock_boot.h"
 #include "mock_app_ipc.h"
 #include "mock_reboot.h"
@@ -28,12 +31,28 @@
 
 TEST_SOURCE_FILE("json.c")
 TEST_SOURCE_FILE("sha256.c")
+TEST_SOURCE_FILE("flash_storage.c")
+TEST_SOURCE_FILE("spi_flash_log.c")
+TEST_SOURCE_FILE("crc32.c")
+
+/* raw_tcp_fw_update.c icindeki rfwu_session_t ile ayni duzen (24 bayt). */
+typedef struct
+{
+    uint32_t magic;
+    uint32_t file_hash;
+    uint32_t total_size;
+    uint32_t received_bytes;
+    uint32_t fw_crc;
+    uint32_t fw_size;
+} test_session_t;
 
 static uint8_t image[12288];
 static uint8_t response[64];
 static char json_response[1024];
 static char tx[2048];
-static rfwu_nvram_t record;
+static uint8_t session_flash[RFWU_LOG_SIZE];
+static fw_info_t installed_fw;
+static bool is_install_approved;
 static uint32_t write_failures;
 static uint32_t write_count;
 static bool persist_failure;
@@ -62,21 +81,91 @@ static int write_flash(uint32_t address, const void *data, uint32_t length, int 
     return W25QXX_RES_OK;
 }
 
-static const rfwu_nvram_t *get_record(int call_count)
+/* RFWU oturum gunlugu bolgesinin NOR modeli; persist_failure programlama
+ * ve silme hatasidir. */
+static uint8_t *session_bytes(uint32_t address, uint32_t length)
 {
-    (void)call_count;
-    return &record;
+    TEST_ASSERT_TRUE(address >= RFWU_LOG_ADDR);
+    TEST_ASSERT_TRUE((address - RFWU_LOG_ADDR) + length <= sizeof(session_flash));
+    return &session_flash[address - RFWU_LOG_ADDR];
 }
 
-static bool save_record(const rfwu_nvram_t *value, int call_count)
+static void read_session_flash(uint32_t address, void *data, uint32_t length, int call_count)
+{
+    (void)call_count;
+    memcpy(data, session_bytes(address, length), length);
+}
+
+static int program_session_flash(uint32_t address, const void *data, uint32_t length, int call_count)
+{
+    (void)call_count;
+    uint8_t *target = session_bytes(address, length);
+    const uint8_t *bytes = data;
+    if (persist_failure)
+    {
+        return W25QXX_RES_ERROR;
+    }
+    for (uint32_t index = 0U; index < length; index++)
+    {
+        target[index] &= bytes[index];
+    }
+    return W25QXX_RES_OK;
+}
+
+static int erase_session_flash(uint32_t address, int call_count)
 {
     (void)call_count;
     if (persist_failure)
     {
-        return false;
+        return W25QXX_RES_ERROR;
     }
-    record = *value;
-    return true;
+    memset(session_bytes(address, 4096U), 0xFF, 4096U);
+    return W25QXX_RES_OK;
+}
+
+/* Gunlukteki en yeni oturum kaydi; kayit yoksa sifir. */
+static test_session_t stored_session(void)
+{
+    const log_config_t config = {
+        .base_addr    = RFWU_LOG_ADDR,
+        .sector_count = RFWU_LOG_SIZE / 4096U,
+        .payload_size = sizeof(test_session_t),
+        .ops          = *flash_storage_get_log_ops(),
+    };
+    log_ctx_t ctx;
+    test_session_t session = {0};
+    bool is_found = false;
+    TEST_ASSERT_EQUAL(LOG_OK, log_init(&ctx, &config));
+    TEST_ASSERT_EQUAL(LOG_OK, log_read_newest(&ctx, &session, sizeof(session), &is_found));
+    return session;
+}
+
+/* Sonraki acilis icin gunluge dogrudan oturum kaydi yazar. */
+static void store_session(test_session_t session)
+{
+    const log_config_t config = {
+        .base_addr    = RFWU_LOG_ADDR,
+        .sector_count = RFWU_LOG_SIZE / 4096U,
+        .payload_size = sizeof(test_session_t),
+        .ops          = *flash_storage_get_log_ops(),
+    };
+    log_ctx_t ctx;
+    TEST_ASSERT_EQUAL(LOG_OK, log_init(&ctx, &config));
+    TEST_ASSERT_EQUAL(LOG_OK, log_write_verified(&ctx, &session));
+}
+
+static bool read_install_approval(int call_count)
+{
+    (void)call_count;
+    return is_install_approved;
+}
+
+static int read_image_id(uint32_t *crc, uint32_t *size, int call_count)
+{
+    (void)call_count;
+    *crc = 0x12345678U;
+    *size = 1023U;
+    return 0;
 }
 
 static bool random_word(uint32_t *word, int call_count)
@@ -155,7 +244,8 @@ static void send_data(uint32_t offset, uint8_t value, uint16_t length)
 void setUp(void)
 {
     memset(image, 0xFF, sizeof(image));
-    memset(&record, 0, sizeof(record));
+    memset(session_flash, 0xFF, sizeof(session_flash));
+    memset(&installed_fw, 0, sizeof(installed_fw));
     write_failures = 0U;
     write_count = 0U;
     persist_failure = false;
@@ -163,8 +253,14 @@ void setUp(void)
     periodic_reset_defer_for_update_StubWithCallback(defer_reset);
     boot_get_download_address_IgnoreAndReturn(FIRMWARE_A_ADDRESS);
     w25qxx_write_buff_StubWithCallback(write_flash);
-    app_nvram_get_rfwu_StubWithCallback(get_record);
-    app_nvram_set_rfwu_StubWithCallback(save_record);
+    w25qxx_read_buff_StubWithCallback(read_session_flash);
+    w25qxx_page_write_StubWithCallback(program_session_flash);
+    w25qxx_erase_sector_StubWithCallback(erase_session_flash);
+    spi_get_transfer_status_IgnoreAndReturn(SPI_TRANSFER_OK);
+    bsp_kick_wdt_Ignore();
+    boot_get_installed_fw_info_IgnoreAndReturn(&installed_fw);
+    is_install_approved = false;
+    boot_is_installed_fw_approved_StubWithCallback(read_install_approval);
     bsp_random_secure_word_StubWithCallback(random_word);
     bsp_get_tick_IgnoreAndReturn(0U);
     http_send_json_StubWithCallback(capture_json);
@@ -203,6 +299,8 @@ void test_rfwu_retry_after_partial_nor_failure_preserves_exact_image(void)
     }
     uint8_t size[4];
     put_u32(size, 8192U);
+    app_ipc_read_download_image_id_StopIgnore();
+    app_ipc_read_download_image_id_StubWithCallback(read_image_id);
     send_packet(RFWU_CMD_FINISH, size, sizeof(size));
     TEST_ASSERT_EQUAL_UINT8(RFWU_RESP_ACK, response[4]);
     for (size_t index = 0U; index < sizeof(image); index++)
@@ -266,7 +364,7 @@ void test_transport_switch_invalidates_http_resume_and_rfwu_session(void)
     send_data(0U, 0xB2U, 1024U);
     TEST_ASSERT_EQUAL_UINT8(RFWU_RESP_NACK, response[4]);
     TEST_ASSERT_EQUAL_UINT8(RFWU_ERR_NO_SESSION, response[RFWU_HEADER_SIZE]);
-    TEST_ASSERT_EQUAL_UINT32(0U, record.magic);
+    TEST_ASSERT_EQUAL_UINT32(0U, stored_session().magic);
     handle_fw_chunk(0U, data, sizeof(data), false, 0U);
     memset(data, 0xB2, sizeof(data));
     handle_fw_chunk(4096U, data, sizeof(data), false, 0U);
@@ -313,12 +411,15 @@ void test_rfwu_partial_sector_finish_can_retry_after_a_partial_nor_failure(void)
     uint8_t size[4];
     put_u32(size, 1023U);
     write_failures = 1U;
+    app_ipc_read_download_image_id_StopIgnore();
+    app_ipc_read_download_image_id_StubWithCallback(read_image_id);
     send_packet(RFWU_CMD_FINISH, size, sizeof(size));
     TEST_ASSERT_EQUAL_UINT8(RFWU_RESP_NACK, response[4]);
-    TEST_ASSERT_EQUAL_UINT32(0U, record.received_bytes);
+    TEST_ASSERT_EQUAL_UINT32(0U, stored_session().received_bytes);
     send_packet(RFWU_CMD_FINISH, size, sizeof(size));
     TEST_ASSERT_EQUAL_UINT8(RFWU_RESP_ACK, response[4]);
-    TEST_ASSERT_EQUAL_UINT32(1023U, record.received_bytes);
+    TEST_ASSERT_EQUAL_UINT32(1023U, stored_session().received_bytes);
+    TEST_ASSERT_EQUAL_HEX32(0x12345678U, stored_session().fw_crc);
     for (size_t index = 0U; index < 1023U; index++)
     {
         TEST_ASSERT_EQUAL_UINT8(0xA1U, image[index]);
@@ -361,6 +462,85 @@ void test_rfwu_start_and_resume_defer_reset_but_data_and_rejected_hello_do_not(v
     rfwu_on_disconnect();
     hello(8192U);
     TEST_ASSERT_EQUAL_UINT32(2U, reset_defer_count);
+}
+
+/* Yeniden acilis: RFWU durumu sifirlanir, oturum gunlukten yeniden okunur. */
+static void reboot_rfwu(void)
+{
+    rfwu_init(capture);
+    gsm_firmware_update_rfwu_init();
+}
+
+static void complete_bound_transfer(void)
+{
+    uint8_t size[4];
+    hello(1023U);
+    send_data(0U, 0xA1U, 1023U);
+    put_u32(size, 1023U);
+    app_ipc_read_download_image_id_StopIgnore();
+    app_ipc_read_download_image_id_StubWithCallback(read_image_id);
+    send_packet(RFWU_CMD_FINISH, size, sizeof(size));
+    TEST_ASSERT_EQUAL_UINT8(RFWU_RESP_ACK, response[4]);
+    TEST_ASSERT_EQUAL_UINT32(1023U, stored_session().received_bytes);
+}
+
+/* R1: imaj kimligi okunamazsa aktarim tamamlanmis sayilmaz; kimliksiz
+ * tamamlanmis oturum hic yazilmaz. */
+void test_rfwu_finish_without_image_id_is_rejected_and_not_completed(void)
+{
+    uint8_t size[4];
+    hello(1023U);
+    send_data(0U, 0xA1U, 1023U);
+    put_u32(size, 1023U);
+    send_packet(RFWU_CMD_FINISH, size, sizeof(size));
+    TEST_ASSERT_EQUAL_UINT8(RFWU_RESP_NACK, response[4]);
+    TEST_ASSERT_EQUAL_UINT8(RFWU_ERR_FLASH, response[RFWU_HEADER_SIZE]);
+    const test_session_t session = stored_session();
+    TEST_ASSERT_NOT_EQUAL_UINT32(1023U, session.received_bytes);
+    TEST_ASSERT_EQUAL_UINT32(0U, session.fw_crc);
+}
+
+/* Kurulu ve onayli imajla eslesen tamamlanmis oturum acilistan sonra kapanir:
+ * ayni dosyanin HELLO'su bastan baslar. */
+void test_rfwu_installed_and_approved_session_is_closed_after_reboot(void)
+{
+    complete_bound_transfer();
+    installed_fw.fw_crc = 0x12345678U;
+    installed_fw.size = 1023U;
+    is_install_approved = true;
+    reboot_rfwu();
+    hello(1023U);
+    TEST_ASSERT_EQUAL_UINT32(0U, stored_session().received_bytes);
+    TEST_ASSERT_EQUAL_UINT32(0U, stored_session().fw_crc);
+}
+
+/* Onay yoksa veya kurulu imaj farkliysa oturum korunur (kurulum bekliyor). */
+void test_rfwu_completed_session_is_kept_until_install_is_approved(void)
+{
+    complete_bound_transfer();
+    installed_fw.fw_crc = 0x12345678U;
+    installed_fw.size = 1023U;
+    reboot_rfwu();
+    hello(1023U);
+    TEST_ASSERT_EQUAL_UINT32(1023U, stored_session().received_bytes);
+
+    installed_fw.fw_crc = 0x87654321U;
+    is_install_approved = true;
+    reboot_rfwu();
+    hello(1023U);
+    TEST_ASSERT_EQUAL_UINT32(1023U, stored_session().received_bytes);
+}
+
+/* 0/0 kimlikli eski oturum, kurulu bilgi de sifirken eslesmis sayilmaz. */
+void test_rfwu_unbound_session_never_matches_an_empty_installed_image(void)
+{
+    store_session((test_session_t){.magic = RFWU_SESSION_MAGIC, .file_hash = 1234U,
+                                   .total_size = 1023U, .received_bytes = 1023U});
+    is_install_approved = true;
+    reboot_rfwu();
+    hello(1023U);
+    TEST_ASSERT_EQUAL_UINT32(1023U, stored_session().received_bytes);
+    TEST_ASSERT_EQUAL_UINT32(RFWU_SESSION_MAGIC, stored_session().magic);
 }
 
 /*** end of file ***/

@@ -23,7 +23,7 @@
 #include "web_shell.h"
 #include "json_config.h"
 #include "web_json.h"
-#include "app_nvram.h"
+#include "settings.h"
 #include "xprintf.h"
 #include <stddef.h>
 #include <string.h>
@@ -743,11 +743,12 @@ static void write_device_identity(json_writer_t *writer,
 {
     /* RO Fields */
     web_json_uint32(writer, "SeriNumarasi", (uint32_t)(config->serial_number));
+    /* Hucre kimligi kaynagi yoktur; web sozlesmesi bos alanlarla korunur. */
     web_json_object(writer, "CihazKoordinati");
-    web_json_string(writer, "MCC", config->coordinates.mcc);
-    web_json_string(writer, "MNC", config->coordinates.mnc);
-    web_json_string(writer, "LAC", config->coordinates.lac);
-    web_json_string(writer, "CI", config->coordinates.ci);
+    web_json_string(writer, "MCC", "");
+    web_json_string(writer, "MNC", "");
+    web_json_string(writer, "LAC", "");
+    web_json_string(writer, "CI", "");
     (void)json_write_object_end(writer);
     /* TODO: Convert epoch to human-readable date format */
     web_json_uint32(writer, "UretimTarihi",
@@ -779,14 +780,9 @@ static void write_device_identity(json_writer_t *writer,
     web_json_uint32(writer, "KurulumTarihi",
                     (uint32_t)((unsigned long)fw.installation_date));
 
-    (void)json_write_key(writer, web_json_span("RFYazilimVeriyonu"));
-    {
-        char text[80];
-        (void)xsnprintf(
-            text, sizeof(text), "v%u.%u.%u", config->rf_firmware_version[0],
-            config->rf_firmware_version[1], config->rf_firmware_version[2]);
-        (void)json_write_string(writer, web_json_span(text));
-    }
+    /* RF surumu kalici ayar degildir ve dogrulanmis kaynagi yoktur; web
+     * sozlesmesi onceki varsayilan metinle korunur. */
+    web_json_string(writer, "RFYazilimVeriyonu", "v0.0.0");
 }
 
 void handle_get_device_config_json(void)
@@ -823,7 +819,7 @@ void handle_get_device_config_json(void)
     web_json_uint32(&writer, "Time", (uint32_t)(rtc_get_epoch()));
     web_json_int32(&writer, "TimeZone", (int32_t)(config->time_zone));
     web_json_bool(&writer, "PreserveOutputStates",
-                  app_nvram_retain_output_states());
+                  settings_get_system()->retain_output_states != 0U);
     web_json_uint32(&writer, "PeriyodikModemResetPeriyodu",
                     (uint32_t)(config->periodic_modem_reset_period));
     web_json_uint32(&writer, "WebIlkVeriZamanAsimi",
@@ -888,8 +884,8 @@ void handle_post_device_config_json(const char *json_body)
      */
     config = *get_device_config();
 
-    device_config_options_t options = {.retain_outputs =
-                                           app_nvram_retain_output_states()};
+    device_config_options_t options = {
+        .retain_outputs = (settings_get_system()->retain_output_states != 0U)};
     if (!parse_device_config(json_body, &config, &options))
     {
         CSLOG_ERR("[HTTP] ERROR: JSON parse failed\r\n");
@@ -900,15 +896,9 @@ void handle_post_device_config_json(const char *json_body)
     CSLOG("[HTTP] JSON parsed successfully\r\n");
     CSLOG("[HTTP] SimKartAPN: %s\r\n", config.apn.apn);
 
-    /* Save config via data_model */
-    if (!app_nvram_set_output_retention(options.retain_outputs))
-    {
-        http_send_error(500, "Configuration is busy");
-        return;
-    }
-    int res = set_device_config(&config);
+    int res = set_device_config(&config, options.retain_outputs);
     const bool clock_failed =
-        res == 0 && options.has_time && !sync_device_time(config.time);
+        res == 0 && options.has_time && !sync_device_time(options.time);
 
     elog_log_config_change(ELOG_CONFIG_DEVICE_CHANGED, ELOG_SOURCE_WEB,
                            gsm_get_web_client_ip(), "device",
@@ -1221,7 +1211,7 @@ void handle_get_iec_config_json(void)
         &writer, "ModemReset",
         (uint32_t)(iec104_ioa_3byte_to_uint32(config->ioa_modem_reset)));
 
-    const iec104_local_io_config_t *local_io = app_nvram_get_ioa_io();
+    const iec104_local_io_config_t *local_io = &settings_get_iec104()->local_io;
     for (size_t i = 0U; i < IEC104_RELAY_COUNT + IEC104_DIN_COUNT; i++)
     {
         const uint32_t ioa = i < IEC104_RELAY_COUNT ? local_io->relay[i] :
@@ -1294,7 +1284,7 @@ void handle_post_iec_config_json(const char *json_body)
         iec104_ioa_3byte_to_uint32(nvram_config->ioa_aku_uyarisi);
     config.ioa_modem_reset =
         iec104_ioa_3byte_to_uint32(nvram_config->ioa_modem_reset);
-    config.local_io = *app_nvram_get_ioa_io();
+    config.local_io = settings_get_iec104()->local_io;
 
     // Convert line configs
     for (uint32_t i = 0U; i < MAX_ARRAYS; i++)
@@ -1400,7 +1390,7 @@ void handle_get_modbus_config_json(void)
     (void)json_write_object_begin(&writer);
     web_json_uint32(&writer, "CihazID", config->device_addr);
     web_json_uint32(&writer, "StopBits", config->stop_bits);
-    web_json_uint32(&writer, "SonHataKodu", config->last_error_code);
+    web_json_uint32(&writer, "SonHataKodu", modbus_config_get_last_error_code());
     web_json_uint32(&writer, "SonHataZamani",
                     modbus_config_get_last_error_time());
     web_json_uint32(&writer, "BaudRate", config->baud_rate);
@@ -1440,7 +1430,7 @@ void handle_post_modbus_config_json(const char *json_body)
     // Convert NVRAM config to JSON config format (for partial updates)
     config.device_addr = nvram_config->device_addr;
     config.stop_bits = nvram_config->stop_bits;
-    config.last_error_code = nvram_config->last_error_code;
+    config.last_error_code = modbus_config_get_last_error_code();
     config.baud_rate = nvram_config->baud_rate;
 
     if (!parse_modbus_config(json_body, &config))

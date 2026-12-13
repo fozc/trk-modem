@@ -13,7 +13,7 @@
 #include <string.h>
 
 #include "types.h"
-#include "app_nvram.h"
+#include "settings_fake.h"
 #include "console_logger_config.h"
 #include "breaker.h"
 #include "fault_log.h"
@@ -21,11 +21,9 @@
 #include "bsp.h"
 
 /* ---------------------------------------------------------------- */
-/* nvram                                                             */
+/* tick; hat ayarlari settings_fake.c IEC104 blogundadir             */
 /* ---------------------------------------------------------------- */
 
-static breaker_t mock_breaker;
-static iec104_config_t mock_iec104_config;
 static uint32_t mock_tick;
 
 uint32_t bsp_get_tick(void)
@@ -38,40 +36,9 @@ void mock_platform_set_tick(uint32_t tick)
     mock_tick = tick;
 }
 
-breaker_t *app_nvram_get_breaker_rw(void)
-{
-    return &mock_breaker;
-}
-
-iec104_config_t *app_nvram_get_iec104_config_rw(void)
-{
-    return &mock_iec104_config;
-}
-
-int app_nvram_sync(bool crc_no_check)
-{
-    (void)crc_no_check;
-    return 0;
-}
-
-bool app_nvram_is_busy(void)
-{
-    return false;
-}
-
 /* ---------------------------------------------------------------- */
 /* breaker                                                           */
 /* ---------------------------------------------------------------- */
-
-const power_line_t *breaker_get_power_line_by_idx(uint32_t idx)
-{
-    if (idx >= (uint32_t)MAX_POWER_LINE_COUNT)
-    {
-        return NULL;
-    }
-
-    return &mock_breaker.line[idx];
-}
 
 uint8_t breaker_get_active_powerline_count(void)
 {
@@ -79,7 +46,7 @@ uint8_t breaker_get_active_powerline_count(void)
 
     for (uint8_t idx = 0U; idx < MAX_POWER_LINE_COUNT; idx++)
     {
-        if (0U != mock_breaker.line[idx].iec104.in_use)
+        if (0U != settings_get_iec104()->line[idx].in_use)
         {
             count++;
         }
@@ -92,7 +59,7 @@ void mock_breaker_set_line_in_use(uint8_t feeder_id, bool in_use)
 {
     if (feeder_id < MAX_POWER_LINE_COUNT)
     {
-        mock_breaker.line[feeder_id].iec104.in_use = (uint8_t)(in_use ? 1U : 0U);
+        settings_fake_iec104()->line[feeder_id].in_use = (uint8_t)(in_use ? 1U : 0U);
     }
 }
 
@@ -271,8 +238,7 @@ void mock_platform_reset(void)
     rtc_sync_count = 0U;
     rtc_sync_failure = false;
     (void)memset(&rtc_last_sync, 0, sizeof(rtc_last_sync));
-    (void)memset(&mock_breaker, 0, sizeof(mock_breaker));
-    (void)memset(&mock_iec104_config, 0, sizeof(mock_iec104_config));
+    settings_fake_reset();
     (void)memset(mock_fault_count, 0, sizeof(mock_fault_count));
     (void)memset(mock_fault_entry, 0, sizeof(mock_fault_entry));
 }

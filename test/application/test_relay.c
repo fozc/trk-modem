@@ -20,7 +20,7 @@
 #include "mock_elog.h"
 #include "mock_shell.h"
 #include "mock_utils.h"
-#include "mock_app_nvram.h"
+#include "mock_settings.h"
 #include "relay.h"
 
 #define TEST_PEAK_TICKS \
@@ -43,19 +43,12 @@ static shell_cmd_t registered_command;
 static uint32_t shell_register_count;
 static int parsed_channel;
 static uint8_t saved_states;
-static bool retain_outputs;
 static bool reject_save;
 
 static uint8_t get_states_callback(int call_count)
 {
     (void)call_count;
     return saved_states;
-}
-
-static bool retention_callback(int call_count)
-{
-    (void)call_count;
-    return retain_outputs;
 }
 
 static bool save_states_callback(uint8_t states, int call_count)
@@ -148,11 +141,9 @@ void setUp(void)
     shell_register_count = 0U;
     parsed_channel = 1;
     saved_states = 0U;
-    retain_outputs = true;
     reject_save = false;
-    app_nvram_get_relay_states_StubWithCallback(get_states_callback);
-    app_nvram_retain_output_states_StubWithCallback(retention_callback);
-    app_nvram_save_relay_states_StubWithCallback(save_states_callback);
+    settings_get_relay_states_StubWithCallback(get_states_callback);
+    settings_save_relay_states_StubWithCallback(save_states_callback);
     (void)memset(duty, 0, sizeof(duty));
     (void)memset(duty_set_count, 0, sizeof(duty_set_count));
     (void)memset(&registered_command, 0, sizeof(registered_command));
@@ -366,14 +357,38 @@ void test_relay_restores_both_channels_through_peak_and_hold(void)
     TEST_ASSERT_EQUAL_UINT16(RELAY_HOLD_DUTY_PERMILLE, duty[RELAY_CH_2]);
 }
 
-void test_disabled_retention_starts_off_and_discards_stale_saved_commands(void)
+/* Cikis koruma karari settings_init icindedir (test_settings); role modulu
+ * yalniz settings_get_relay_states degerini uygular. */
+void test_relay_init_with_no_saved_state_starts_off(void)
 {
-    saved_states = 3U;
-    retain_outputs = false;
+    saved_states = 0U;
     relay_init();
+    relay_test_apply_commands();
     TEST_ASSERT_FALSE(relay_is_on(RELAY_CH_1));
     TEST_ASSERT_FALSE(relay_is_on(RELAY_CH_2));
-    TEST_ASSERT_EQUAL_UINT8(0U, saved_states);
+    TEST_ASSERT_EQUAL_UINT16(0U, duty[RELAY_CH_1]);
+}
+
+/* F16: fabrika ayarindan once cikislar surec beklenmeden birakilir, bekleyen
+ * ON komutu ezilir ve kalici kayit yapilmaz. */
+void test_relay_all_off_releases_outputs_now_without_persisting(void)
+{
+    saved_states = 3U;
+    relay_init();
+    relay_test_apply_commands();
+    TEST_ASSERT_EQUAL_UINT16(RELAY_PEAK_DUTY_PERMILLE, duty[RELAY_CH_1]);
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_2, true));
+    reject_save = true;
+
+    relay_all_off();
+
+    TEST_ASSERT_EQUAL_UINT16(0U, duty[RELAY_CH_1]);
+    TEST_ASSERT_EQUAL_UINT16(0U, duty[RELAY_CH_2]);
+    TEST_ASSERT_FALSE(relay_is_on(RELAY_CH_1));
+    TEST_ASSERT_FALSE(relay_is_on(RELAY_CH_2));
+    TEST_ASSERT_EQUAL_UINT8(3U, saved_states);
+    relay_test_apply_commands();
+    TEST_ASSERT_EQUAL_UINT16(0U, duty[RELAY_CH_2]);
 }
 
 void test_relay_save_failure_leaves_command_and_pwm_unchanged(void)

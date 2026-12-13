@@ -152,8 +152,6 @@ void iec104_interrogation_send_c_sc_na_1_object(ioa_3byte_t ioa, uint8_t state, 
 
 
 
-void iec104_send_currents(const breaker_t *breaker);
-void iec104_send_breaker_states(const breaker_t *breaker);
 
 
 void iec104_reset(void);

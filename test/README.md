@@ -17,7 +17,7 @@ C testlerinin tamamını çalıştırmaz.
 
 | Önceki paket | Etkin C test kaynağı | Korunan senaryolar |
 |---|---|---|
-| NVRAM | `application/test_nvram_sync.c` | 31 senaryo; aynı çift slot ve hata modeli |
+| Ayarlar | `application/test_settings.c` | Gerçek `libnvram` ve NOR modeliyle dört blok, cihaz durumu günlüğü ve fabrika ayarı |
 | Fault log | `application/test_fault_log.c` | 11 eski senaryo ve mevcut ek regresyonlar |
 | SPI log | `libs/test_spi_flash_log.c` | 39 senaryo; sıra sarması, hata yolları ve doğrulamalı yazma dahil |
 | GSM cold boot | `gsm/test_gsm_coldboot.c` | 5 karar senaryosu |
@@ -53,7 +53,7 @@ Eski iki SPI-wrap wrapper senaryosu yeni 18 senaryolu pakette bulunur.
 **Örnek:**
 
 ```text
-make -C test cases TEST_PATTERN=nvram_sync
+make -C test cases TEST_PATTERN=test_settings
 make -C test cases "TEST_PATTERN=(http_auth_scenario|http_transport_scenario)"
 python test/integration/json/run_http_checks.py
 make -C test/integration/gsm run_coldboot_hang
@@ -256,7 +256,7 @@ ISR/main olay sırasını üretim girişleri üzerinden doğrulamak. RNG testler
 auto-reset (otomatik toparlanma) sonrasında bekleyen seed hata bayrağını da kapsar.
 
 **Kullanım yeri:** `test/` içinde `ruby -S ceedling "test:pattern[(firmware_update_scenario|bsp_random|power_panic)]"`;
-depo kökünde `make -C test/integration/rfwu_auth run` ve `make -C test/integration/nvram run`.
+depo kökünde `make -C test/integration/rfwu_auth run`.
 Tam host kontrolü `ruby test/run_all.rb all` ile çalıştırılmalıdır.
 
 **Kurallar:**
@@ -504,7 +504,7 @@ boşaltılmasıdır. Line_ID=0 olan 117, bilinmeyen fider kovasında kalmalı; g
 **Amaç:** R2.3 §1.2 sırasını, kullanıcı onaylı servis işaretiyle yürütmek ve yarım işlemin hazır görünmesini engellemek.
 
 **Kullanım yeri:** Yönetici terminali ve merkezi `rf_error_retry_scenario` / `rf_group` Ceedling paketleri.
-Gerçek NVRAM ve RF store birlikteliği `test/integration/nvram` paketinde sınanır.
+RF ayarı ve envanter günlüğünün aynı RF bloğundaki birlikteliği `rf/test_rf_config_scenario.c` içinde sınanır.
 
 Örnek komutlar:
 
@@ -1268,7 +1268,7 @@ sınırı zaten reddediyor), `rf_events` verify imleç değişmezi (tutarlı
 head/tail/total ile `cursor == next_slot(tail,pending)` hep korunur),
 `rf_alarm` set_pending öncesi binding kaybı (tek iş parçacıklı akışta araya
 giremez), `rf_faults` `UINT32_MAX` doygunluk savunması, `rf_config` tembel
-init (üretim açılışta `rf_store_init` çağırır) ve `rf_group` can_start/abort
+init (RF ayarı `settings_init` ile yüklenir) ve `rf_group` can_start/abort
 zincirlerinde kısa-devre ile erişilemez alt-koşullar. Ayrıntılar
 [R2 kapsam raporu](../doc/RF_SCP_R2_TEST_KAPSAM_VE_KABUL.md) §7.1'dedir.
 
@@ -1432,7 +1432,6 @@ Her integration paketi repo kökünden `make -C` ile tek başına çalışır:
 | `iec104_stack` | `make -C test/integration/iec104_stack run` | `requirements.txt` içindeki c104 ve host compiler gereklidir; cihaz kullanmaz |
 | `modbus_device` | `make -C test/integration/modbus_device run` | `MODBUS_RTU_PORT` verilmezse SKIP |
 | `libs` | `make -C test/integration/libs run` | — |
-| `nvram` | `make -C test/integration/nvram run` | — |
 | `rf_hil` | `make -C test/integration/rf_hil run` | simülatör veya HIL imajı gerekebilir |
 | `rf_hub_sim` | `make -C test/integration/rf_hub_sim run` | — |
 | `rf_real_mh` | `make -C test/integration/rf_real_mh run` | üretim imajı + gerçek MH + `--console COM16` |
@@ -2104,9 +2103,9 @@ API'nin HAL hatasında fallback vermediğini ve mevcut web fallback API'sinin
 korunduğunu doğrular. Cihaz RNG/flash/bootloader testi ayrıca yapılmalıdır.
 
 `test/application/test_modem_config.c` ömür güncellemesinin otomatik sync
-yapmadığını doğrular. `application/test_nvram_sync.c` gerçek NVRAM
-çekirdeğiyle kaydedilmemiş artışın kaybını, kaydedilmiş değerin korunmasını
-ve yazma hatasında önceki sağlam değerin yüklenmesini doğrular.
+yapmadığını doğrular. `application/test_settings.c` gerçek `libnvram`
+ile kaydın yeniden açılışta korunmasını ve yazma hatasında önceki değerin
+kalmasını doğrular.
 
 Lifetime mevcut NVRAM alanında kalır. Modem config testleri 90.000 saniyelik
 adımda tek kayıt çağrısını ve başarısız kayıtta sonraki 25 saate kadar tekrar

@@ -8,12 +8,11 @@
 #include <stdio.h>
 #include <string.h>
 #include "breaker.h"
-#include "app_nvram.h"
+#include "iec104_config.h"
 #include "bsp.h"
 #include "shell.h"
 #include "utils.h"
- 
-#define breaker (app_nvram_get_breaker_rw())
+
 
 static breaker_data_t breaker_data = {0};
 
@@ -30,10 +29,10 @@ static inline bool is_ioa_equal(ioa_3byte_t ioa1, ioa_3byte_t ioa2)
 
 static void breaker_shell_dump_line(uint32_t line_index)
 {
-    const feeder_data_t *p_feeder = breaker_get_feeder_data(line_index);
-    const power_line_t  *p_line   = breaker_get_power_line_by_idx(line_index);
+    const feeder_data_t *feeder_data = breaker_get_feeder_data(line_index);
+    const iec104_line_config_t *line_config = iec104_get_line_config(line_index);
 
-    if ((p_feeder == NULL) || (p_line == NULL)) {
+    if ((feeder_data == NULL) || (line_config == NULL)) {
         SHELL_LOG("[BREAKER] Line %u: no data\r\n", (unsigned)(line_index + 1U));
         return;
     }
@@ -41,38 +40,38 @@ static void breaker_shell_dump_line(uint32_t line_index)
     SHELL_LOG("[BREAKER] === Line %u (index %u) ===\r\n",
           (unsigned)(line_index + 1U), (unsigned)line_index);
     SHELL_LOG("[BREAKER] Legacy dummy/test values; actual RF observations: rf live <feeder>.\r\n");
-    SHELL_LOG("[BREAKER] In use: %s\r\n", p_line->iec104.in_use ? "yes" : "no");
+    SHELL_LOG("[BREAKER] In use: %s\r\n", line_config->in_use ? "yes" : "no");
     SHELL_LOG("[BREAKER] %-22s | %10s | %10s | %10s\r\n",
           "Field", "L1", "L2", "L3");
 
     SHELL_LOG("[BREAKER] %-22s | %10.3f | %10.3f | %10.3f\r\n", "ariza_akimi (A)",
-          (double)p_feeder->phase[PHASE_L1].ariza_akimi,
-          (double)p_feeder->phase[PHASE_L2].ariza_akimi,
-          (double)p_feeder->phase[PHASE_L3].ariza_akimi);
+          (double)feeder_data->phase[PHASE_L1].ariza_akimi,
+          (double)feeder_data->phase[PHASE_L2].ariza_akimi,
+          (double)feeder_data->phase[PHASE_L3].ariza_akimi);
     SHELL_LOG("[BREAKER] %-22s | %10.3f | %10.3f | %10.3f\r\n", "anlik_akim (A)",
-          (double)p_feeder->phase[PHASE_L1].anlik_akim,
-          (double)p_feeder->phase[PHASE_L2].anlik_akim,
-          (double)p_feeder->phase[PHASE_L3].anlik_akim);
+          (double)feeder_data->phase[PHASE_L1].anlik_akim,
+          (double)feeder_data->phase[PHASE_L2].anlik_akim,
+          (double)feeder_data->phase[PHASE_L3].anlik_akim);
     SHELL_LOG("[BREAKER] %-22s | %10.0f | %10.0f | %10.0f\r\n", "ariza_suresi (ms)",
-          (double)p_feeder->phase[PHASE_L1].ariza_suresi,
-          (double)p_feeder->phase[PHASE_L2].ariza_suresi,
-          (double)p_feeder->phase[PHASE_L3].ariza_suresi);
+          (double)feeder_data->phase[PHASE_L1].ariza_suresi,
+          (double)feeder_data->phase[PHASE_L2].ariza_suresi,
+          (double)feeder_data->phase[PHASE_L3].ariza_suresi);
     SHELL_LOG("[BREAKER] %-22s | %10u | %10u | %10u\r\n", "ariza_kalicimi",
-          (unsigned)p_feeder->phase[PHASE_L1].ariza_kalicimi,
-          (unsigned)p_feeder->phase[PHASE_L2].ariza_kalicimi,
-          (unsigned)p_feeder->phase[PHASE_L3].ariza_kalicimi);
+          (unsigned)feeder_data->phase[PHASE_L1].ariza_kalicimi,
+          (unsigned)feeder_data->phase[PHASE_L2].ariza_kalicimi,
+          (unsigned)feeder_data->phase[PHASE_L3].ariza_kalicimi);
     SHELL_LOG("[BREAKER] %-22s | %10u | %10u | %10u\r\n", "enerji_varyok",
-          (unsigned)p_feeder->phase[PHASE_L1].enerji_varyok,
-          (unsigned)p_feeder->phase[PHASE_L2].enerji_varyok,
-          (unsigned)p_feeder->phase[PHASE_L3].enerji_varyok);
+          (unsigned)feeder_data->phase[PHASE_L1].enerji_varyok,
+          (unsigned)feeder_data->phase[PHASE_L2].enerji_varyok,
+          (unsigned)feeder_data->phase[PHASE_L3].enerji_varyok);
     SHELL_LOG("[BREAKER] %-22s | %10u | %10u | %10u\r\n", "yuk_akimi_varyok",
-          (unsigned)p_feeder->phase[PHASE_L1].yuk_akimi_varyok,
-          (unsigned)p_feeder->phase[PHASE_L2].yuk_akimi_varyok,
-          (unsigned)p_feeder->phase[PHASE_L3].yuk_akimi_varyok);
+          (unsigned)feeder_data->phase[PHASE_L1].yuk_akimi_varyok,
+          (unsigned)feeder_data->phase[PHASE_L2].yuk_akimi_varyok,
+          (unsigned)feeder_data->phase[PHASE_L3].yuk_akimi_varyok);
     SHELL_LOG("[BREAKER] %-22s | %10u | %10u | %10u\r\n", "rf_haberlesme_varyok",
-          (unsigned)p_feeder->phase[PHASE_L1].rf_haberlesme_varyok,
-          (unsigned)p_feeder->phase[PHASE_L2].rf_haberlesme_varyok,
-          (unsigned)p_feeder->phase[PHASE_L3].rf_haberlesme_varyok);
+          (unsigned)feeder_data->phase[PHASE_L1].rf_haberlesme_varyok,
+          (unsigned)feeder_data->phase[PHASE_L2].rf_haberlesme_varyok,
+          (unsigned)feeder_data->phase[PHASE_L3].rf_haberlesme_varyok);
 }
 
 static int breaker_shell_handler(int argc, char *argv[])
@@ -117,30 +116,11 @@ uint8_t breaker_get_active_powerline_count(void)
 {
     uint8_t count = 0;
     for(size_t i = 0; i < MAX_POWER_LINE_COUNT; i++){
-        if(breaker->line[i].iec104.in_use){
+        if(iec104_is_line_in_use((uint32_t)i)){
             count++;
         }
     }
     return count;
-}
-
-const power_line_t * breaker_get_power_line(uint32_t idx)
-{
-	if(idx >= MAX_POWER_LINE_COUNT){
-		return NULL;
-	}
-
-	return &breaker->line[idx];
-}
-
-const power_line_t * breaker_get_power_line_by_idx(uint32_t line_index)
-{
-    if (line_index >= MAX_POWER_LINE_COUNT) {
-        CCSLOG(XCOLOR_RED, "Invalid parameters for power line phase set\r\n");
-        return NULL;
-    }
-
-    return &breaker->line[line_index];
 }
 
 bool breaker_set_feeder_data(uint32_t line_index, const feeder_data_t *feeder_data)
@@ -170,6 +150,9 @@ const feeder_data_t * breaker_get_feeder_data(uint32_t line_index)
 
 static bool breaker_initialized = false;
 
+/* SBO secim durumu yalniz RAM'dedir; kalici degildir. */
+static sbo_state_t sbo_states[MAX_POWER_LINE_COUNT];
+
 int breaker_set_power_line_sbo_state(ioa_3byte_t ioa, sbo_state_t state)
 {
     if (!breaker_initialized) {
@@ -177,8 +160,8 @@ int breaker_set_power_line_sbo_state(ioa_3byte_t ioa, sbo_state_t state)
     }
 
     for (size_t i = 0; i < MAX_POWER_LINE_COUNT; i++) {
-        if (breaker->line[i].iec104.in_use /* && is_ioa_equal(breaker->line[i].iec104.c_sc_na_1_ioa, ioa)*/) {
-            breaker->line[i].sbo_state = state;
+        if (iec104_is_line_in_use((uint32_t)i) /* && is_ioa_equal(breaker->line[i].iec104.c_sc_na_1_ioa, ioa)*/) {
+            sbo_states[i] = state;
             //TODO: match the ioa
             return 0;
         }
@@ -194,8 +177,8 @@ sbo_state_t breaker_get_power_line_sbo_state(ioa_3byte_t ioa)
     }
 
     for (size_t i = 0; i < MAX_POWER_LINE_COUNT; i++) {
-        if (breaker->line[i].iec104.in_use /*&& is_ioa_equal(breaker->line[i].iec104.c_sc_na_1_ioa, ioa)*/) {
-            return breaker->line[i].sbo_state;
+        if (iec104_is_line_in_use((uint32_t)i) /*&& is_ioa_equal(breaker->line[i].iec104.c_sc_na_1_ioa, ioa)*/) {
+            return sbo_states[i];
             //TODO: match the ioa
         }
     }
@@ -210,7 +193,7 @@ bool breaker_is_ioa_valid(ioa_3byte_t ioa)
     }
 
     for (size_t i = 0; i < MAX_POWER_LINE_COUNT; i++) {
-        if (breaker->line[i].iec104.in_use /*&& is_ioa_equal(breaker->line[i].iec104.c_sc_na_1_ioa, ioa)*/) {
+        if (iec104_is_line_in_use((uint32_t)i) /*&& is_ioa_equal(breaker->line[i].iec104.c_sc_na_1_ioa, ioa)*/) {
             return true;
         }
     }

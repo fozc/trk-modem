@@ -15,6 +15,7 @@
 #include "iec104.h"
 #include "iec104_config.h"
 #include "iec104_platform_fake.h"
+#include "settings_fake.h"
 #include "iec104_types.h"
 #include "iec104_util.h"
 
@@ -23,6 +24,7 @@
 #include <string.h>
 
 TEST_SOURCE_FILE("iec104_platform_fake.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("iec104_config.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("cp56time2a.c")

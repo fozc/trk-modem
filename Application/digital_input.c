@@ -18,7 +18,8 @@
 #include "contiki.h"
 #include "console_logger.h"
 #include "bsp.h"
-#include "app_nvram.h"
+#include "relay.h"
+#include "settings.h"
 
 /* ======================================================================
  *  Configuration
@@ -57,7 +58,7 @@ typedef struct
     gpio_pin_t  pin;
 } din_pin_map_t;
 
-static const din_pin_map_t s_din_map[DIN_CH_COUNT] =
+static const din_pin_map_t din_map[DIN_CH_COUNT] =
 {
     [DIN_CH_1] = { DIN1_BSP_GPIO, DIN1_BSP_PIN },
     [DIN_CH_2] = { DIN2_BSP_GPIO, DIN2_BSP_PIN },
@@ -65,13 +66,13 @@ static const din_pin_map_t s_din_map[DIN_CH_COUNT] =
     [DIN_CH_4] = { DIN4_BSP_GPIO, DIN4_BSP_PIN },
 };
 
-static const din_pin_map_t s_dip_map[DIP_SW_COUNT] =
+static const din_pin_map_t dip_map[DIP_SW_COUNT] =
 {
     [DIP_SW_1] = { DIP_SW1_GPIO, DIP_SW1_PIN },
     [DIP_SW_2] = { DIP_SW2_GPIO, DIP_SW2_PIN },
 };
 
-static const din_pin_map_t s_btn_map =
+static const din_pin_map_t button_map =
 {
     USER_RESET_SW_GPIO, USER_RESET_SW_PIN
 };
@@ -80,13 +81,13 @@ static const din_pin_map_t s_btn_map =
  *  Module state
  * ====================================================================== */
 
-static debouncer_t s_din_db[DIN_CH_COUNT];
+static debouncer_t din_debouncers[DIN_CH_COUNT];
 static void (*change_handler)(din_channel_t channel, bool active);
-static debouncer_t s_dip_db[DIP_SW_COUNT];
-static debouncer_t s_btn_db;
+static debouncer_t dip_debouncers[DIP_SW_COUNT];
+static debouncer_t button_debouncers;
 
 /** Tick captured on the USER_RESET_SW press edge. */
-static clock_time_t s_btn_press_start;
+static clock_time_t button_press_start;
 
 /* Basma kenari init'ten sonra gorulduyse true olur. Acilista basili
  * bulunan tusun birakilmasi sure olcmez ve eylem tetiklemez. */
@@ -99,18 +100,18 @@ static bool has_btn_press_start;
 /**
  * @brief Seed a debouncer array from the current pin levels.
  */
-static void seed_debouncers(debouncer_t *p_db,
-                            const din_pin_map_t *p_map,
+static void seed_debouncers(debouncer_t *debouncers,
+                            const din_pin_map_t *pin_map,
                             uint8_t count)
 {
     for (uint8_t i = 0U; i < count; i++)
     {
-        uint8_t raw = gpio_read_pin(p_map[i].port, p_map[i].pin);
+        uint8_t raw = gpio_read_pin(pin_map[i].port, pin_map[i].pin);
 
-        p_db[i].debounce_time = DIN_DEBOUNCE_COUNT;
-        p_db[i].integrator    = (raw != 0U) ? DIN_DEBOUNCE_COUNT : 0U;
-        p_db[i].stable_state  = raw;
-        p_db[i].flag          = 0U;
+        debouncers[i].debounce_time = DIN_DEBOUNCE_COUNT;
+        debouncers[i].integrator    = (raw != 0U) ? DIN_DEBOUNCE_COUNT : 0U;
+        debouncers[i].stable_state  = raw;
+        debouncers[i].flag          = 0U;
     }
 }
 
@@ -119,9 +120,9 @@ static void seed_debouncers(debouncer_t *p_db,
  *
  * @param[in] held_ticks  Debounced press duration in Contiki ticks.
  *
- * @note The MCU-reset action does not return (it resets the MCU). The
- *       NVRAM-reset action is cancelled (returns) when the defaults
- *       cannot be persisted, so the reboot never loads stale settings.
+ * @note MCU reset eylemi geri donmez. Fabrika ayari tamamlanamazsa reboot
+ *       iptal edilir; roleler kapali kalir ve bekleyen sifirlama sonraki
+ *       acilista tamamlanir (settings_factory_reset()).
  */
 static void user_reset_dispatch(clock_time_t held_ticks)
 {
@@ -134,14 +135,10 @@ static void user_reset_dispatch(clock_time_t held_ticks)
     {
         /* >= 10 s: restore factory defaults, then reboot. */
         CSLOG("[USER_RST] >=10s press -> NVRAM factory reset\r\n");
-        app_nvram_set_defaults();
-        if (app_nvram_sync(true) != 0)
+        relay_all_off();
+        if (!settings_factory_reset())
         {
-            /* Defaults kaliciamlasmadi: reboot edersek hayatta kalan eski
-             * goruntu geri yuklenebilir. Cihaz acik kalsin; RAM kirli
-             * kalir, kullanicinin yeni denemesi ayni defaults'u yazar. */
-            CSLOG_ERR("[USER_RST] factory reset FAILED to persist - "
-                      "reboot cancelled, try again\r\n");
+            CSLOG_ERR("[USER_RST] factory reset FAILED - reboot cancelled, try again\r\n");
             return;
         }
         bsp_system_reset();
@@ -168,11 +165,11 @@ static void sample_inputs(void)
 {
     for (uint8_t i = 0U; i < (uint8_t)DIN_CH_COUNT; i++)
     {
-        uint8_t raw = gpio_read_pin(s_din_map[i].port,
-                                    s_din_map[i].pin);
-        if (debouncer(&s_din_db[i], raw) != 0)
+        uint8_t raw = gpio_read_pin(din_map[i].port,
+                                    din_map[i].pin);
+        if (debouncer(&din_debouncers[i], raw) != 0)
         {
-            uint8_t active = (s_din_db[i].stable_state == 0U) ? 1U : 0U;
+            uint8_t active = (din_debouncers[i].stable_state == 0U) ? 1U : 0U;
             if (change_handler != NULL)
             {
                 change_handler((din_channel_t)i, active != 0U);
@@ -185,30 +182,30 @@ static void sample_inputs(void)
 
     for (uint8_t i = 0U; i < (uint8_t)DIP_SW_COUNT; i++)
     {
-        uint8_t raw = gpio_read_pin(s_dip_map[i].port,
-                                    s_dip_map[i].pin);
-        if (debouncer(&s_dip_db[i], raw) != 0)
+        uint8_t raw = gpio_read_pin(dip_map[i].port,
+                                    dip_map[i].pin);
+        if (debouncer(&dip_debouncers[i], raw) != 0)
         {
-            uint8_t on = (s_dip_db[i].stable_state == 0U) ? 1U : 0U;
+            uint8_t on = (dip_debouncers[i].stable_state == 0U) ? 1U : 0U;
             CSLOG("[DIP] SW%u -> %s\r\n", (unsigned)(i + 1U),
                   (on != 0U) ? "ON" : "OFF");
         }
     }
 
     {
-        uint8_t raw = gpio_read_pin(s_btn_map.port, s_btn_map.pin);
-        if (debouncer(&s_btn_db, raw) != 0)
+        uint8_t raw = gpio_read_pin(button_map.port, button_map.pin);
+        if (debouncer(&button_debouncers, raw) != 0)
         {
-            if (s_btn_db.stable_state == 0U)
+            if (button_debouncers.stable_state == 0U)
             {
-                s_btn_press_start = clock_time();
+                button_press_start = clock_time();
                 has_btn_press_start = true;
             }
             else if (has_btn_press_start)
             {
                 has_btn_press_start = false;
                 clock_time_t held =
-                    (clock_time_t)(clock_time() - s_btn_press_start);
+                    (clock_time_t)(clock_time() - button_press_start);
                 user_reset_dispatch(held);
             }
             else
@@ -269,9 +266,9 @@ void digital_input_set_change_handler(void (*handler)(din_channel_t channel, boo
 
 void digital_input_init(void)
 {
-    seed_debouncers(s_din_db, s_din_map, (uint8_t)DIN_CH_COUNT);
-    seed_debouncers(s_dip_db, s_dip_map, (uint8_t)DIP_SW_COUNT);
-    seed_debouncers(&s_btn_db, &s_btn_map, 1U);
+    seed_debouncers(din_debouncers, din_map, (uint8_t)DIN_CH_COUNT);
+    seed_debouncers(dip_debouncers, dip_map, (uint8_t)DIP_SW_COUNT);
+    seed_debouncers(&button_debouncers, &button_map, 1U);
     has_btn_press_start = false;
 
     process_start(&digital_input_process, NULL);
@@ -285,7 +282,7 @@ uint8_t digital_input_get(din_channel_t channel)
     }
 
     /* Active-LOW: pin LOW (stable_state == 0) → logical 1. */
-    return (s_din_db[channel].stable_state == 0U) ? 1U : 0U;
+    return (din_debouncers[channel].stable_state == 0U) ? 1U : 0U;
 }
 
 uint8_t digital_input_get_all(void)
@@ -294,7 +291,7 @@ uint8_t digital_input_get_all(void)
 
     for (uint8_t i = 0U; i < (uint8_t)DIN_CH_COUNT; i++)
     {
-        if (s_din_db[i].stable_state == 0U)
+        if (din_debouncers[i].stable_state == 0U)
         {
             mask |= (uint8_t)(1U << i);
         }
@@ -315,7 +312,7 @@ uint8_t dip_switch_get(dip_sw_channel_t sw)
     }
 
     /* Active-LOW: pin LOW (stable_state == 0) → switch ON (1). */
-    return (s_dip_db[sw].stable_state == 0U) ? 1U : 0U;
+    return (dip_debouncers[sw].stable_state == 0U) ? 1U : 0U;
 }
 
 uint8_t dip_switch_get_all(void)
@@ -324,7 +321,7 @@ uint8_t dip_switch_get_all(void)
 
     for (uint8_t i = 0U; i < (uint8_t)DIP_SW_COUNT; i++)
     {
-        if (s_dip_db[i].stable_state == 0U)
+        if (dip_debouncers[i].stable_state == 0U)
         {
             mask |= (uint8_t)(1U << i);
         }

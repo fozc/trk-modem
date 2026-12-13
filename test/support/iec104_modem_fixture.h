@@ -16,8 +16,6 @@
 typedef struct
 {
     iec104_modem_t modem;
-    iec104_config_t config;
-    breaker_t breaker;
     rf_phase_data_t phase;
     power_board_snapshot_t power;
     iec104_event_record_t event;

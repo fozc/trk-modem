@@ -24,7 +24,6 @@ TEST_SOURCE_FILE("cp56time2a.c")
 #include "mock_modbus_gsm_stats.h"
 #include "mock_breaker.h"
 #include "mock_rf.h"
-#include "mock_app_nvram.h"
 #include "mock_fault_log.h"
 #include "mock_reboot.h"
 #include "mock_uart.h"
@@ -163,19 +162,19 @@ void setUp(void)
     rtc_now_call_count = 0U;
     rtc_now_StubWithCallback(rtc_now_stub);
     relay_set_IgnoreAndReturn(true);
-    app_nvram_get_modbus_device_addr_IgnoreAndReturn(1U);
-    app_nvram_get_modbus_config_IgnoreAndReturn(&modbus_cfg);
+    modbus_config_get_device_addr_IgnoreAndReturn(1U);
+    modbus_config_get_IgnoreAndReturn(&modbus_cfg);
     uart_send_buffer_rs485_Ignore();
     uart_set_rx_interrupt_Ignore();
     rf_get_phase_data_IgnoreAndReturn(false);
     rtc_get_unix_epoch_IgnoreAndReturn(0U);
     reboot_system_delayed_Ignore();
 
-    s_modbus_tx_busy = false;  /* static state from previous test */
-    libmodbusrtu_slave_init(&s_modbus, 1U, millis, uart_write);
-    libmodbusrtu_register_read_callback(&s_modbus, fc03_read_callback);
-    libmodbusrtu_register_write_callback(&s_modbus, fc06_write_callback);
-    libmodbusrtu_register_critical_section(&s_modbus, noop_enter, noop_exit);
+    is_modbus_tx_busy = false;  /* static state from previous test */
+    libmodbusrtu_slave_init(&modbus_slave, 1U, millis, uart_write);
+    libmodbusrtu_register_read_callback(&modbus_slave, fc03_read_callback);
+    libmodbusrtu_register_write_callback(&modbus_slave, fc06_write_callback);
+    libmodbusrtu_register_critical_section(&modbus_slave, noop_enter, noop_exit);
     modbus_apply_frame_silence();
 }
 
@@ -191,7 +190,7 @@ void test_calendar_response_uses_one_rtc_now_snapshot(void)
 
     feed_calendar_read();
     fake_tick += 4U;
-    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&s_modbus));
+    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&modbus_slave));
 
     /* All 6 calendar words from the same rtc_t struct. */
     TEST_ASSERT_EQUAL_UINT16(59U,   resp_reg(0)); /* sec   */
@@ -253,7 +252,7 @@ void test_power_board_fresh_between_rtU_responses(void)
     prepare_power(5U);
     feed_power_seq_read();
     fake_tick += 4U;
-    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&s_modbus));
+    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&modbus_slave));
     TEST_ASSERT_EQUAL_UINT16(5U, resp_reg(0));
     modbus_process_tx_complete_callback();
 
@@ -261,7 +260,7 @@ void test_power_board_fresh_between_rtU_responses(void)
     prepare_power(7U);
     feed_power_seq_read();
     fake_tick += 4U;
-    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&s_modbus));
+    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&modbus_slave));
     TEST_ASSERT_EQUAL_UINT16(7U, resp_reg(0));
 }
 
@@ -273,7 +272,7 @@ void test_second_response_takes_fresh_calendar_snapshot(void)
     current_calendar = t1;
     feed_calendar_read();
     fake_tick += 4U;
-    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&s_modbus));
+    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&modbus_slave));
     TEST_ASSERT_EQUAL_UINT16(30U, resp_reg(0));
     TEST_ASSERT_EQUAL_UINT16(10U, resp_reg(1));
     modbus_process_tx_complete_callback(); /* release bus for response 2 */
@@ -284,7 +283,7 @@ void test_second_response_takes_fresh_calendar_snapshot(void)
     current_calendar = t2;
     feed_calendar_read();
     fake_tick += 4U;
-    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&s_modbus));
+    TEST_ASSERT_EQUAL_INT(MODBUS_POLL_HANDLED, modbus_poll(&modbus_slave));
     TEST_ASSERT_EQUAL_UINT16(5U,  resp_reg(0)); /* fresh sec   */
     TEST_ASSERT_EQUAL_UINT16(11U, resp_reg(1)); /* fresh min   */
     TEST_ASSERT_EQUAL_UINT16(12U, resp_reg(2)); /* same hour   */
@@ -302,7 +301,7 @@ void test_adc_unavailable_sentinels_reach_actual_fc03_response(void)
         modbus_process_isr_rx_byte(request[index]);
     }
     fake_tick += 4U;
-    TEST_ASSERT_EQUAL(MODBUS_POLL_HANDLED, modbus_poll(&s_modbus));
+    TEST_ASSERT_EQUAL(MODBUS_POLL_HANDLED, modbus_poll(&modbus_slave));
     TEST_ASSERT_EQUAL_UINT16(13U, response_len);
     TEST_ASSERT_EQUAL_UINT8(3U, response[1]);
     TEST_ASSERT_EQUAL_UINT16(0x8000U, resp_reg(0U));

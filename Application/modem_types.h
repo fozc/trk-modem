@@ -54,23 +54,13 @@ typedef enum
 
 typedef struct
 {
-    char mcc[5];
-    char mnc[5];
-    char lac[5];
-    char ci[5];
-}__attribute__((packed)) coordinates_t;
-
-typedef struct
-{
     uint32_t serial_number;                 // RO Cihaz seri numarasi, 0-99999999
     uint16_t web_interface_port;            // RW Web arayuzu portu,   1-65535
     uint16_t sim_card_pin;                  // RW SIM kart PIN kodu,    0000-9999
     apn_t	 apn;                                // RW SIM kart APN bilgileri (apn, username, password)
     char     ntp_server[MAX_NTP_SERVER_LEN];		 // RW NTP server adresi
     uint16_t ntp_server_port;			      // RW NTP server portu
-    uint32_t time;                            // RW	 Anlik modem Epoch zamani
     int32_t  time_zone;                       // RW Saat dilimi offseti saat cinsinden, +/-12
-    coordinates_t coordinates;                //RO Cihaz koordinat bilgileri
     uint32_t production_date;                 // RO Uretim tarihi epoch olarak
     uint32_t periodic_modem_reset_period;     // RW Periyodik modem reset periyodu saniye cinsinden
     uint16_t web_first_data_timeout_sec;         // RW Web listener: ilk veri zaman asimi (s), 0=kapali
@@ -78,8 +68,6 @@ typedef struct
     uint16_t iec104_first_data_timeout_sec;      // RW IEC104 listener: ilk veri zaman asimi (s), 0=kapali
     uint16_t iec104_idle_timeout_sec;            // RW IEC104 listener: bosta kalma zaman asimi (s), 0=kapali
     uint32_t commissioning_time;              // RO Devreye alma zamani (epoch)
-    uint8_t  rf_firmware_version[4];          // RO RF firmware versiyonu semantic version
-	char    imei[16];			/* Modemdeki GSM modulun IMEI numarasi */
 	char    phone_num[12];       /* Simkart'a ait tel. no*/
 }__attribute__((packed)) modem_config_t;
 

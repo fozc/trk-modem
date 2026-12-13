@@ -11,6 +11,7 @@
 #include "../support/http_handler_platform.inc"
 #include "mock_stm32u3xx_hal_rng.h"
 #include "device_auth.h"
+#include "settings_fake.h"
 #include "auth_defaults_fixture.h"
 TEST_SOURCE_FILE("bsp_random.c")
 TEST_SOURCE_FILE("device_auth.c")
@@ -25,22 +26,8 @@ static uint32_t random_counter = 1U;
 static bool entropy_ok = true;
 static int response_status;
 static char output[512];
-static auth_record_t records[AUTH_ACCOUNT_COUNT];
-static uint32_t revisions[AUTH_ACCOUNT_COUNT];
-const auth_record_t *app_nvram_get_auth_record(auth_account_t account)
-{
-    return ((uint32_t)account < AUTH_ACCOUNT_COUNT) ? &records[account] : NULL;
-}
-bool app_nvram_save_auth_record(auth_account_t account, const auth_record_t *record)
-{
-    records[account] = *record;
-    revisions[account]++;
-    return true;
-}
-uint32_t app_nvram_auth_revision(auth_account_t account)
-{
-    return ((uint32_t)account < AUTH_ACCOUNT_COUNT) ? revisions[account] : 0U;
-}
+/* AUTH blogu settings_fake.c'dedir; kayit adayi bloga yazilir. */
+#define records (settings_fake_auth()->record)
 uint32_t bsp_get_tick(void)
 {
     return test_tick;
@@ -226,6 +213,7 @@ void test_login_session_replacement_expiry_lockout_and_fallback(void)
 
 void setUp(void)
 {
+    settings_fake_reset();
     records[AUTH_ACCOUNT_ADMIN] = (auth_record_t){
         .salt = AUTH_DEFAULT_ADMIN_SALT, .digest = AUTH_DEFAULT_ADMIN_DIGEST
     };
@@ -513,6 +501,38 @@ void test_handle_post_login_body_carries_usable_token_and_role(void)
 
 void tearDown(void)
 {
+}
+
+/* AUTH blogu bozuk, okunamayan veya surumu farkli: hicbir parola (fabrika
+ * varsayilani dahil) kabul edilmez ve parola degistirilemez. */
+void test_untrusted_auth_block_rejects_every_password_and_change(void)
+{
+    const uint32_t revision = device_auth_revision(AUTH_ACCOUNT_ADMIN);
+    settings_fake_set_auth_trusted(false);
+
+    TEST_ASSERT_FALSE(device_auth_verify(AUTH_ACCOUNT_ADMIN, "admin"));
+    TEST_ASSERT_FALSE(device_auth_verify(AUTH_ACCOUNT_FACTORY, "factory-admin"));
+    TEST_ASSERT_FALSE(device_auth_set_password(AUTH_ACCOUNT_ADMIN, "new-admin"));
+    TEST_ASSERT_EQUAL_UINT32(0U, settings_fake_save_count());
+    TEST_ASSERT_EQUAL_UINT32(revision, device_auth_revision(AUTH_ACCOUNT_ADMIN));
+    handle_post_login("{\"username\":\"admin\",\"password\":\"admin\"}");
+    TEST_ASSERT_FALSE(http_handlers_is_authenticated());
+}
+
+/* Kesin basarisiz kayit eski parolayi korur ve oturumlari kapatmaz; belirsiz
+ * kayit basarisiz sayilir ama oturumlar guvenli tarafta kapatilir. */
+void test_password_save_failure_and_uncertain_result_contract(void)
+{
+    const uint32_t revision = device_auth_revision(AUTH_ACCOUNT_ADMIN);
+
+    settings_fake_set_save_result(NVRAM_ERR_WRITE);
+    TEST_ASSERT_FALSE(device_auth_set_password(AUTH_ACCOUNT_ADMIN, "new-admin"));
+    TEST_ASSERT_TRUE(device_auth_verify(AUTH_ACCOUNT_ADMIN, "admin"));
+    TEST_ASSERT_EQUAL_UINT32(revision, device_auth_revision(AUTH_ACCOUNT_ADMIN));
+
+    settings_fake_set_save_result(NVRAM_ERR_UNCERTAIN);
+    TEST_ASSERT_FALSE(device_auth_set_password(AUTH_ACCOUNT_ADMIN, "new-admin"));
+    TEST_ASSERT_EQUAL_UINT32(revision + 1U, device_auth_revision(AUTH_ACCOUNT_ADMIN));
 }
 
 /*** end of file ***/

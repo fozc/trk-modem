@@ -78,6 +78,14 @@ void relay_init(void);
 bool relay_set(relay_channel_t channel, bool on);
 
 /**
+ * @brief Butun cikislari hemen birakir; kalici kayit yapmaz.
+ *
+ * Bekleyen komutlari ezer ve role surecini beklemeden kapatir. Fabrika
+ * ayarindan once kullanilir; kalici durum settings_factory_reset() ile 0 olur.
+ */
+void relay_all_off(void);
+
+/**
  * @brief Query whether a relay is currently commanded on.
  *
  * @param[in] channel  Relay channel identifier.

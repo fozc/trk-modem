@@ -12,37 +12,30 @@
 #include <stdbool.h>
 #include "types.h"
 
-/* Register addresses are NOT configurable: the map is compile-time fixed in
- * modbus_map.h. What remains stored in NVRAM are the serial-line settings
- * (device address, baud rate) and the RAM-only last-exception mirror. */
+#include "libnvram/nvram.h"
 
-// Basic Functions
-int modbus_config_sync(void);
+/* Register adresleri derleme zamaninda sabittir (modbus_map.h). Kalici olan
+ * seri hat ayarlaridir (SYSTEM blogu); son istisna kodu ve zamani RAM'dedir. */
 
-// Global Config Access
-const modbus_configs_t* modbus_config_get(void);
-void modbus_config_set(const modbus_configs_t* config);
+/** @brief Kalici Modbus ayarlari (SYSTEM blogu). */
+const modbus_configs_t *modbus_config_get(void);
 
-// Global Config Field Getters/Setters
+/**
+ * @brief Modbus ayarlarini SYSTEM bloguna kaydeder.
+ *
+ * Gecersiz stop_bits (1 veya 2 degil) Flash'a erismeden reddedilir. Basarisiz
+ * kayitta RAM ve Flash eski degerde kalir.
+ */
+nvram_result_t modbus_config_save(const modbus_configs_t *config);
 
-// device_addr
 uint8_t modbus_config_get_device_addr(void);
-void modbus_config_set_device_addr(uint8_t addr);
+uint32_t modbus_config_get_baud_rate(void);
+uint8_t modbus_config_get_stop_bits(void);
 
-// last_error_code
+/* Son Modbus istisnasi; yalniz RAM, kalici degil. */
 uint8_t modbus_config_get_last_error_code(void);
 void modbus_config_set_last_error_code(uint8_t code);
-
-// last_error_time (Unix epoch seconds, RAM-only - not persisted in NVRAM)
 uint32_t modbus_config_get_last_error_time(void);
 void modbus_config_set_last_error_time(uint32_t unix_time);
-
-// baud_rate
-uint32_t modbus_config_get_baud_rate(void);
-void modbus_config_set_baud_rate(uint32_t baud);
-
-// stop_bits: 1 (8N1, default) or 2 (8N2); other values rejected
-uint8_t modbus_config_get_stop_bits(void);
-bool modbus_config_set_stop_bits(uint8_t bits);
 
 #endif /* LIBMODBUSRTU_MODBUS_CONFIG_H_ */

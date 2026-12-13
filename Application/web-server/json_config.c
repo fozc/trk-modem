@@ -19,7 +19,7 @@
 #include "iec104_util.h"
 #include "iec104_config.h"
 #include "iec104_process.h"
-#include "app_nvram.h"
+#include "settings.h"
 #include "modbus_config.h"
 #include "modbus_process.h"
 #include "rf_config.h"
@@ -708,7 +708,7 @@ static bool parse_device_config_internal(config_reader_t *str,
             {
                 return false;
             }
-            dev->time = v32;
+            options->time = v32;
             options->has_time = true;
         }
         else if (match_key(str, JSON_SPAN_LITERAL("TimeZone")))
@@ -2286,7 +2286,6 @@ int parse_device_config(const char *json_str, modem_config_t *config,
     CSLOG("[JSON]   SimKartAPNSifresi: %s\r\n", config->apn.user_pass);
     CSLOG("[JSON]   NtpServer: %s\r\n", config->ntp_server);
     CSLOG("[JSON]   NtpServerPortu: %u\r\n", config->ntp_server_port);
-    CSLOG("[JSON]   Time: %lu\r\n", config->time);
     CSLOG("[JSON]   TimeZone: %ld\r\n", config->time_zone);
     CSLOG("[JSON]   PeriyodikModemResetPeriyodu: %lu\r\n",
           config->periodic_modem_reset_period);
@@ -2619,14 +2618,19 @@ const modem_config_t *get_device_config(void)
     return modem_config_get();
 }
 
-int set_device_config(const modem_config_t *config)
+int set_device_config(const modem_config_t *config, bool retain_outputs)
 {
     if (!config)
     {
         return -1;
     }
-    modem_config_set(config);
-    int res = modem_config_sync();
+
+    /* Modem ayarlari ve cikis koruma tek SYSTEM kaydinda. */
+    settings_system_t candidate = *settings_get_system();
+    modem_config_copy_writable(config, &candidate.modem);
+    candidate.retain_output_states = retain_outputs ? 1U : 0U;
+
+    const int res = (settings_save_system(&candidate) == NVRAM_OK) ? 0 : -1;
 
     CCSLOG(
         res == 0 ? XCOLOR_GREEN : XCOLOR_RED,
@@ -2637,36 +2641,8 @@ int set_device_config(const modem_config_t *config)
 }
 
 /* IEC Config Setter - Converts JSON format to NVRAM format */
-int set_iec_config(const jiec_config_t *config)
+static void fill_iec_global(const jiec_config_t *config, iec104_config_t *global)
 {
-    if (!config)
-    {
-        return -1;
-    }
-
-    if (!validate_iec_timeouts(config))
-    {
-        return -1;
-    }
-
-    if (UINT16_MAX < config->sbo_timeout)
-    {
-        return -1;
-    }
-
-    if (!validate_iec_addresses(config))
-    {
-        return -1;
-    }
-
-    // Create local config struct from current NVRAM state
-    iec104_config_t config_to_write = {0};
-    const iec104_config_t *current_config = iec104_config_get();
-    if (current_config)
-    {
-        config_to_write = *current_config; // Copy current config
-    }
-
     // Update fields from JSON config
     // Parse IP string to uint32_t (manual parsing, no sscanf)
     uint32_t ip = 0;
@@ -2694,91 +2670,91 @@ int set_iec_config(const jiec_config_t *config)
         ip = (octets[0] << 24U) | (octets[1] << 16U) | (octets[2] << 8U) |
              octets[3];
     }
-    config_to_write.scada_ip_address = ip;
-    config_to_write.scada_port = config->scada_port;
-    config_to_write.periodical_send_interval = config->periodical_send_interval;
-    config_to_write.t0_max = config->t0_timeout;
-    config_to_write.t1_max = config->t1_timeout;
-    config_to_write.t2_max = config->t2_timeout;
-    config_to_write.t3_max = config->t3_timeout;
-    config_to_write.k_max = config->k_max;
-    config_to_write.w_max = config->w_max;
-    config_to_write.sbo_execute_timeout = (uint16_t)config->sbo_timeout;
-    config_to_write.is_sbo_active = config->sbo_active ? 1 : 0;
-    config_to_write.originator_address = config->originator_address;
-    config_to_write.common_address = config->common_address;
-    config_to_write.ioa_aku_uyarisi =
+    global->scada_ip_address = ip;
+    global->scada_port = config->scada_port;
+    global->periodical_send_interval = config->periodical_send_interval;
+    global->t0_max = config->t0_timeout;
+    global->t1_max = config->t1_timeout;
+    global->t2_max = config->t2_timeout;
+    global->t3_max = config->t3_timeout;
+    global->k_max = config->k_max;
+    global->w_max = config->w_max;
+    global->sbo_execute_timeout = (uint16_t)config->sbo_timeout;
+    global->is_sbo_active = config->sbo_active ? 1 : 0;
+    global->originator_address = config->originator_address;
+    global->common_address = config->common_address;
+    global->ioa_aku_uyarisi =
         iec104_make_ioa_3byte(config->ioa_aku_uyarisi);
-    config_to_write.ioa_modem_reset =
+    global->ioa_modem_reset =
         iec104_make_ioa_3byte(config->ioa_modem_reset);
+}
 
-    // Write global config using config manager
-    iec104_config_set(&config_to_write);
-    app_nvram_set_ioa_io(&config->local_io);
+static void fill_iec_line(const jiec_config_t *config, uint32_t index, iec104_line_config_t *line)
+{
+    line->in_use = config->line.in_use[index];
+    line->temporary_fault =
+        iec104_make_ioa_3byte(config->line.temporary_fault_base[index]);
+    line->permanent_fault =
+        iec104_make_ioa_3byte(config->line.permanent_fault_base[index]);
 
-    // Write line config fields
-    for (uint32_t i = 0U; i < MAX_ARRAYS; i++)
+    if (!config->line.in_use[index])
     {
-        const iec104_line_config_t *current_line = iec104_get_line_config(i);
-        iec104_line_config_t line = {0};
-        if (NULL != current_line)
-        {
-            line = *current_line;
-        }
-        line.in_use = config->line.in_use[i];
-        line.temporary_fault =
-            iec104_make_ioa_3byte(config->line.temporary_fault_base[i]);
-        line.permanent_fault =
-            iec104_make_ioa_3byte(config->line.permanent_fault_base[i]);
-
-        if (!config->line.in_use[i])
-        {
-            iec104_set_line_config(i, &line);
-            continue;
-        }
-
-        line.in_use = true;
-
-        line.anlik_akim[PHASE_L1] =
-            iec104_make_ioa_3byte(config->line.ioa_r_anlik_akim[i]);
-        line.anlik_akim[PHASE_L2] =
-            iec104_make_ioa_3byte(config->line.ioa_s_anlik_akim[i]);
-        line.anlik_akim[PHASE_L3] =
-            iec104_make_ioa_3byte(config->line.ioa_t_anlik_akim[i]);
-
-        line.enerji_varyok[PHASE_L1] =
-            iec104_make_ioa_3byte(config->line.ioa_r_enerji_varyok[i]);
-        line.enerji_varyok[PHASE_L2] =
-            iec104_make_ioa_3byte(config->line.ioa_s_enerji_varyok[i]);
-        line.enerji_varyok[PHASE_L3] =
-            iec104_make_ioa_3byte(config->line.ioa_t_enerji_varyok[i]);
-
-        line.yuk_akimi_varyok[PHASE_L1] =
-            iec104_make_ioa_3byte(config->line.ioa_r_yuk_akimi_varyok[i]);
-        line.yuk_akimi_varyok[PHASE_L2] =
-            iec104_make_ioa_3byte(config->line.ioa_s_yuk_akimi_varyok[i]);
-        line.yuk_akimi_varyok[PHASE_L3] =
-            iec104_make_ioa_3byte(config->line.ioa_t_yuk_akimi_varyok[i]);
-
-        line.rf_haberlesme_varyok[PHASE_L1] =
-            iec104_make_ioa_3byte(config->line.ioa_r_rfhab_varyok[i]);
-        line.rf_haberlesme_varyok[PHASE_L2] =
-            iec104_make_ioa_3byte(config->line.ioa_s_rfhab_varyok[i]);
-        line.rf_haberlesme_varyok[PHASE_L3] =
-            iec104_make_ioa_3byte(config->line.ioa_t_rfhab_varyok[i]);
-        line.trip_failed[PHASE_L1] =
-            iec104_make_ioa_3byte(config->line.ioa_r_trip_failed[i]);
-        line.trip_failed[PHASE_L2] =
-            iec104_make_ioa_3byte(config->line.ioa_s_trip_failed[i]);
-        line.trip_failed[PHASE_L3] =
-            iec104_make_ioa_3byte(config->line.ioa_t_trip_failed[i]);
-
-        iec104_set_line_config(i, &line);
+        return;
     }
 
-    int res = iec104_config_sync();
-    if (0 == res)
-    {
+    line->in_use = true;
+
+    line->anlik_akim[PHASE_L1] =
+        iec104_make_ioa_3byte(config->line.ioa_r_anlik_akim[index]);
+    line->anlik_akim[PHASE_L2] =
+        iec104_make_ioa_3byte(config->line.ioa_s_anlik_akim[index]);
+    line->anlik_akim[PHASE_L3] =
+        iec104_make_ioa_3byte(config->line.ioa_t_anlik_akim[index]);
+
+    line->enerji_varyok[PHASE_L1] =
+        iec104_make_ioa_3byte(config->line.ioa_r_enerji_varyok[index]);
+    line->enerji_varyok[PHASE_L2] =
+        iec104_make_ioa_3byte(config->line.ioa_s_enerji_varyok[index]);
+    line->enerji_varyok[PHASE_L3] =
+        iec104_make_ioa_3byte(config->line.ioa_t_enerji_varyok[index]);
+
+    line->yuk_akimi_varyok[PHASE_L1] =
+        iec104_make_ioa_3byte(config->line.ioa_r_yuk_akimi_varyok[index]);
+    line->yuk_akimi_varyok[PHASE_L2] =
+        iec104_make_ioa_3byte(config->line.ioa_s_yuk_akimi_varyok[index]);
+    line->yuk_akimi_varyok[PHASE_L3] =
+        iec104_make_ioa_3byte(config->line.ioa_t_yuk_akimi_varyok[index]);
+
+    line->rf_haberlesme_varyok[PHASE_L1] =
+        iec104_make_ioa_3byte(config->line.ioa_r_rfhab_varyok[index]);
+    line->rf_haberlesme_varyok[PHASE_L2] =
+        iec104_make_ioa_3byte(config->line.ioa_s_rfhab_varyok[index]);
+    line->rf_haberlesme_varyok[PHASE_L3] =
+        iec104_make_ioa_3byte(config->line.ioa_t_rfhab_varyok[index]);
+    line->trip_failed[PHASE_L1] =
+        iec104_make_ioa_3byte(config->line.ioa_r_trip_failed[index]);
+    line->trip_failed[PHASE_L2] =
+        iec104_make_ioa_3byte(config->line.ioa_s_trip_failed[index]);
+    line->trip_failed[PHASE_L3] =
+        iec104_make_ioa_3byte(config->line.ioa_t_trip_failed[index]);
+}
+
+/* Aday dogrulamadan sonra ayri cercevede kurulur: 676 baytlik aday,
+ * validate_iec_addresses() cercevesiyle ayni anda yiginda bulunmaz (14.6). */
+static __attribute__((noinline)) int save_iec_config(const jiec_config_t *config)
+{
+    settings_iec104_t candidate = *settings_get_iec104();
+
+    fill_iec_global(config, &candidate.global);
+    candidate.local_io = config->local_io;
+
+    for (uint32_t i = 0U; i < MAX_ARRAYS; i++) {
+        fill_iec_line(config, i, &candidate.line[i]);
+    }
+
+    const int res = (settings_save_iec104(&candidate) == NVRAM_OK) ? 0 : -1;
+
+    if (0 == res) {
         iec104_process_config_changed();
     }
 
@@ -2786,6 +2762,31 @@ int set_iec_config(const jiec_config_t *config)
            res == 0 ? "[IEC104] IEC config synchronized successfully\r\n"
                     : "[IEC104] ERROR: IEC config synchronization failed\r\n");
     return res;
+}
+
+int set_iec_config(const jiec_config_t *config)
+{
+    if (!config)
+    {
+        return -1;
+    }
+
+    if (!validate_iec_timeouts(config))
+    {
+        return -1;
+    }
+
+    if (UINT16_MAX < config->sbo_timeout)
+    {
+        return -1;
+    }
+
+    if (!validate_iec_addresses(config))
+    {
+        return -1;
+    }
+
+    return save_iec_config(config);
 }
 
 /* Modbus Config Setter - Converts JSON format to NVRAM format */
@@ -2811,54 +2812,33 @@ int set_modbus_config(const jmodbus_configs_t *config)
         return -1;
     }
 
-    /* Create local config struct from current NVRAM state */
-    modbus_configs_t config_to_write = {0};
+    /* Mevcut kalici ayardan kopya: basarisiz kayit RAM'e hic girmez. */
+    modbus_configs_t config_to_write = *modbus_config_get();
 
-    const modbus_configs_t *current_config = modbus_config_get();
-    if (current_config)
-    {
-        config_to_write = *current_config; // Copy current config
-    }
-
-    /* Eski calisma yapilandirmasini koru: Flash sync'i basarisiz olursa
-     * bu kopya RAM'e geri yazilir; rollback islem-ici kopya oldugu icin
-     * kendisi basarisiz olamaz (MB-07). */
-    modbus_configs_t previous_config = config_to_write;
-
-    /* Update fields from JSON config (register addresses fixed) */
     config_to_write.device_addr = config->device_addr;
-    config_to_write.stop_bits = config->stop_bits;
-    config_to_write.last_error_code = config->last_error_code;
-    config_to_write.baud_rate = config->baud_rate;
+    config_to_write.stop_bits   = config->stop_bits;
+    config_to_write.baud_rate   = config->baud_rate;
 
-    modbus_config_set(&config_to_write);
-
-    int res = modbus_config_sync();
-    CCSLOG(res == 0 ? XCOLOR_GREEN : XCOLOR_RED,
-           res == 0
+    const nvram_result_t result = modbus_config_save(&config_to_write);
+    CCSLOG(result == NVRAM_OK ? XCOLOR_GREEN : XCOLOR_RED,
+           result == NVRAM_OK
                ? "[MODBUS] Modbus config synchronized successfully\r\n"
                : "[MODBUS] ERROR: Modbus config synchronization failed\r\n");
 
-    if (res == 0)
-    {
-        /* Persist basarili: UART'a uygula. Apply basarisizsa web yine
-         * basari GORMEMELI - donus -1'dir; RAM/Flash yeni degeri tasir,
-         * UART eski ayarinda calisir ve apply boot'ta tekrar denenir. */
-        if (modbus_process_notify_config_changed() != 0)
-        {
-            CCSLOG(
-                XCOLOR_RED,
-                "[MODBUS] ERROR: config persisted but UART apply failed\r\n");
-            return -1;
-        }
-        return 0;
+    if (result != NVRAM_OK) {
+        return -1;
     }
 
-    /* Sync basarisiz: RAM eski calisma degerlerine doner (RAM/Flash/UART
-     * tutarli, hepsi eski degerde), runtime uygulamasi tetiklenmez ve
-     * web'e basarisiz bildirilir. */
-    modbus_config_set(&previous_config);
-    return -1;
+    /* Persist basarili: UART'a uygula. Apply basarisizsa web yine basari
+     * gormemeli; Flash yeni degeri tasir, UART eski ayarda calisir ve apply
+     * boot'ta tekrar denenir. */
+    if (modbus_process_notify_config_changed() != 0)
+    {
+        CCSLOG(XCOLOR_RED, "[MODBUS] ERROR: config persisted but UART apply failed\r\n");
+        return -1;
+    }
+
+    return 0;
 }
 
 /*** end of file ***/

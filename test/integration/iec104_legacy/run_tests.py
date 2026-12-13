@@ -31,7 +31,8 @@ BUILD = ROOT / "test/build/iec104-legacy"
 SOURCES = [ROOT / "Application/libiec104" / name for name in
            ("iec104.c", "iec104_config.c", "iec104_util.c", "cp56time2a.c")]
 SOURCES += [ROOT / "test/support_sources" / name for name in
-            ("iec104_platform_fake.c", "iec104_legacy_fixture.c")]
+            ("iec104_platform_fake.c", "iec104_legacy_fixture.c",
+             "settings_fake.c")]
 EXCLUDED_DIRS = ("iec104_stack", "iec104_modem")
 
 # Fixture sabitleri (test/support_sources/iec104_legacy_fixture.c).

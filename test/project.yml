@@ -291,12 +291,6 @@
         - -Wno-array-parameter
         - -flto
         - -O2
-      test_nvram_sync:
-        - -Wno-conversion
-        - -Wno-sign-conversion
-        - -Wno-unused-function
-        - -Wno-unused-variable
-        - -Wno-sign-compare
       test_spi_flash_log:
         - -Wno-conversion
         - -Wno-sign-conversion

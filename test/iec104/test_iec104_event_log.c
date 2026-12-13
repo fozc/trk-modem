@@ -14,10 +14,9 @@
 #include "crc32.h"
 #include "mock_w25qxx.h"
 #include "mock_spi.h"
-#include "mock_app_nvram.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"
-#include "mock_breaker.h"
+#include "mock_iec104_config.h"
 #include "mock_utils.h"
 #include <string.h>
 
@@ -337,8 +336,8 @@ void test_inner_crc_and_unknown_kind_are_skipped_even_with_valid_outer_crc(void)
         }
         write_flash_record(0U, 0U, &valid);
         write_flash_record(1U, 1U, &invalid);
-        persisted_replay_state = (iec104_evtlog_state_t)
-            {.has_unsent = 1U, .unsent_low = 0U, .unsent_high = 1U};
+        store_replay_state((iec104_evtlog_state_t)
+            {.has_unsent = 1U, .unsent_low = 0U, .unsent_high = 1U});
         reboot_fixture();
         iec104_event_record_t stored;
         uint16_t seq;
@@ -407,8 +406,8 @@ void test_sequence_wrap_replays_newest_first_after_restart(void)
     const iec104_event_record_t second = fault_record(200U);
     write_flash_record(0U, 65534U, &first);
     write_flash_record(1U, 0U, &second);
-    persisted_replay_state = (iec104_evtlog_state_t)
-        {.has_unsent = 1U, .unsent_low = 65534U, .unsent_high = 0U};
+    store_replay_state((iec104_evtlog_state_t)
+        {.has_unsent = 1U, .unsent_low = 65534U, .unsent_high = 0U});
     reboot_fixture();
     iec104_event_record_t stored;
     uint16_t seq;
@@ -825,17 +824,17 @@ void test_startup_range_check_handles_seq_wrap(void)
         TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
     }
 
-    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65530U, .unsent_high = 2U, .has_unsent = 1U};
+    store_replay_state((iec104_evtlog_state_t){.unsent_low = 65530U, .unsent_high = 2U, .has_unsent = 1U});
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(65530U, replay_state.unsent_low);
     TEST_ASSERT_EQUAL_UINT16(2U, replay_state.unsent_high);
 
-    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65530U, .unsent_high = 5U, .has_unsent = 1U};
+    store_replay_state((iec104_evtlog_state_t){.unsent_low = 65530U, .unsent_high = 5U, .has_unsent = 1U});
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(65530U, replay_state.unsent_low);
     TEST_ASSERT_EQUAL_UINT16(2U, replay_state.unsent_high);
 
-    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 4U, .unsent_high = 5U, .has_unsent = 1U};
+    store_replay_state((iec104_evtlog_state_t){.unsent_low = 4U, .unsent_high = 5U, .has_unsent = 1U});
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT8(0U, replay_state.has_unsent);
 }
@@ -887,7 +886,7 @@ void test_new_record_after_failed_clear_with_far_old_range_is_replayed(void)
     sync_fails = true;
     TEST_ASSERT_FALSE(iec104_event_log_clear());
     sync_fails = false;
-    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 32768U, .unsent_high = 32768U, .has_unsent = 1U};
+    store_replay_state((iec104_evtlog_state_t){.unsent_low = 32768U, .unsent_high = 32768U, .has_unsent = 1U});
     reboot_fixture();
 
     TEST_ASSERT_TRUE(iec104_event_log_add(&record, &new_seq));
@@ -901,7 +900,7 @@ void test_new_record_after_failed_clear_with_far_old_range_is_replayed(void)
 void test_unsent_count_across_seq_wrap_skips_0xffff(void)
 {
     add_records(3U);
-    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65534U, .unsent_high = 0U, .has_unsent = 1U};
+    store_replay_state((iec104_evtlog_state_t){.unsent_low = 65534U, .unsent_high = 0U, .has_unsent = 1U});
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
 }
@@ -910,7 +909,7 @@ void test_unsent_count_across_seq_wrap_skips_0xffff(void)
 void test_startup_clamp_at_last_seq_before_wrap(void)
 {
     add_records(SEQ_SPACE_RECORD_COUNT);
-    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65530U, .unsent_high = 3U, .has_unsent = 1U};
+    store_replay_state((iec104_evtlog_state_t){.unsent_low = 65530U, .unsent_high = 3U, .has_unsent = 1U});
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT8(1U, replay_state.has_unsent);
     TEST_ASSERT_EQUAL_UINT16(65530U, replay_state.unsent_low);
@@ -929,7 +928,7 @@ void test_startup_clears_range_near_last_seq_when_log_is_empty(void)
     TEST_ASSERT_FALSE(iec104_event_log_clear());
     sync_fails = false;
 
-    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65533U, .unsent_high = 65534U, .has_unsent = 1U};
+    store_replay_state((iec104_evtlog_state_t){.unsent_low = 65533U, .unsent_high = 65534U, .has_unsent = 1U});
     reboot_fixture();
     TEST_ASSERT_EQUAL_UINT8(0U, replay_state.has_unsent);
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
@@ -941,11 +940,12 @@ void test_startup_keeps_range_when_log_cannot_be_read(void)
 {
     add_records(2U);
     TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+    const iec104_evtlog_state_t before = persisted_state();
     read_fails = true;
-    replay_state = persisted_replay_state;
-    (void)iec104_event_log_init();
+    TEST_ASSERT_FALSE(iec104_event_log_init());
     read_fails = false;
-    TEST_ASSERT_EQUAL_MEMORY(&persisted_replay_state, &replay_state, sizeof(replay_state));
+    const iec104_evtlog_state_t after = persisted_state();
+    TEST_ASSERT_EQUAL_MEMORY(&before, &after, sizeof(before));
 }
 
 /* Halka sinirlari: sektor basina 141 kayit, 8 sektor. 987 = yedi sektor
@@ -1117,6 +1117,56 @@ void test_clear_does_not_erase_when_head_cannot_be_resolved(void)
     TEST_ASSERT_FALSE(iec104_event_log_clear());
     read_fails = false;
     TEST_ASSERT_EQUAL_UINT32(calls_before, erase_calls);
+}
+
+/* Replay gunlugu acildi ama en yeni aralik kaydi okunamadi: aralik bilinmez,
+ * halkadaki butun kayitlar gonderilmemis sayilir (kayip yerine tekrar). */
+void test_unreadable_replay_state_replays_the_whole_ring(void)
+{
+    add_records(3U);
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+    iec104_event_record_t stored;
+    uint16_t seq;
+    for (uint32_t index = 0U; index < 2U; index++)
+    {
+        TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+        iec104_event_log_mark_sent(seq);
+    }
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+
+    /* Ayni Flash ile acilistaki son replay okumasi en yeni kaydin okunmasidir. */
+    replay_read_count = 0U;
+    reboot_fixture();
+    replay_read_fail_at = replay_read_count;
+    replay_read_count = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_init());
+    replay_read_fail_at = 0U;
+
+    /* Sayac aralik genisligidir (F15); kesin kayit sayisi replay ile sinanir. */
+    TEST_ASSERT_TRUE(iec104_event_log_get_unsent_count() >= 3U);
+    uint32_t replayed = 0U;
+    while (iec104_event_log_read_newest_unsent(&stored, &seq) && (replayed < 10U))
+    {
+        replayed++;
+        iec104_event_log_mark_sent(seq);
+    }
+    TEST_ASSERT_EQUAL_UINT32(3U, replayed);
+}
+
+/* Replay gunlugu hic acilamazsa olay gunlugu baslamaz; kalici aralik degismez. */
+void test_event_log_init_fails_when_replay_log_cannot_be_opened(void)
+{
+    add_records(2U);
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+    const iec104_evtlog_state_t before = persisted_state();
+    replay_read_fail_at = 1U;
+    replay_read_count = 0U;
+    TEST_ASSERT_FALSE(iec104_event_log_init());
+    replay_read_fail_at = 0U;
+    const iec104_evtlog_state_t after = persisted_state();
+    TEST_ASSERT_EQUAL_MEMORY(&before, &after, sizeof(before));
 }
 
 /*** end of file ***/

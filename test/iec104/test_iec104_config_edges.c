@@ -5,47 +5,33 @@
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  *
- * Verify configuration ownership, failure paths and fault IOA boundaries.
+ * IEC104 ayar getter'larinin IEC104 blogundan okunmasi ve ariza IOA sinirlari.
+ * T3 araligi kayittan once web dogrulamasinda sinanir (test_http_iec_config_scenario).
  */
 
 #include "unity.h"
 #include "iec104_config.h"
 #include "iec104_util.h"
-#include "mock_app_nvram.h"
+#include "settings_fake.h"
 #include <string.h>
 
 TEST_SOURCE_FILE("iec104_util.c")
+TEST_SOURCE_FILE("settings_fake.c")
 
-static iec104_config_t config;
-static breaker_t breaker;
+#define config  (settings_fake_iec104()->global)
 
 void setUp(void)
 {
-    (void)memset(&config, 0, sizeof(config));
-    (void)memset(&breaker, 0, sizeof(breaker));
-    app_nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
-    app_nvram_get_breaker_rw_IgnoreAndReturn(&breaker);
+    settings_fake_reset();
 }
 
 void tearDown(void)
 {
 }
 
-void test_config_null_preserves_owned_copy_and_sync_returns_failure(void)
+void test_config_get_reads_the_settings_block(void)
 {
-    const iec104_config_t input =
-    {
-        .scada_ip_address = 0xC0A80101U, .scada_port = 2404U,
-        .common_address = 7U, .k_max = 12U, .w_max = 8U, .t3_max = 60U
-    };
-    iec104_config_set(&input);
-    iec104_config_set(NULL);
-    TEST_ASSERT_EQUAL_PTR(&config, iec104_config_get());
-    TEST_ASSERT_EQUAL_MEMORY(&input, &config, sizeof(input));
-    app_nvram_sync_ExpectAndReturn(false, -7);
-    TEST_ASSERT_EQUAL_INT(-7, iec104_config_sync());
-    app_nvram_sync_ExpectAndReturn(false, 0);
-    TEST_ASSERT_EQUAL_INT(0, iec104_config_sync());
+    TEST_ASSERT_EQUAL_PTR(&settings_get_iec104()->global, iec104_config_get());
 }
 
 void test_config_scalar_fields_preserve_zero_and_full_width_values(void)
@@ -57,76 +43,63 @@ void test_config_scalar_fields_preserve_zero_and_full_width_values(void)
         const uint8_t byte = (0U == index) ? 0U : UINT8_MAX;
         const ioa_3byte_t ioa = iec104_make_ioa_3byte(word);
 
-        iec104_config_set_scada_ip(word);
-        iec104_config_set_scada_port(half);
-        iec104_config_set_periodical_send_interval(word);
-        iec104_config_set_t0_max(half);
-        iec104_config_set_t1_max(half);
-        iec104_config_set_t2_max(half);
-        iec104_config_set_t3_max(half);
-        iec104_config_set_k_max(byte);
-        iec104_config_set_w_max(byte);
-        iec104_config_set_sbo_execute_timeout(half);
-        iec104_config_set_is_sbo_active(byte);
-        iec104_config_set_originator_address(byte);
-        iec104_config_set_common_address(half);
-        iec104_config_set_ioa_aku_uyarisi(ioa);
-        iec104_config_set_ioa_modem_reset(ioa);
+        config.scada_ip_address         = word;
+        config.scada_port               = half;
+        config.periodical_send_interval = word;
+        config.t0_max                   = half;
+        config.t1_max                   = half;
+        config.t2_max                   = half;
+        config.t3_max                   = half;
+        config.k_max                    = byte;
+        config.w_max                    = byte;
+        config.sbo_execute_timeout      = half;
+        config.is_sbo_active            = byte;
+        config.originator_address       = byte;
+        config.common_address           = half;
+        config.ioa_aku_uyarisi          = ioa;
+        config.ioa_modem_reset          = ioa;
 
         TEST_ASSERT_EQUAL_UINT32(word, iec104_config_get_scada_ip());
         TEST_ASSERT_EQUAL_UINT16(half, iec104_config_get_scada_port());
-        TEST_ASSERT_EQUAL_UINT32(word,
-            iec104_config_get_periodical_send_interval());
+        TEST_ASSERT_EQUAL_UINT32(word, iec104_config_get_periodical_send_interval());
         TEST_ASSERT_EQUAL_UINT16(half, iec104_config_get_t0_max());
         TEST_ASSERT_EQUAL_UINT16(half, iec104_config_get_t1_max());
         TEST_ASSERT_EQUAL_UINT16(half, iec104_config_get_t2_max());
-        TEST_ASSERT_EQUAL_UINT16(0U, iec104_config_get_t3_max());
+        TEST_ASSERT_EQUAL_UINT16(half, iec104_config_get_t3_max());
         TEST_ASSERT_EQUAL_UINT8(byte, iec104_config_get_k_max());
         TEST_ASSERT_EQUAL_UINT8(byte, iec104_config_get_w_max());
-        TEST_ASSERT_EQUAL_UINT16(half,
-            iec104_config_get_sbo_execute_timeout());
+        TEST_ASSERT_EQUAL_UINT16(half, iec104_config_get_sbo_execute_timeout());
         TEST_ASSERT_EQUAL_UINT8(byte, iec104_config_get_is_sbo_active());
         TEST_ASSERT_EQUAL_UINT8(byte, iec104_config_get_originator_address());
         TEST_ASSERT_EQUAL_UINT16(half, iec104_config_get_common_address());
-        TEST_ASSERT_TRUE(iec104_ioa_3byte_equals(ioa,
-            iec104_config_get_ioa_aku_uyarisi()));
-        TEST_ASSERT_TRUE(iec104_ioa_3byte_equals(ioa,
-            iec104_config_get_ioa_modem_reset()));
+        TEST_ASSERT_TRUE(iec104_ioa_3byte_equals(ioa, iec104_config_get_ioa_aku_uyarisi()));
+        TEST_ASSERT_TRUE(iec104_ioa_3byte_equals(ioa, iec104_config_get_ioa_modem_reset()));
     }
 }
 
-void test_line_rejects_invalid_index_null_and_busy_without_mutation(void)
+void test_line_getters_reject_invalid_index(void)
 {
-    const iec104_line_config_t input = {.in_use = 1U};
-    const breaker_t before = breaker;
-
-    TEST_ASSERT_FALSE(iec104_set_line_config(MAX_POWER_LINE_COUNT, &input));
-    TEST_ASSERT_FALSE(iec104_set_line_config(UINT32_MAX, &input));
-    TEST_ASSERT_FALSE(iec104_set_line_config(0U, NULL));
     TEST_ASSERT_NULL(iec104_get_line_config(MAX_POWER_LINE_COUNT));
+    TEST_ASSERT_NULL(iec104_get_line_config(UINT32_MAX));
+    TEST_ASSERT_FALSE(iec104_is_line_in_use(MAX_POWER_LINE_COUNT));
     TEST_ASSERT_FALSE(iec104_is_line_in_use(UINT32_MAX));
-    app_nvram_is_busy_ExpectAndReturn(true);
-    TEST_ASSERT_FALSE(iec104_set_line_config(0U, &input));
-    TEST_ASSERT_EQUAL_MEMORY(&before, &breaker, sizeof(before));
 }
 
-void test_all_line_copies_are_independent_and_zero_disables_use(void)
+void test_each_line_reads_its_own_block_entry_and_zero_disables_use(void)
 {
     for (uint32_t feeder = 0U; MAX_POWER_LINE_COUNT > feeder; feeder++)
     {
-        iec104_line_config_t input = {.in_use = 2U};
-        input.temporary_fault = iec104_make_ioa_3byte(100000U + feeder);
-        app_nvram_is_busy_ExpectAndReturn(false);
-        TEST_ASSERT_TRUE(iec104_set_line_config(feeder, &input));
-        TEST_ASSERT_EQUAL_MEMORY(&input, iec104_get_line_config(feeder),
-                                 sizeof(input));
-        TEST_ASSERT_TRUE(iec104_is_line_in_use(feeder));
-        input.in_use = 0U;
+        settings_fake_iec104()->line[feeder].in_use = 2U;
+        settings_fake_iec104()->line[feeder].temporary_fault = iec104_make_ioa_3byte(100000U + feeder);
+    }
+    for (uint32_t feeder = 0U; MAX_POWER_LINE_COUNT > feeder; feeder++)
+    {
+        TEST_ASSERT_EQUAL_PTR(&settings_get_iec104()->line[feeder], iec104_get_line_config(feeder));
+        TEST_ASSERT_EQUAL_UINT32(100000U + feeder,
+            iec104_ioa_3byte_to_uint32(iec104_get_line_config(feeder)->temporary_fault));
         TEST_ASSERT_TRUE(iec104_is_line_in_use(feeder));
     }
-    const iec104_line_config_t empty = {0};
-    app_nvram_is_busy_ExpectAndReturn(false);
-    TEST_ASSERT_TRUE(iec104_set_line_config(0U, &empty));
+    settings_fake_iec104()->line[0].in_use = 0U;
     TEST_ASSERT_FALSE(iec104_is_line_in_use(0U));
     TEST_ASSERT_TRUE(iec104_is_line_in_use(MAX_POWER_LINE_COUNT - 1U));
 }
@@ -177,10 +150,8 @@ void test_fault_ioas_cover_every_feeder_phase_record_and_field(void)
 {
     for (uint32_t feeder = 0U; MAX_POWER_LINE_COUNT > feeder; feeder++)
     {
-        breaker.line[feeder].iec104.temporary_fault =
-            iec104_make_ioa_3byte(100000U);
-        breaker.line[feeder].iec104.permanent_fault =
-            iec104_make_ioa_3byte(200000U);
+        settings_fake_iec104()->line[feeder].temporary_fault = iec104_make_ioa_3byte(100000U);
+        settings_fake_iec104()->line[feeder].permanent_fault = iec104_make_ioa_3byte(200000U);
         for (uint8_t phase = 0U; PHASE_MAX > phase; phase++)
         {
             check_fault_phase(feeder, phase);
@@ -213,25 +184,5 @@ void test_fault_ioas_reject_each_out_of_range_dimension(void)
         iec104_get_feeder_permanent_fault_base_ioa(0U, UINT8_MAX)));
 }
 
-
-
-void test_t3_setters_reject_invalid_values_without_changing_valid_state(void)
-{
-    const uint16_t valid[] = {20U, 60U, 256U, 65525U};
-    const uint16_t invalid[] = {0U, 19U, 65526U, 65535U};
-    for (size_t index = 0U; index < 4U; index++)
-    {
-        iec104_config_set_t3_max(valid[index]);
-        TEST_ASSERT_EQUAL_UINT16(valid[index], iec104_config_get_t3_max());
-        iec104_config_set_t3_max(invalid[index]);
-        TEST_ASSERT_EQUAL_UINT16(valid[index], iec104_config_get_t3_max());
-        iec104_config_t input = config;
-        input.t3_max = invalid[index];
-        input.common_address = 999U;
-        iec104_config_set(&input);
-        TEST_ASSERT_EQUAL_UINT16(valid[index], config.t3_max);
-        TEST_ASSERT_EQUAL_UINT16(0U, config.common_address);
-    }
-}
 
 /*** end of file ***/

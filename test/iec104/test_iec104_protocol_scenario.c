@@ -15,11 +15,13 @@
 #include "iec104_util.h"
 #include "iec104_types.h"
 #include "iec104_platform_fake.h"
+#include "settings_fake.h"
 
 #define TEST_CHECK(condition, message) \
     TEST_ASSERT_TRUE_MESSAGE((condition), (message))
 
 TEST_SOURCE_FILE("iec104_platform_fake.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("iec104_config.c")
 TEST_SOURCE_FILE("iec104_util.c")
 TEST_SOURCE_FILE("cp56time2a.c")
@@ -367,7 +369,7 @@ static void configure_periodic_line(uint32_t index)
         line.yuk_akimi_varyok[phase] = iec104_make_ioa_3byte(3000U + offset);
         line.rf_haberlesme_varyok[phase] = iec104_make_ioa_3byte(4000U + offset);
     }
-    TEST_ASSERT_TRUE(iec104_set_line_config(index, &line));
+    settings_fake_iec104()->line[index] = line;
 }
 
 void test_periodic_disabled_and_before_deadline_emit_nothing(void)
@@ -731,7 +733,7 @@ void test_full_temporary_and_permanent_history_preserves_every_field_on_wire(voi
         iec104_line_config_t mapped = {.in_use = 1U};
         mapped.temporary_fault = iec104_make_ioa_3byte(100000U);
         mapped.permanent_fault = iec104_make_ioa_3byte(200000U);
-        TEST_ASSERT_TRUE(iec104_set_line_config(0U, &mapped));
+        settings_fake_iec104()->line[0U] = mapped;
         const fault_log_type_t type = (0U == kind) ?
             FAULT_LOG_TYPE_TEMPORARY : FAULT_LOG_TYPE_PERMANENT;
         for (uint8_t phase = 0U; PHASE_MAX > phase; phase++)
@@ -1044,7 +1046,7 @@ void test_station_interrogation_sends_untimed_values_and_quality(void)
                 iec104_make_ioa_3byte(base + 60U);
             line.trip_failed[phase] = iec104_make_ioa_3byte(base + 70U);
         }
-        TEST_ASSERT_TRUE(iec104_set_line_config(feeder, &line));
+        settings_fake_iec104()->line[feeder] = line;
     }
     uint8_t frame[16];
     build_interrogation(frame, 0U, iec104_get_send_sn(),
@@ -2180,7 +2182,7 @@ void test_fault_ioa_getters_match_reserved_window_boundaries(void)
         iec104_line_config_t line = {0};
         line.temporary_fault = iec104_make_ioa_3byte(100000U + feeder * 1000U);
         line.permanent_fault = iec104_make_ioa_3byte(200000U + feeder * 1000U);
-        TEST_ASSERT_TRUE(iec104_set_line_config(feeder, &line));
+        settings_fake_iec104()->line[feeder] = line;
         TEST_ASSERT_EQUAL_UINT32(100000U + feeder * 1180U,
             iec104_ioa_3byte_to_uint32(
                 iec104_get_feeder_temporary_fault_ariza_akimi_ioa(
@@ -2206,7 +2208,7 @@ void test_event_replay_preserves_load_present_bit_on_wire(void)
         iec104_line_config_t line = {0};
         line.temporary_fault = iec104_make_ioa_3byte(100000U);
         line.permanent_fault = iec104_make_ioa_3byte(200000U);
-        TEST_ASSERT_TRUE(iec104_set_line_config(0U, &line));
+        settings_fake_iec104()->line[0U] = line;
         record.info.nominal_current_status = (0U != load);
         record.info.power_status = 1U;
         record.info.type = (0U != load);
@@ -2275,13 +2277,13 @@ void test_operator_ack_collision_checks_inactive_points_and_fault_ranges(void)
     setup(12U, 8U);
     iec104_line_config_t line = {0};
     line.trip_failed[PHASE_L2] = iec104_make_ioa_3byte(300023U);
-    TEST_ASSERT_TRUE(iec104_set_line_config(0U, &line));
+    settings_fake_iec104()->line[0U] = line;
     TEST_ASSERT_FALSE(iec104_alarm_ack_range_available());
     line.trip_failed[PHASE_L2] = iec104_make_ioa_3byte(300024U);
-    TEST_ASSERT_TRUE(iec104_set_line_config(0U, &line));
+    settings_fake_iec104()->line[0U] = line;
     TEST_ASSERT_TRUE(iec104_alarm_ack_range_available());
     line.temporary_fault = iec104_make_ioa_3byte(299999U);
-    TEST_ASSERT_TRUE(iec104_set_line_config(0U, &line));
+    settings_fake_iec104()->line[0U] = line;
     TEST_ASSERT_FALSE(iec104_alarm_ack_range_available());
 }
 
@@ -2290,7 +2292,7 @@ void test_alarm_event_uses_configured_ioa_value_quality_and_original_time(void)
     setup(2U, 2U);
     iec104_line_config_t line = {0};
     line.trip_failed[PHASE_L2] = iec104_make_ioa_3byte(123456U);
-    TEST_ASSERT_TRUE(iec104_set_line_config(0U, &line));
+    settings_fake_iec104()->line[0U] = line;
     iec104_event_record_t record = {.kind = IEC104_EVENT_TRIP_FAILURE,
         .payload.alarm = {.feeder = 0U, .phase = PHASE_L2, .active = 1U}};
     record.payload.alarm.time =
@@ -2329,7 +2331,7 @@ void test_alarm_event_transport_failure_and_missing_ioa_are_not_sent(void)
     TEST_ASSERT_EQUAL_UINT16(0U, tx_count);
     iec104_line_config_t line = {0};
     line.trip_failed[PHASE_L1] = iec104_make_ioa_3byte(1070U);
-    TEST_ASSERT_TRUE(iec104_set_line_config(0U, &line));
+    settings_fake_iec104()->line[0U] = line;
     transport_budget = 0;
     TEST_ASSERT_FALSE(iec104_emit_event_record(&record));
     TEST_ASSERT_EQUAL_UINT16(0U, iec104_get_k());
@@ -2360,7 +2362,7 @@ void test_current_rf_alarm_snapshot_resumes_with_window_one(void)
             line.trip_failed[phase] =
                 iec104_make_ioa_3byte(1070U + feeder * 100U + (uint32_t)phase);
         }
-        TEST_ASSERT_TRUE(iec104_set_line_config(feeder, &line));
+        settings_fake_iec104()->line[feeder] = line;
     }
     TEST_ASSERT_TRUE(iec104_send_rf_communication_states(COT_SPONTANEOUS));
     TEST_ASSERT_EQUAL_UINT16(2U, tx_count);
@@ -2412,7 +2414,7 @@ static iec104_event_record_t tracked_fault(void)
     acknowledged_record = 0U;
     iec104_line_config_t line = {0};
     line.temporary_fault = iec104_make_ioa_3byte(100000U);
-    TEST_ASSERT_TRUE(iec104_set_line_config(0U, &line));
+    settings_fake_iec104()->line[0U] = line;
     return (iec104_event_record_t){.kind = IEC104_EVENT_FAULT};
 }
 
@@ -2720,7 +2722,7 @@ void test_received_frame_restarts_idle_window_but_partial_bytes_do_not(void)
 void test_active_t3_remains_unchanged_until_reinitialization(void)
 {
     setup_idle_timeout(60U);
-    iec104_config_set_t3_max(120U);
+    settings_fake_iec104()->global.t3_max = 120U;
     TEST_ASSERT_EQUAL_UINT16(120U, iec104_config_get_t3_max());
     TEST_ASSERT_EQUAL_UINT16(60U, iec104_get_t3_timeout());
     setup_idle_timeout(120U);
@@ -2847,7 +2849,7 @@ static void configure_live_ioas(void)
                      feeder * 3U + phase));
             }
         }
-        TEST_ASSERT_TRUE(iec104_set_line_config(feeder, &line));
+        settings_fake_iec104()->line[feeder] = line;
     }
 }
 
@@ -3141,7 +3143,7 @@ static void setup_battery(void)
         .k_max = 1U, .w_max = 32U, .t1_max = 15U, .t2_max = 10U,
         .t3_max = 60U};
     iec104_init(&io, &cfg);
-    iec104_config_set_ioa_aku_uyarisi(iec104_make_ioa_3byte(10000U));
+    settings_fake_iec104()->global.ioa_aku_uyarisi = iec104_make_ioa_3byte(10000U);
     battery_quality = (siq_t){.invalid = 1U};
     start_link();
 }

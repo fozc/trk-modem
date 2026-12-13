@@ -26,7 +26,6 @@ TEST_SOURCE_FILE("power_board_scp.c")
 #include "mock_modbus_gsm_stats.h"
 #include "mock_breaker.h"
 #include "mock_rf.h"
-#include "mock_app_nvram.h"
 #include "mock_fault_log.h"
 #include "modbus_rtu_slave.h"
 #include "modbus_power_stats.h"

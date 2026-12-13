@@ -24,7 +24,7 @@
 #include "mock_fault_log.h"
 #include "mock_w25qxx.h"
 #include "mock_spi.h"
-#include "mock_app_nvram.h"
+#include "settings_fake.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"
 #include "mock_breaker.h"
@@ -43,6 +43,7 @@
 #include <string.h>
 
 TEST_SOURCE_FILE("flash_storage.c")
+TEST_SOURCE_FILE("settings_fake.c")
 TEST_SOURCE_FILE("contiki_replay_scheduler.c")
 TEST_SOURCE_FILE("spi_flash_log.c")
 TEST_SOURCE_FILE("crc32.c")
@@ -65,8 +66,7 @@ TEST_SOURCE_FILE("iec104_application.c")
 #define SETTLE_STEP_COUNT     50U
 
 static clock_time_t    now;
-static breaker_t       breaker_state;
-static iec104_config_t config;
+#define config (settings_fake_iec104()->global)
 static uint8_t         gsm_payload[1024];
 static uint16_t        gsm_length;
 static uint32_t        alarm_event_count;
@@ -82,12 +82,6 @@ uint32_t HAL_GetTick(void);
 uint32_t HAL_GetTick(void)
 {
     return now;
-}
-
-static const power_line_t *get_line(uint32_t index, int call_count)
-{
-    (void)call_count;
-    return (MAX_POWER_LINE_COUNT > index) ? &breaker_state.line[index] : NULL;
 }
 
 /* Gonderilen I-karelerini sayar: alarm, DIN olayi ve sorgu ACT_TERM. */
@@ -191,7 +185,6 @@ static void start_link(void)
 void setUp(void)
 {
     static iec104_local_io_config_t local_io = IEC104_LOCAL_IO_DEFAULTS;
-    app_nvram_get_ioa_io_IgnoreAndReturn(&local_io);
     power_board_get_snapshot_IgnoreAndReturn(false);
     config_apply_pending = false;
     reset_fixture();
@@ -199,13 +192,11 @@ void setUp(void)
     alarm_event_count = 0U;
     din_event_count   = 0U;
     query_term_count  = 0U;
-    (void)memset(&breaker_state, 0, sizeof(breaker_state));
+    settings_fake_reset();
+    settings_fake_iec104()->local_io = local_io;
     config = (iec104_config_t){.k_max = 12U, .w_max = 8U,
         .t1_max = 45U, .t2_max = 10U, .t3_max = 60U, .common_address = 1U};
-    breaker_state.line[2].iec104.trip_failed[1] = iec104_make_ioa_3byte(ALARM_IOA);
-    app_nvram_get_breaker_rw_IgnoreAndReturn(&breaker_state);
-    app_nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
-    breaker_get_power_line_by_idx_StubWithCallback(get_line);
+    settings_fake_iec104()->line[2].trip_failed[1] = iec104_make_ioa_3byte(ALARM_IOA);
     breaker_get_active_powerline_count_IgnoreAndReturn(0U);
     gsm_get_tx_state_IgnoreAndReturn(GSM_TX_READY);
     gsm_send_to_socket_StubWithCallback(submit_gsm);

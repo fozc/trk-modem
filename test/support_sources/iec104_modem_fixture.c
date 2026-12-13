@@ -9,7 +9,7 @@
 
 #include "cp56time2a.h"
 #include "iec104_util.h"
-#include "app_nvram.h"
+#include "settings_fake.h"
 #include "rtc.h"
 
 #include <string.h>
@@ -47,16 +47,17 @@ bool iec104_fixture_start(uint8_t window)
 {
     iec104_modem_fixture_t *fixture = &iec104_modem_fixture;
     memset(fixture, 0, sizeof(*fixture));
+    settings_fake_reset();
     fixture->writable = true;
     fixture->has_live = true;
-    fixture->config = (iec104_config_t){.k_max = window, .w_max = 8U,
+    settings_fake_iec104()->global = (iec104_config_t){.k_max = window, .w_max = 8U,
         .t1_max = 15U, .t2_max = 1U, .t3_max = 20U,
         .originator_address = 0x5AU, .common_address = 1U,
         .ioa_aku_uyarisi = {0x10U, 0x27U, 0U},
         .ioa_modem_reset = {0x11U, 0x27U, 0U}};
     for (size_t feeder = 0U; feeder < MAX_POWER_LINE_COUNT; feeder++)
     {
-        iec104_line_config_t *line = &fixture->breaker.line[feeder].iec104;
+        iec104_line_config_t *line = &settings_fake_iec104()->line[feeder];
         line->in_use = 1U;
         for (size_t phase = 0U; phase < PHASE_MAX; phase++)
         {
@@ -95,8 +96,8 @@ bool iec104_fixture_start(uint8_t window)
 bool iec104_fixture_configure_sbo(uint8_t active, uint16_t timeout_seconds)
 {
     iec104_modem_fixture_t *fixture = &iec104_modem_fixture;
-    fixture->config.is_sbo_active = active;
-    fixture->config.sbo_execute_timeout = timeout_seconds;
+    settings_fake_iec104()->global.is_sbo_active = active;
+    settings_fake_iec104()->global.sbo_execute_timeout = timeout_seconds;
     iec104_modem_io_t io = fixture->modem.io;
     if (!iec104_modem_init(&fixture->modem, &io))
     {
@@ -180,38 +181,6 @@ uint32_t iec104_fixture_clock_count(void)
 uint32_t iec104_fixture_state(void)
 {
     return (uint32_t)iec104_modem_fixture.modem.server.core.state;
-}
-
-const iec104_config_t *app_nvram_get_iec104_config(void)
-{
-    return &iec104_modem_fixture.config;
-}
-
-iec104_config_t *app_nvram_get_iec104_config_rw(void)
-{
-    return &iec104_modem_fixture.config;
-}
-
-breaker_t *app_nvram_get_breaker_rw(void)
-{
-    return &iec104_modem_fixture.breaker;
-}
-
-bool app_nvram_is_busy(void)
-{
-    return false;
-}
-
-int app_nvram_sync(bool force)
-{
-    (void)force;
-    return 0;
-}
-
-const power_line_t *breaker_get_power_line_by_idx(uint32_t index)
-{
-    return index < MAX_POWER_LINE_COUNT ?
-        &iec104_modem_fixture.breaker.line[index] : NULL;
 }
 
 bool rf_get_phase_data(size_t feeder, phase_id_t phase, uint32_t now,

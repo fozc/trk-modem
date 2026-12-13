@@ -12,5 +12,6 @@
 #include <stdint.h>
 #include "console_logger.h"
 uint32_t bsp_get_tick(void);
+void bsp_kick_wdt(void);
 #endif
 /*** end of file ***/

@@ -9,11 +9,11 @@
 #define CSLOG_MODULE LOG_MOD_IEC104
 #include "iec104_application.h"
 #include "iec104.h"
-#include "app_nvram.h"
+#include "settings.h"
 #include "bsp.h"
 #include "contiki.h"
 #include "contiki_process.h"
-#include "breaker.h"
+#include "iec104_config.h"
 #include "fault_log.h"
 #include "gsm_listener_process.h"
 #include "reboot.h"
@@ -145,8 +145,8 @@ PROCESS_THREAD(iec104_send_temporary_faults, ev, data)
 
     for(feeder_id = 0; (feeder_id < MAX_POWER_LINE_COUNT); feeder_id++)
     {
-        const power_line_t *line = breaker_get_power_line_by_idx(feeder_id);
-        if (line == NULL || !line->iec104.in_use) {
+        const iec104_line_config_t *line = iec104_get_line_config(feeder_id);
+        if (line == NULL || !line->in_use) {
             continue;
         }
 
@@ -217,8 +217,8 @@ PROCESS_THREAD(iec104_send_permanent_faults, ev, data)
 
     for(feeder_id = 0; (feeder_id < MAX_POWER_LINE_COUNT); feeder_id++)
     {
-        const power_line_t *line = breaker_get_power_line_by_idx(feeder_id);
-        if (line == NULL || !line->iec104.in_use) {
+        const iec104_line_config_t *line = iec104_get_line_config(feeder_id);
+        if (line == NULL || !line->in_use) {
             continue;
         }
 
