@@ -29,7 +29,7 @@
 #include "rtc.h"
 #include "datetime.h"
 #include "utils.h"
-#include "w25qxx.h"
+#include "flash_storage.h"
 #include "spi_flash_organization.h"
 #include "spi_flash_log.h"
 
@@ -47,37 +47,12 @@ _Static_assert((ELOG_LOG_SECTOR_COUNT * (LOG_SECTOR_SIZE / (LOG_ENTRY_OVERHEAD +
 
 static log_ctx_t elog_ctx;
 
-/* ---- w25qxx adapter layer (signatures differ from log_flash_ops_t) --- */
-
-/* w25qxx_read_buff is void-typed: the driver layer cannot distinguish a
- * failed SPI read, so this adapter has no error to propagate and always
- * reports success. TODO(w25qxx): add an int-returning read variant once
- * the SPI/HAL layer can detect transfer errors; until then a read error
- * surfaces only as a CRC/torn-slot rejection inside the log library. */
-static int elog_flash_read(uint32_t addr, void *buf, size_t len)
-{
-    w25qxx_read_buff(addr, buf, (uint32_t)len);
-    return 0;
-}
-
-static int elog_flash_program(uint32_t addr, const void *buf, size_t len)
-{
-    return w25qxx_page_write(addr, buf, (uint32_t)len);
-}
-
-static int elog_flash_erase_sector(uint32_t sector_addr)
-{
-    return w25qxx_erase_sector(sector_addr);
-}
-
 static void elog_config_build(log_config_t *cfg)
 {
     cfg->base_addr = ELOG_LOGAREA_ADDRESS;
     cfg->sector_count = ELOG_LOG_SECTOR_COUNT;
     cfg->payload_size = (uint32_t)sizeof(elog_entry_t);
-    cfg->ops.read = elog_flash_read;
-    cfg->ops.program = elog_flash_program;
-    cfg->ops.erase_sector = elog_flash_erase_sector;
+    cfg->ops = *flash_storage_get_log_ops();
 }
 
 static uint32_t elog_timestamp_now(void)
@@ -336,7 +311,7 @@ bool elog_clear(void)
 
     for (uint32_t s = 0U; s < elog_ctx.sector_count; s++)
     {
-        if (elog_flash_erase_sector(elog_ctx.base_addr + (s * LOG_SECTOR_SIZE)) != 0)
+        if (cfg.ops.erase_sector(elog_ctx.base_addr + (s * LOG_SECTOR_SIZE)) != 0)
         {
             erase_failures++;
             CSLOG_ERR("[ELOG] sector %u erase failed\r\n", (unsigned int)s);

@@ -13,10 +13,12 @@
 #include "spi_flash_log.h"
 #include "spi_flash_organization.h"
 #include "mock_w25qxx.h"
+#include "mock_spi.h"
 #include "mock_bsp.h"
 #include "../fixtures/rf_scp_vectors.h"
 #include <string.h>
 
+TEST_SOURCE_FILE("flash_storage.c")
 TEST_SOURCE_FILE("rf_scp_codec.c")
 TEST_SOURCE_FILE("rf_scp.c")
 TEST_SOURCE_FILE("spi_flash_log.c")
@@ -134,6 +136,7 @@ void setUp(void)
     failed_erase = false;
     hide_latest = false;
     hidden_address = 0U;
+    spi_get_transfer_status_IgnoreAndReturn(SPI_TRANSFER_OK);
     for (size_t index = 0U; index < count; index++)
     {
         const uint8_t *data = rf_scp_vectors[index].logical;

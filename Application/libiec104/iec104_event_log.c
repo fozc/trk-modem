@@ -36,7 +36,7 @@
 #include "cp56time2a.h"
 #include "shell.h"
 #include "utils.h"
-#include "w25qxx.h"
+#include "flash_storage.h"
 #include "spi_flash_organization.h"
 #include "spi_flash_log.h"
 
@@ -70,29 +70,6 @@ static bool      s_initialized;
 static log_page_ctx_t s_cursor;
 static uint32_t       s_cursor_gen;
 static uint32_t       s_write_gen;
-
-/* ---------------------------------------------------------- w25qxx adaptoru */
-
-/* w25qxx_read_buff void doner: surucu katmani basarisiz SPI okumasini ayirt
- * edemiyor, bu yuzden adaptor daima basari bildirir (elog.c ile ayni durum).
- * Okuma hatasi log kutuphanesinde CRC/torn-slot reddi olarak gorunur. */
-static int evtlog_flash_read(uint32_t addr, void *buf, size_t len)
-{
-    w25qxx_read_buff(addr, buf, (uint32_t)len);
-    return 0;
-}
-
-/* Erase YAPMAYAN sayfa programlama olmali; w25qxx_write_buff kullanilamaz
- * (o oku-sil-yaz yapar ve log kutuphanesinin torn-slot garantisini bozar). */
-static int evtlog_flash_program(uint32_t addr, const void *buf, size_t len)
-{
-    return w25qxx_page_write(addr, buf, (uint32_t)len);
-}
-
-static int evtlog_flash_erase_sector(uint32_t sector_addr)
-{
-    return w25qxx_erase_sector(sector_addr);
-}
 
 /* ---------------------------------------------------------- seq yardimcilari */
 
@@ -145,11 +122,7 @@ bool iec104_event_log_init(void)
         .base_addr    = IEC104_EVTLOG_ADDR,
         .sector_count = IEC104_EVTLOG_SECTOR_COUNT,
         .payload_size = sizeof(iec104_event_record_t),
-        .ops = {
-            .read         = evtlog_flash_read,
-            .program      = evtlog_flash_program,
-            .erase_sector = evtlog_flash_erase_sector,
-        },
+        .ops          = *flash_storage_get_log_ops(),
     };
 
     const log_status_t rc = log_init(&s_log, &cfg);
@@ -346,6 +319,9 @@ bool iec104_event_log_read_newest_unsent(iec104_event_record_t *out, uint16_t *s
 
         if (LOG_OK != log_read_last(&s_log, 1U, visit_one, &v, &s_cursor))
         {
+            /* Okuma hatasi kaydin durumunu degistirmez: imlec geri alinir,
+             * aralik korunur; sonraki cagri ayni kaydi yeniden okur. */
+            s_cursor = record_cursor;
             return false;
         }
 
@@ -431,7 +407,7 @@ void iec104_event_log_clear(void)
 
     for (uint32_t sector = 0U; sector < IEC104_EVTLOG_SECTOR_COUNT; sector++)
     {
-        (void)evtlog_flash_erase_sector(IEC104_EVTLOG_ADDR + (sector * LOG_SECTOR_SIZE));
+        (void)flash_storage_get_log_ops()->erase_sector(IEC104_EVTLOG_ADDR + (sector * LOG_SECTOR_SIZE));
     }
 
     unsent_clear();

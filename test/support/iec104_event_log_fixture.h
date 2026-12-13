@@ -16,6 +16,7 @@ static iec104_evtlog_state_t replay_state;
 static char output[4096U];
 static size_t output_len;
 static bool program_fails;
+static bool read_fails;       /* SPI zaman asimi: okuma 0xFF doner, durum hata olur. */
 static bool erase_fails;
 static bool sync_fails;
 static uint32_t program_calls;
@@ -39,7 +40,18 @@ static void read_flash(uint32_t address, void *buffer, uint32_t length,
                         int call_count)
 {
     (void)call_count;
+    if (read_fails)
+    {
+        (void)memset(buffer, 0xFF, length);
+        return;
+    }
     (void)memcpy(buffer, &flash[flash_offset(address, length)], length);
+}
+
+static spi_transfer_status_t read_spi_status(int call_count)
+{
+    (void)call_count;
+    return read_fails ? SPI_TRANSFER_TIMEOUT : SPI_TRANSFER_OK;
 }
 
 static int program_flash(uint32_t address, const void *buffer,
@@ -119,6 +131,7 @@ static void reset_fixture(void)
     (void)memset(flash, 0xFF, sizeof(flash));
     (void)memset(&replay_state, 0, sizeof(replay_state));
     program_fails = false;
+    read_fails = false;
     erase_fails = false;
     sync_fails = false;
     program_calls = 0U;
@@ -131,6 +144,7 @@ static void reset_fixture(void)
     output_len = 0U;
     output[0] = '\0';
     w25qxx_read_buff_StubWithCallback(read_flash);
+    spi_get_transfer_status_StubWithCallback(read_spi_status);
     w25qxx_page_write_StubWithCallback(program_flash);
     w25qxx_erase_sector_StubWithCallback(erase_flash);
     app_nvram_get_iec104_evtlog_state_IgnoreAndReturn(&replay_state);

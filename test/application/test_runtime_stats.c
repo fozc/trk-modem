@@ -18,6 +18,7 @@
 #include "mock_bsp.h"
 #include <string.h>
 
+TEST_SOURCE_FILE("flash_storage.c")
 TEST_SOURCE_FILE("spi_flash_log.c")
 
 static uint8_t flash[RUNTIME_STATS_SIZE];

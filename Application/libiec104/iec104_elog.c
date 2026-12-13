@@ -18,7 +18,7 @@
 #include <string.h>
 #include "spi_flash_log.h"
 #include "spi_flash_organization.h"
-#include "w25qxx.h"
+#include "flash_storage.h"
 #include "rtc.h"
 #include "datetime.h"
 #include "bsp.h"
@@ -40,33 +40,12 @@ static iec104_elog_disc_reason_t last_disconnection_reason;
 
 #define IEC104_ELOG_FLAP_MIN_INTERVAL_MS 5000U
 
-/* Same driver limitation as elog.c: w25qxx_read_buff is void-typed, so a
- * failed SPI read cannot be told apart here. TODO(w25qxx): int-returning
- * read variant once the SPI/HAL layer can detect transfer errors. */
-static int iec104_elog_flash_read(uint32_t addr, void *buf, size_t len)
-{
-    w25qxx_read_buff(addr, buf, (uint32_t)len);
-    return 0;
-}
-
-static int iec104_elog_flash_program(uint32_t addr, const void *buf, size_t len)
-{
-    return w25qxx_page_write(addr, buf, (uint32_t)len);
-}
-
-static int iec104_elog_flash_erase_sector(uint32_t sector_addr)
-{
-    return w25qxx_erase_sector(sector_addr);
-}
-
 static void iec104_elog_config_build(log_config_t *cfg)
 {
     cfg->base_addr = IEC104_LOGAREA_ADDRESS;
     cfg->sector_count = IEC104_LOG_SECTOR_COUNT;
     cfg->payload_size = (uint32_t)sizeof(iec104_elog_entry_t);
-    cfg->ops.read = iec104_elog_flash_read;
-    cfg->ops.program = iec104_elog_flash_program;
-    cfg->ops.erase_sector = iec104_elog_flash_erase_sector;
+    cfg->ops = *flash_storage_get_log_ops();
 }
 
 /* ======================================================================
@@ -271,8 +250,7 @@ bool iec104_elog_clear(void)
 
     for (uint32_t s = 0U; s < iec104_elog_ctx.sector_count; s++)
     {
-        if (iec104_elog_flash_erase_sector(
-                iec104_elog_ctx.base_addr + (s * LOG_SECTOR_SIZE)) != 0)
+        if (cfg.ops.erase_sector(iec104_elog_ctx.base_addr + (s * LOG_SECTOR_SIZE)) != 0)
         {
             erase_failures++;
             CSLOG_ERR("[IEC104ELOG] sector %u erase failed\r\n",

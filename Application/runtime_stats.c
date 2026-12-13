@@ -10,8 +10,7 @@
 #include "runtime_stats.h"
 #include "spi_flash_log.h"
 #include "spi_flash_organization.h"
-#include "w25qxx.h"
-#include "spi.h"
+#include "flash_storage.h"
 #include "rtc.h"
 #include "stack_monitor.h"
 #include "bsp.h"
@@ -43,23 +42,6 @@ static runtime_stats_t stats;
 static uint32_t last_tick_ms;
 static uint32_t save_seconds;
 static bool storage_ready;
-
-static int flash_read(uint32_t address, void *buffer, size_t length)
-{
-    (void)memset(buffer, 0xFF, length);
-    w25qxx_read_buff(address, buffer, (uint32_t)length);
-    return (spi_get_transfer_status() == SPI_TRANSFER_OK) ? 0 : -1;
-}
-
-static int flash_program(uint32_t address, const void *buffer, size_t length)
-{
-    return w25qxx_page_write(address, buffer, (uint32_t)length);
-}
-
-static int flash_erase(uint32_t address)
-{
-    return w25qxx_erase_sector(address);
-}
 
 static void put_u32(uint8_t *out, uint32_t value)
 {
@@ -191,8 +173,7 @@ bool runtime_stats_init(void)
         .base_addr = RUNTIME_STATS_ADDR,
         .sector_count = RUNTIME_STATS_SIZE / LOG_SECTOR_SIZE,
         .payload_size = STATS_PAYLOAD_SIZE,
-        .ops = {.read = flash_read, .program = flash_program,
-                .erase_sector = flash_erase}
+        .ops = *flash_storage_get_log_ops()
     };
     log_page_ctx_t page = {0};
     read_context_t reader = {.skip = 0U, .out = &stats, .valid = false};

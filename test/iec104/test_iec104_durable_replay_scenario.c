@@ -18,6 +18,7 @@
 #include "mock_iec104.h"
 #include "mock_fault_log.h"
 #include "mock_w25qxx.h"
+#include "mock_spi.h"
 #include "mock_app_nvram.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"
@@ -25,6 +26,7 @@
 #include "mock_utils.h"
 #include <string.h>
 
+TEST_SOURCE_FILE("flash_storage.c")
 TEST_SOURCE_FILE("contiki_replay_scheduler.c")
 TEST_SOURCE_FILE("spi_flash_log.c")
 TEST_SOURCE_FILE("crc32.c")

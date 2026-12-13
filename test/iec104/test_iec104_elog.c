@@ -8,12 +8,14 @@
 #include "iec104_elog.h"
 #include "mock_spi_flash_log.h"
 #include "mock_w25qxx.h"
+#include "mock_spi.h"
 #include "mock_rtc.h"
 #include "datetime.h"
 #include "mock_bsp.h"
 #include "mock_shell.h"
 #include <string.h>
 
+TEST_SOURCE_FILE("flash_storage.c")
 TEST_SOURCE_FILE("iec104_elog.c")
 TEST_SOURCE_FILE("xprintf.c")
 TEST_SOURCE_FILE("datetime.c")
@@ -46,6 +48,7 @@ void setUp(void)
     write_result = LOG_OK;
     last_entry = (iec104_elog_entry_t){0};
     log_init_IgnoreAndReturn(LOG_OK);
+    spi_get_transfer_status_IgnoreAndReturn(SPI_TRANSFER_OK);
     log_is_initialized_IgnoreAndReturn(true);
     log_get_next_seq_IgnoreAndReturn(0U);
     log_write_Stub(capture_record);

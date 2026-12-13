@@ -13,6 +13,7 @@
 #include "spi_flash_organization.h"
 #include "crc32.h"
 #include "mock_w25qxx.h"
+#include "mock_spi.h"
 #include "mock_app_nvram.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"
@@ -20,6 +21,7 @@
 #include "mock_utils.h"
 #include <string.h>
 
+TEST_SOURCE_FILE("flash_storage.c")
 TEST_SOURCE_FILE("spi_flash_log.c")
 TEST_SOURCE_FILE("crc32.c")
 TEST_SOURCE_FILE("cp56time2a.c")
@@ -497,6 +499,92 @@ void test_unsynced_mark_sent_reappears_after_boot_until_sync_completes(void)
     TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
     reboot_fixture();
     TEST_ASSERT_FALSE(iec104_event_log_read_newest_unsent(&record, &seq));
+}
+
+/* SPI zaman asiminda okuma 0xFF doner; 0xFF "bos slot" sayilip gonderilmemis aralik silinmemelidir. */
+void test_read_error_keeps_unsent_range_and_same_record_is_read_again(void)
+{
+    fault_log_t record = {0};
+    iec104_event_record_t stored;
+    uint16_t first_seq;
+    uint16_t second_seq;
+    uint16_t seq = 0U;
+    record.fault_duration_ms = 111U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &first_seq));
+    record.fault_duration_ms = 222U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &second_seq));
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+
+    read_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_FALSE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
+
+    read_fails = false;
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(second_seq, seq);
+    TEST_ASSERT_EQUAL_UINT32(222U, stored.payload.fault.fault_duration_ms);
+    iec104_event_log_mark_sent(second_seq);
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(first_seq, seq);
+    TEST_ASSERT_EQUAL_UINT32(111U, stored.payload.fault.fault_duration_ms);
+}
+
+/* Okuma hatasi replay ortasinda, imlec eski kayitlara ilerlemisken gelirse o kayit atlanmamalidir. */
+void test_read_error_in_the_middle_of_replay_does_not_skip_a_record(void)
+{
+    fault_log_t record = {0};
+    iec104_event_record_t stored;
+    uint16_t seqs[3];
+    uint16_t seq = 0U;
+    for (uint32_t i = 0U; i < 3U; i++)
+    {
+        record.fault_duration_ms = 100U + i;
+        TEST_ASSERT_TRUE(iec104_event_log_add(&record, &seqs[i]));
+    }
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    iec104_event_log_mark_sent(seqs[2]);
+
+    read_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    read_fails = false;
+
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(seqs[1], seq);
+    TEST_ASSERT_EQUAL_UINT32(101U, stored.payload.fault.fault_duration_ms);
+}
+
+/* Okuma hatasindan sonra SPI duzelir ve yeni kayit eklenirse eski kayitlar araliktan dusmemelidir. */
+void test_read_error_followed_by_new_record_keeps_older_records_after_reboot(void)
+{
+    fault_log_t record = {0};
+    iec104_event_record_t stored;
+    uint16_t seq = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &seq));
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &seq));
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+
+    read_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    read_fails = false;
+
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &seq));
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(3U, iec104_event_log_get_unsent_count());
+}
+
+/* Dogrulama okumasi basarisizsa kayit kabul edilmez ve onceki aralik bozulmaz. */
+void test_read_error_during_write_verification_rejects_record_and_keeps_range(void)
+{
+    fault_log_t record = {0};
+    uint16_t seq = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &seq));
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+    read_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_add(&record, &seq));
+    read_fails = false;
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
 }
 
 /*** end of file ***/

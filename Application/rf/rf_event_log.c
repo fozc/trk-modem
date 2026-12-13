@@ -11,7 +11,7 @@
 #include "rf_event_log.h"
 #include "spi_flash_log.h"
 #include "spi_flash_organization.h"
-#include "w25qxx.h"
+#include "flash_storage.h"
 #include <string.h>
 
 #define RF_EVENT_ENTRY_SIZE (LOG_ENTRY_OVERHEAD + RF_SCP_EVENT_SIZE)
@@ -33,27 +33,6 @@ _Static_assert(0U == (RF_EVENT_LOG_ADDR % LOG_SECTOR_SIZE),
 /* All accesses are synchronous in cooperative process context. */
 static log_ctx_t event_log;
 
-static int flash_read(uint32_t address, void *buffer, size_t length)
-{
-    /* The driver read API has no status. Clear stale data first; entry
-     * CRC and exact append readback detect incomplete/corrupt transfers.
-     */
-    (void)memset(buffer, 0xFF, length);
-    w25qxx_read_buff(address, buffer, (uint32_t)length);
-    return 0;
-}
-
-static int flash_program(uint32_t address, const void *buffer,
-                         size_t length)
-{
-    return w25qxx_page_write(address, buffer, (uint32_t)length);
-}
-
-static int flash_erase(uint32_t address)
-{
-    return w25qxx_erase_sector(address);
-}
-
 bool rf_event_log_init(void)
 {
     const log_config_t config =
@@ -61,12 +40,7 @@ bool rf_event_log_init(void)
         .base_addr = RF_EVENT_LOG_ADDR,
         .sector_count = RF_EVENT_SECTORS,
         .payload_size = RF_SCP_EVENT_SIZE,
-        .ops =
-        {
-            .read = flash_read,
-            .program = flash_program,
-            .erase_sector = flash_erase
-        }
+        .ops = *flash_storage_get_log_ops()
     };
 
     return LOG_OK == log_init(&event_log, &config);
