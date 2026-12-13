@@ -19,7 +19,7 @@
 #include "sys/pt-sem.h"
 #include "mock_fault_log.h"
 #include "mock_w25qxx.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"
 #include "mock_breaker.h"
@@ -168,7 +168,7 @@ static void add_records(bool alarm)
 void setUp(void)
 {
     static iec104_local_io_config_t local_io = IEC104_LOCAL_IO_DEFAULTS;
-    nvram_get_ioa_io_IgnoreAndReturn(&local_io);
+    app_nvram_get_ioa_io_IgnoreAndReturn(&local_io);
     power_board_get_snapshot_IgnoreAndReturn(false);
     config_apply_pending = false;
     reset_fixture();
@@ -180,8 +180,8 @@ void setUp(void)
         iec104_make_ioa_3byte(100000U);
     breaker_state.line[2].iec104.trip_failed[1] =
         iec104_make_ioa_3byte(300001U);
-    nvram_get_breaker_rw_IgnoreAndReturn(&breaker_state);
-    nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
+    app_nvram_get_breaker_rw_IgnoreAndReturn(&breaker_state);
+    app_nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
     breaker_get_power_line_by_idx_StubWithCallback(get_line);
     breaker_get_active_powerline_count_IgnoreAndReturn(0U);
     gsm_get_tx_state_IgnoreAndReturn(GSM_TX_READY);
@@ -469,7 +469,7 @@ void test_runtime_config_waits_for_close_without_losing_unacknowledged_records(v
     const uint16_t unsent = iec104_event_log_get_unsent_count();
     const uint16_t send_sn_before = iec104_get_send_sn();
     config.t3_max = 120U;
-    nvram_get_iec104_config_IgnoreAndReturn(&config);
+    app_nvram_get_iec104_config_IgnoreAndReturn(&config);
     gsm_get_socket_state_ExpectAndReturn(IEC104_LISTENER_SOCKET,
         SOCKET_CONNECTED);
     iec104_application_event_handler_StopIgnore();
@@ -496,7 +496,7 @@ void test_runtime_config_without_connected_master_prepares_new_listener(void)
 {
     iec104_reset();
     config.t3_max = 65525U;
-    nvram_get_iec104_config_IgnoreAndReturn(&config);
+    app_nvram_get_iec104_config_IgnoreAndReturn(&config);
     gsm_get_socket_state_ExpectAndReturn(IEC104_LISTENER_SOCKET,
         SOCKET_LISTENING);
     iec104_application_event_handler_StopIgnore();

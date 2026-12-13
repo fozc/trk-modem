@@ -133,8 +133,8 @@ static void reset_fixture(void)
     w25qxx_read_buff_StubWithCallback(read_flash);
     w25qxx_page_write_StubWithCallback(program_flash);
     w25qxx_erase_sector_StubWithCallback(erase_flash);
-    nvram_get_iec104_evtlog_state_IgnoreAndReturn(&replay_state);
-    nvram_sync_StubWithCallback(sync_nvram);
+    app_nvram_get_iec104_evtlog_state_IgnoreAndReturn(&replay_state);
+    app_nvram_sync_StubWithCallback(sync_nvram);
     shell_register_command_IgnoreAndReturn(0);
     shell_putchr_StubWithCallback(capture_char);
     bsp_kick_wdt_Ignore();

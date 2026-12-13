@@ -38,7 +38,7 @@
 #include "rf.h"
 #include "rf_group.h"
 #include "rf_apply.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "contiki.h"
 #include "timer.h"
 #include "stm32u3xx_hal.h"
@@ -474,7 +474,7 @@ static bool send_delete(uint8_t zone, uint8_t phase,
 
 static bool delete_next(void)
 {
-    const rf_inventory_journal_t *journal = nvram_get_rf_inventory_journal();
+    const rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
     if (journal->pending && (RF_INVENTORY_JOURNAL_CAPACITY < journal->count))
     {
         inventory_status = RF_INVENTORY_ERROR;
@@ -706,7 +706,7 @@ static bool matches_store(bool staged)
 
 bool rf_inventory_has_pending(void)
 {
-    return 0U != nvram_get_rf_inventory_journal()->pending;
+    return 0U != app_nvram_get_rf_inventory_journal()->pending;
 }
 
 bool rf_inventory_matches_config(void)
@@ -773,8 +773,8 @@ static bool target_zone_matches(void)
 
 bool rf_inventory_prepare_save(void)
 {
-    rf_inventory_journal_t *journal = nvram_get_rf_inventory_journal();
-    if (rf_inventory_service_pending() || nvram_is_busy() || !target_zone_matches())
+    rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
+    if (rf_inventory_service_pending() || app_nvram_is_busy() || !target_zone_matches())
     {
         return false;
     }
@@ -849,14 +849,14 @@ bool rf_inventory_prepare_save(void)
 
 static bool complete_inventory_save(void)
 {
-    rf_inventory_journal_t *journal = nvram_get_rf_inventory_journal();
+    rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
     if (!journal->pending)
     {
         return true;
     }
     const rf_inventory_journal_t previous = *journal;
     *journal = (rf_inventory_journal_t){.reserved = previous.reserved};
-    if (NVRAM_SAVE_COMPLETE != nvram_save(false))
+    if (APP_NVRAM_SAVE_COMPLETE != app_nvram_save(false))
     {
         *journal = previous;
         return false;
@@ -1039,7 +1039,7 @@ void rf_inventory_continue(void)
 
 void rf_inventory_reset(void)
 {
-    if (nvram_get_rf_inventory_journal()->reserved == 0U)
+    if (app_nvram_get_rf_inventory_journal()->reserved == 0U)
     {
         move_status.state = RF_MOVE_IDLE;
     }
@@ -1632,7 +1632,7 @@ void rf_inventory_config_finished(uint8_t feeder, uint8_t reason)
 
 bool rf_inventory_service_pending(void)
 {
-    return (nvram_get_rf_inventory_journal()->reserved != 0U) ||
+    return (app_nvram_get_rf_inventory_journal()->reserved != 0U) ||
            (move_status.state == RF_MOVE_DRAINING);
 }
 
@@ -1643,7 +1643,7 @@ void rf_inventory_move_status(rf_move_status_t *out)
         return;
     }
     *out = move_status;
-    const uint16_t marker = nvram_get_rf_inventory_journal()->reserved;
+    const uint16_t marker = app_nvram_get_rf_inventory_journal()->reserved;
     if ((marker != 0U) && ((move_status.state == RF_MOVE_IDLE) ||
         (move_status.state == RF_MOVE_INTERRUPTED)))
     {
@@ -1675,10 +1675,10 @@ static uint16_t move_marker(void)
 
 bool rf_inventory_move_begin(uint8_t line, uint8_t from_phase, uint8_t to_phase, bool confirm_unused)
 {
-    const rf_inventory_journal_t *journal = nvram_get_rf_inventory_journal();
+    const rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
     if (!confirm_unused || (line >= MAX_POWER_LINE_COUNT) || (from_phase >= 3U) || (to_phase >= 3U) ||
         (from_phase == to_phase) || rf_inventory_service_pending() || journal->pending || (journal->count != 0U) ||
-        nvram_is_busy() || rf_events_storage_degraded() || rf_inventory_is_active() ||
+        app_nvram_is_busy() || rf_events_storage_degraded() || rf_inventory_is_active() ||
         rf_apply_is_running() || rf_group_is_active() ||
         !rf_inventory_matches_config() || !rf_comm_can_load_inventory() || !scp_is_free())
     {
@@ -1720,7 +1720,7 @@ bool rf_inventory_move_begin(uint8_t line, uint8_t from_phase, uint8_t to_phase,
 
 static bool persist_move_target(void)
 {
-    rf_inventory_journal_t *journal = nvram_get_rf_inventory_journal();
+    rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
     const uint16_t previous = journal->reserved;
     if (!rf_store_stage_begin())
     {
@@ -1772,11 +1772,11 @@ static void complete_move(void)
     if (!rf_inventory_is_loaded() || !rf_inventory_matches_config() ||
         ((uint32_t)(HAL_GetTick() - move_epoch_ms) < 90000U) ||
         !rf_get_source_data(source, HAL_GetTick(), &data) || !data.is_online ||
-        (memcmp(data.eui64, pending_update.eui64, 8U) != 0) || nvram_is_busy())
+        (memcmp(data.eui64, pending_update.eui64, 8U) != 0) || app_nvram_is_busy())
     {
         return;
     }
-    rf_inventory_journal_t *journal = nvram_get_rf_inventory_journal();
+    rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
     const uint16_t marker = journal->reserved;
     if (marker != move_marker())
     {
@@ -1784,7 +1784,7 @@ static void complete_move(void)
         return;
     }
     journal->reserved = 0U;
-    if (nvram_save(false) != NVRAM_SAVE_COMPLETE)
+    if (app_nvram_save(false) != APP_NVRAM_SAVE_COMPLETE)
     {
         journal->reserved = marker;
         move_status.state = RF_MOVE_SAVE_FAILED;

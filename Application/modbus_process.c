@@ -22,7 +22,7 @@
 #include "elog.h"
 #include "relay.h"
 #include "rtc.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "runtime_stats.h"
 #include "uart.h"
 #include "gpio_defs.h"
@@ -516,7 +516,7 @@ static bool modbus_uart_apply_config(void)
      * a stale web save of the Modbus config must not reprogram it. */
     return true;
 #else
-    const modbus_configs_t *cfg = nvram_get_modbus_config();
+    const modbus_configs_t *cfg = app_nvram_get_modbus_config();
 
     /* Validate FIRST: invalid values leave UART/RAM/active untouched. */
     if ((cfg->baud_rate == 0U) ||
@@ -568,7 +568,7 @@ PROCESS_THREAD(modbus_process, ev, data)
 
 	PROCESS_BEGIN();
 
-	uint8_t id = nvram_get_modbus_device_addr();
+	uint8_t id = app_nvram_get_modbus_device_addr();
 	libmodbusrtu_slave_init(&s_modbus, id, millis, uart_write);
 #if !RF_SCP_OVER_MODBUS_PORT
 	libmodbusrtu_register_critical_section(&s_modbus,
@@ -698,7 +698,7 @@ int modbus_process_notify_config_changed(void)
 	 * de aninda uygula (API 1..247 disini reddeder, web tarafi zaten
 	 * dogruluyor). Yoksa kullanici "kaydedildi" alir ama cihaz eski
 	 * adresten yanitlamaya devam ederdi. */
-	uint8_t id = nvram_get_modbus_device_addr();
+	uint8_t id = app_nvram_get_modbus_device_addr();
 	libmodbusrtu_modbus_set_slave_id(&s_modbus, id);
 	CSLOG_WARN("MODBUS: cihaz adresi %u olarak uygulandi\r\n", (unsigned)id);
 	return 0;

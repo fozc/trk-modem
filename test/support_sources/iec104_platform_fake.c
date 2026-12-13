@@ -13,7 +13,7 @@
 #include <string.h>
 
 #include "types.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "console_logger_config.h"
 #include "breaker.h"
 #include "fault_log.h"
@@ -38,23 +38,23 @@ void mock_platform_set_tick(uint32_t tick)
     mock_tick = tick;
 }
 
-breaker_t *nvram_get_breaker_rw(void)
+breaker_t *app_nvram_get_breaker_rw(void)
 {
     return &mock_breaker;
 }
 
-iec104_config_t *nvram_get_iec104_config_rw(void)
+iec104_config_t *app_nvram_get_iec104_config_rw(void)
 {
     return &mock_iec104_config;
 }
 
-int nvram_sync(bool crc_no_check)
+int app_nvram_sync(bool crc_no_check)
 {
     (void)crc_no_check;
     return 0;
 }
 
-bool nvram_is_busy(void)
+bool app_nvram_is_busy(void)
 {
     return false;
 }

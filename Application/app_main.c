@@ -33,7 +33,7 @@
 #include "main.h"
 #include "modbus_process.h"
 #include "modem_config.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "periodic_reset.h"
 #include "power_board_scp.h"
 #include "power_panic.h"
@@ -260,7 +260,7 @@ __attribute__((noreturn)) void app_main(void)
     process_start(&etimer_process, NULL);
     autostart_start(autostart_processes);
 
-    nvram_init();
+    app_nvram_init();
     if (!runtime_stats_init())
     {
         CSLOG_ERR("Runtime statistics storage unavailable\r\n");
@@ -285,13 +285,13 @@ __attribute__((noreturn)) void app_main(void)
     CSLOG_WARN("Running in Release Mode\r\n");
 #endif
 
-    CSLOG("sizeof(nvram_t)        = %d bytes\r\n", sizeof(nvram_t));
+    CSLOG("sizeof(app_nvram_t)        = %d bytes\r\n", sizeof(app_nvram_t));
     CSLOG("sizeof(breaker_t)      = %d bytes\r\n", sizeof(breaker_t));
     CSLOG("sizeof(iec104_config_t)= %d bytes\r\n", sizeof(iec104_config_t));
     CSLOG("sizeof(modem_config_t) = %d bytes\r\n", sizeof(modem_config_t));
     CSLOG("sizeof(iec104_line_config_t) = %d bytes\r\n", sizeof(iec104_line_config_t));
 
-    CSLOG("sizeof(nvram_t)        = %08d bytes\r\n", sizeof(nvram_t));
+    CSLOG("sizeof(app_nvram_t)        = %08d bytes\r\n", sizeof(app_nvram_t));
     CSLOG("sizeof(breaker_t)      = 0x%08X bytes\r\n", sizeof(breaker_t));
 
     app_boot_log_shell_init(); /* bootlog: bootloader kayitlari */

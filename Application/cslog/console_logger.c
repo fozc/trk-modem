@@ -13,7 +13,7 @@
 #include "shell.h"
 #include <string.h>
 #include "bsp.h"
-#include "nvram.h"
+#include "app_nvram.h"
 
 bool console_logger_is_enabled_flag = false;
 
@@ -21,8 +21,8 @@ void console_logger_set_enabled(bool enabled, bool persist)
 {
 	console_logger_is_enabled_flag = enabled;
 	if(persist){
-		nvram_set_cslog_enabled(console_logger_is_enabled_flag);
-		nvram_sync(false);
+		app_nvram_set_cslog_enabled(console_logger_is_enabled_flag);
+		app_nvram_sync(false);
 	}
 }
 
@@ -64,22 +64,22 @@ void console_logger_set_level(log_mod_t module, log_lvl_t level)
 			/* Ayni NVRAM alanini paylasirlar: birlikte guncellenirler. */
 			levels[LOG_MOD_GSM]  = (uint8_t)level;
 			levels[LOG_MOD_HTTP] = (uint8_t)level;
-			nvram_set_gsm_log_level((uint8_t)level);
+			app_nvram_set_gsm_log_level((uint8_t)level);
 			break;
 
 		case LOG_MOD_RF:
-			nvram_set_rf_log_level((uint8_t)level);
+			app_nvram_set_rf_log_level((uint8_t)level);
 			break;
 
 		case LOG_MOD_IEC104:
-			nvram_set_iec104_log_level((uint8_t)level);
+			app_nvram_set_iec104_log_level((uint8_t)level);
 			break;
 
 		default:             /* MISRA 16.4 */
 			break;
 	}
 
-	nvram_sync(false);
+	app_nvram_sync(false);
 }
 
 log_lvl_t console_logger_get_level(log_mod_t module)
@@ -259,11 +259,11 @@ static int console_log_shell_handler(int argc, char *argv[])
 
 void console_logger_init(void)
 {
-	console_logger_is_enabled_flag = nvram_is_cslog_enabled();
+	console_logger_is_enabled_flag = app_nvram_is_cslog_enabled();
 
-	levels[LOG_MOD_GSM]    = clamped(nvram_get_gsm_log_level());
-	levels[LOG_MOD_RF]     = clamped(nvram_get_rf_log_level());
-	levels[LOG_MOD_IEC104] = clamped(nvram_get_iec104_log_level());
+	levels[LOG_MOD_GSM]    = clamped(app_nvram_get_gsm_log_level());
+	levels[LOG_MOD_RF]     = clamped(app_nvram_get_rf_log_level());
+	levels[LOG_MOD_IEC104] = clamped(app_nvram_get_iec104_log_level());
 	levels[LOG_MOD_HTTP]   = levels[LOG_MOD_GSM];
 
 	shell_register_command(&(shell_cmd_t){.cmd = "cslog",

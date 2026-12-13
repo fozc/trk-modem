@@ -21,7 +21,7 @@
 #include "mock_debouncer.h"
 #include "mock_elog.h"
 #include "mock_gpio.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 
 #define TEST_RESET_TICKS  ((uint32_t)CLOCK_CONF_SECOND * 3U)
 #define TEST_NVRAM_TICKS  ((uint32_t)CLOCK_CONF_SECOND * 10U)
@@ -139,8 +139,8 @@ void setUp(void)
     gpio_read_pin_StubWithCallback(read_pin_callback);
     debouncer_StubWithCallback(debounce_callback);
     elog_log_din_change_Ignore();
-    nvram_set_defaults_StubWithCallback(set_defaults_callback);
-    nvram_sync_StubWithCallback(sync_callback);
+    app_nvram_set_defaults_StubWithCallback(set_defaults_callback);
+    app_nvram_sync_StubWithCallback(sync_callback);
     bsp_system_reset_StubWithCallback(reset_callback);
 }
 

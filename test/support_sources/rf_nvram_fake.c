@@ -17,27 +17,27 @@
 static breaker_t fake_breaker;
 static int sync_count;
 static int sync_result;
-static nvram_save_result_t save_result;
+static app_nvram_save_result_t save_result;
 static rf_inventory_journal_t fake_journal;
 
-rf_inventory_journal_t *nvram_get_rf_inventory_journal(void)
+rf_inventory_journal_t *app_nvram_get_rf_inventory_journal(void)
 {
     return &fake_journal;
 }
 
-breaker_t *nvram_get_breaker_rw(void)
+breaker_t *app_nvram_get_breaker_rw(void)
 {
     return &fake_breaker;
 }
 
-int nvram_sync(bool crc_no_check)
+int app_nvram_sync(bool crc_no_check)
 {
     (void)crc_no_check;
     sync_count++;
     return sync_result;
 }
 
-nvram_save_result_t nvram_save(bool crc_no_check)
+app_nvram_save_result_t app_nvram_save(bool crc_no_check)
 {
     (void)crc_no_check;
     sync_count++;
@@ -55,16 +55,16 @@ void rf_nvram_fake_reset(void)
     (void)memset(&fake_journal, 0, sizeof(fake_journal));
     sync_count = 0;
     sync_result = 0;
-    save_result = NVRAM_SAVE_COMPLETE;
+    save_result = APP_NVRAM_SAVE_COMPLETE;
 }
 
 void rf_nvram_fake_set_sync_result(int result)
 {
     sync_result = result;
-    save_result = (0 == result) ? NVRAM_SAVE_COMPLETE : NVRAM_SAVE_FAILED;
+    save_result = (0 == result) ? APP_NVRAM_SAVE_COMPLETE : APP_NVRAM_SAVE_FAILED;
 }
 
-void rf_nvram_fake_set_save_result(nvram_save_result_t result)
+void rf_nvram_fake_set_save_result(app_nvram_save_result_t result)
 {
     save_result = result;
 }

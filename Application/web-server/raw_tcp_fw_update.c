@@ -19,7 +19,7 @@
 #define CSLOG_MODULE LOG_MOD_HTTP
 #include "raw_tcp_fw_update.h"
 
-#include "nvram.h"
+#include "app_nvram.h"
 #include "efw_crc.h"
 #include "elog.h"
 #include "app_ipc.h"
@@ -187,7 +187,7 @@ static void send_nack(rfwu_error_t err, uint32_t expected_offset)
 /* STATUS payload: active(1) + received_bytes(4 LE) + total_size(4 LE) */
 static void send_status(void)
 {
-    const rfwu_nvram_t *p_nv     = nvram_get_rfwu();
+    const rfwu_nvram_t *p_nv     = app_nvram_get_rfwu();
     bool               active   = s.session_active;
     uint32_t           whead    = active ? s.write_head : 0U;
     bool               has_nv   = (p_nv->magic == RFWU_SESSION_MAGIC);
@@ -229,7 +229,7 @@ static void send_status(void)
 /* Persist sector-aligned progress; preserves all other NVRAM fields. */
 static bool session_persist(uint32_t received_bytes)
 {
-    const rfwu_nvram_t *p_cur = nvram_get_rfwu();
+    const rfwu_nvram_t *p_cur = app_nvram_get_rfwu();
     rfwu_nvram_t        upd;
 
     upd.magic          = RFWU_SESSION_MAGIC;
@@ -240,13 +240,13 @@ static bool session_persist(uint32_t received_bytes)
     upd.fw_crc         = p_cur->fw_crc;
     upd.fw_size        = p_cur->fw_size;
 
-    return nvram_set_rfwu(&upd);
+    return app_nvram_set_rfwu(&upd);
 }
 
 /* Clear the session record; preserve the shared key. */
 static bool session_clear(void)
 {
-    const rfwu_nvram_t *p_cur = nvram_get_rfwu();
+    const rfwu_nvram_t *p_cur = app_nvram_get_rfwu();
     rfwu_nvram_t        upd;
 
     upd.magic          = 0U;
@@ -257,7 +257,7 @@ static bool session_clear(void)
     upd.fw_crc         = 0U;
     upd.fw_size        = 0U;
 
-    if (!nvram_set_rfwu(&upd))
+    if (!app_nvram_set_rfwu(&upd))
     {
         return false;
     }
@@ -334,7 +334,7 @@ static void handle_cmd_hello(void)
     const uint8_t *payload = &s.buf[RFWU_HEADER_SIZE];
     uint32_t total_size = read_u32_le(payload);
     uint32_t file_hash = read_u32_le(payload + 4U);
-    const rfwu_nvram_t *p_nv = nvram_get_rfwu();
+    const rfwu_nvram_t *p_nv = app_nvram_get_rfwu();
 
     (void)memcpy(message, "RFWU2", 5U);
     (void)memcpy(message + 5U, s.nonce, RFWU_NONCE_SIZE);
@@ -376,7 +376,7 @@ static void handle_cmd_hello(void)
         upd.shared_key     = p_nv->shared_key; /* Legacy layout only. */
         upd.fw_crc         = 0U;
         upd.fw_size        = 0U;
-        if (!nvram_set_rfwu(&upd))
+        if (!app_nvram_set_rfwu(&upd))
         {
             send_nack(RFWU_ERR_FLASH, 0U);
             return;
@@ -431,7 +431,7 @@ static void handle_cmd_data(void)
     }
 
     /* Overflow: would write past declared file size */
-    const rfwu_nvram_t *p_nv = nvram_get_rfwu();
+    const rfwu_nvram_t *p_nv = app_nvram_get_rfwu();
     if ((offset + chunk_size) > p_nv->total_size) {
         CCSLOG(XCOLOR_RED, "[RFWU] Overflow: offset=%lu + chunk=%lu > total=%lu\r\n",
                (unsigned long)offset, (unsigned long)chunk_size,
@@ -464,7 +464,7 @@ static void handle_cmd_data(void)
          * last durable checkpoint; DATA cannot continue with stale metadata. */
         s.session_active = false;
         s.authenticated = false;
-        s.write_head = nvram_get_rfwu()->received_bytes;
+        s.write_head = app_nvram_get_rfwu()->received_bytes;
         send_nack(RFWU_ERR_FLASH, s.write_head);
         return;
     }
@@ -486,7 +486,7 @@ static void handle_cmd_finish(void)
 
     uint32_t total_size = read_u32_le(&s.buf[RFWU_HEADER_SIZE]);
 
-    const rfwu_nvram_t *p_nv = nvram_get_rfwu();
+    const rfwu_nvram_t *p_nv = app_nvram_get_rfwu();
     if (total_size != p_nv->total_size) {
         send_nack(RFWU_ERR_SIZE_MISMATCH, s.write_head);
         return;
@@ -509,7 +509,7 @@ static void handle_cmd_finish(void)
      * unreadable header -- the bootloader install path still
      * ECDSA-verifies whatever it installs. */
     {
-        rfwu_nvram_t upd = *nvram_get_rfwu();
+        rfwu_nvram_t upd = *app_nvram_get_rfwu();
         uint32_t fw_crc  = 0U;
         uint32_t fw_size = 0U;
 
@@ -525,7 +525,7 @@ static void handle_cmd_finish(void)
             CCSLOG(XCOLOR_YELLOW, "[RFWU] Image header unreadable - update will be unbound\r\n");
         }
 
-        if (!nvram_set_rfwu(&upd))
+        if (!app_nvram_set_rfwu(&upd))
         {
             send_nack(RFWU_ERR_FLASH, s.write_head);
             return;
@@ -552,7 +552,7 @@ static void handle_cmd_query(void)
 /* True when NVRAM holds a fully received image awaiting installation. */
 static bool transfer_is_complete(void)
 {
-    const rfwu_nvram_t *p_nv = nvram_get_rfwu();
+    const rfwu_nvram_t *p_nv = app_nvram_get_rfwu();
 
     return (p_nv->magic == RFWU_SESSION_MAGIC) &&
            (p_nv->total_size != 0U) &&
@@ -573,7 +573,7 @@ static void handle_cmd_reboot(void)
     if (transfer_is_complete()) {
         /* BL-21: bind the request to the identity recorded at transfer
          * completion (0/0 = unbound fallback). */
-        const rfwu_nvram_t *p_nv = nvram_get_rfwu();
+        const rfwu_nvram_t *p_nv = app_nvram_get_rfwu();
 
         elog_log_fw_update(ELOG_FW_SRC_RFWU, ELOG_FW_RESULT_START, 0U);
 

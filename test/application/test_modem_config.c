@@ -15,7 +15,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_periodic_reset.h"
 #include "modem_config.h"
 
@@ -68,9 +68,9 @@ void setUp(void)
     last_sync_force = true;
     sync_count = 0U;
     sync_result = 37;
-    nvram_get_modem_config_rw_StubWithCallback(get_config_rw_callback);
-    nvram_get_modem_config_StubWithCallback(get_config_callback);
-    nvram_sync_StubWithCallback(sync_callback);
+    app_nvram_get_modem_config_rw_StubWithCallback(get_config_rw_callback);
+    app_nvram_get_modem_config_StubWithCallback(get_config_callback);
+    app_nvram_sync_StubWithCallback(sync_callback);
 }
 
 void tearDown(void)

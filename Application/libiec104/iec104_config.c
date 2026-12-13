@@ -6,17 +6,17 @@
  *              fatihozcan@gmail.com
  */
 #include "iec104_config.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "bsp.h"
 #include "iec104_util.h"
 
 
-#define iec104_config (nvram_get_iec104_config_rw())
-#define breaker_config (nvram_get_breaker_rw())
+#define iec104_config (app_nvram_get_iec104_config_rw())
+#define breaker_config (app_nvram_get_breaker_rw())
 
 int iec104_config_sync(void)
 {
-	return nvram_sync(false);
+	return app_nvram_sync(false);
 }
 
 // ============================================
@@ -221,7 +221,7 @@ bool iec104_set_line_config(uint32_t line_index, const iec104_line_config_t* lin
 	}
 
 	/* NVRAM save/onarim sirasinda goruntu donuktur (doc/nvram.md). */
-	if (nvram_is_busy()) {
+	if (app_nvram_is_busy()) {
 		return false;
 	}
 

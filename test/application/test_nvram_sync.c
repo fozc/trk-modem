@@ -14,7 +14,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#include "nvram.h"
+#include "app_nvram.h"
 #include "rf_config.h"
 #include "crc32.h"
 #include "iec104_util.h"
@@ -22,7 +22,7 @@
 #include "nvram_flash_fake.h"
 #include "auth_defaults_fixture.h"
 
-TEST_SOURCE_FILE("nvram.c")
+TEST_SOURCE_FILE("app_nvram.c")
 TEST_SOURCE_FILE("nvram_flash_fake.c")
 TEST_SOURCE_FILE("crc32.c")
 TEST_SOURCE_FILE("iec104_util.c")
@@ -38,36 +38,36 @@ TEST_SOURCE_FILE("rf_scp.c")
 static void boot_virgin(void)
 {
     mock_reset();
-    check(nvram_init() == 0, "boot: virgin init OK");
+    check(app_nvram_init() == 0, "boot: virgin init OK");
 }
 
 /* Power-cycle simulation: module state restarts, flash images stay. */
 static void reboot(void)
 {
-    check(nvram_init() == 0, "reboot: init OK");
+    check(app_nvram_init() == 0, "reboot: init OK");
 }
 
-static nvram_t *img(uint32_t slot)
+static app_nvram_t *img(uint32_t slot)
 {
-    return (nvram_t *)mock_slot_image_rw(slot);
+    return (app_nvram_t *)mock_slot_image_rw(slot);
 }
 
 static bool images_equal(void)
 {
-    return memcmp(mock_slot_image_rw(MOCK_SLOT_A), mock_slot_image_rw(MOCK_SLOT_B), sizeof(nvram_t)) == 0;
+    return memcmp(mock_slot_image_rw(MOCK_SLOT_A), mock_slot_image_rw(MOCK_SLOT_B), sizeof(app_nvram_t)) == 0;
 }
 
 /* Patch an image's sequence field and mend the stored CRC so the image
  * stays valid (used for the wrap test). */
 static void craft_sequence(uint32_t slot, uint32_t seq)
 {
-    nvram_t *image = img(slot);
+    app_nvram_t *image = img(slot);
     crc32_t crc;
 
     image->sequence = seq;
-    image->length = (uint32_t)sizeof(nvram_t);
+    image->length = (uint32_t)sizeof(app_nvram_t);
     crc = crc32_init();
-    crc = crc32_update(crc, image, sizeof(nvram_t) - sizeof(image->crc));
+    crc = crc32_update(crc, image, sizeof(app_nvram_t) - sizeof(image->crc));
     image->crc = crc32_finalize(crc);
 }
 
@@ -79,10 +79,10 @@ void test_normal_flow(void)
 
     check(images_equal(), "T1: virgin defaults written to both slots");
     check(img(MOCK_SLOT_A)->sequence == 1U, "T1: provisioning starts at seq 1");
-    check(nvram_get_gsm_log_level() == 2U, "T1: defaults readable");
+    check(app_nvram_get_gsm_log_level() == 2U, "T1: defaults readable");
 
-    nvram_set_gsm_log_level(5U);
-    check(nvram_sync(false) == 0, "T2: save succeeds");
+    app_nvram_set_gsm_log_level(5U);
+    check(app_nvram_sync(false) == 0, "T2: save succeeds");
     check(images_equal(), "T2: both slots carry the new image");
     check(img(MOCK_SLOT_A)->sequence == 2U, "T2: sequence advanced");
     check(img(MOCK_SLOT_A)->gsm_log_level == 5U, "T2: value stored");
@@ -91,7 +91,7 @@ void test_normal_flow(void)
     uint32_t wb = mock_write_buff_calls(MOCK_SLOT_B);
     uint32_t ea = mock_erase_calls(MOCK_SLOT_A);
 
-    check(nvram_sync(false) == 0, "T3: unchanged sync returns 0");
+    check(app_nvram_sync(false) == 0, "T3: unchanged sync returns 0");
     check((mock_write_buff_calls(MOCK_SLOT_A) == wa) && (mock_write_buff_calls(MOCK_SLOT_B) == wb) &&
               (mock_erase_calls(MOCK_SLOT_A) == ea),
           "T3: unchanged data performs no writes");
@@ -102,8 +102,8 @@ void test_normal_flow(void)
 void test_recovery_only_a(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(5U);
-    (void)nvram_sync(false);
+    app_nvram_set_gsm_log_level(5U);
+    (void)app_nvram_sync(false);
 
     uint32_t seq_before = img(MOCK_SLOT_A)->sequence;
     memset(mock_slot_image_rw(MOCK_SLOT_B), 0xFF, 4096U);
@@ -112,7 +112,7 @@ void test_recovery_only_a(void)
     uint32_t ea = mock_erase_calls(MOCK_SLOT_A);
 
     reboot();
-    check(nvram_get_gsm_log_level() == 5U, "T4: values loaded from A");
+    check(app_nvram_get_gsm_log_level() == 5U, "T4: values loaded from A");
     check(images_equal(), "T4: boot repaired B from A");
     check((mock_write_buff_calls(MOCK_SLOT_A) == wa) && (mock_erase_calls(MOCK_SLOT_A) == ea),
           "T4: repair did not touch A");
@@ -123,8 +123,8 @@ void test_recovery_only_a(void)
 void test_recovery_only_b(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(6U);
-    (void)nvram_sync(false);
+    app_nvram_set_gsm_log_level(6U);
+    (void)app_nvram_sync(false);
 
     uint32_t seq_before = img(MOCK_SLOT_B)->sequence;
     memset(mock_slot_image_rw(MOCK_SLOT_A), 0xFF, 4096U);
@@ -132,7 +132,7 @@ void test_recovery_only_b(void)
     uint32_t wb = mock_write_buff_calls(MOCK_SLOT_B);
 
     reboot();
-    check(nvram_get_gsm_log_level() == 6U, "T5: values loaded from B");
+    check(app_nvram_get_gsm_log_level() == 6U, "T5: values loaded from B");
     check(images_equal(), "T5: boot repaired A from B");
     check(mock_write_buff_calls(MOCK_SLOT_B) == wb, "T5: repair did not touch B");
     check(img(MOCK_SLOT_A)->sequence == seq_before, "T5: repair kept the sequence");
@@ -142,7 +142,7 @@ void test_recovery_none(void)
 {
     mock_reset();
     reboot();
-    check(nvram_get_gsm_log_level() == 2U, "T6: defaults on empty flash");
+    check(app_nvram_get_gsm_log_level() == 2U, "T6: defaults on empty flash");
     check(images_equal(), "T6: defaults written to both slots");
     check(img(MOCK_SLOT_A)->sequence == 1U, "T6: fresh sequence");
 }
@@ -152,26 +152,26 @@ void test_recovery_none(void)
 void test_backup_prepared_before_a(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(5U);
-    (void)nvram_sync(false);
+    app_nvram_set_gsm_log_level(5U);
+    (void)app_nvram_sync(false);
 
-    nvram_t old_image;
-    memcpy(&old_image, mock_slot_image_rw(MOCK_SLOT_A), sizeof(nvram_t));
+    app_nvram_t old_image;
+    memcpy(&old_image, mock_slot_image_rw(MOCK_SLOT_A), sizeof(app_nvram_t));
 
     /* B is stale/wiped and the A write will fail: the core must repair B
      * from A FIRST - so the good copy is never left without a twin. */
     memset(mock_slot_image_rw(MOCK_SLOT_B), 0xFF, 4096U);
-    nvram_set_gsm_log_level(7U);
+    app_nvram_set_gsm_log_level(7U);
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_BEFORE_ERASE);
 
-    check(nvram_sync(false) == -1, "T7: save rejected when A write fails");
-    check(memcmp(mock_slot_image_rw(MOCK_SLOT_B), &old_image, sizeof(nvram_t)) == 0,
+    check(app_nvram_sync(false) == -1, "T7: save rejected when A write fails");
+    check(memcmp(mock_slot_image_rw(MOCK_SLOT_B), &old_image, sizeof(app_nvram_t)) == 0,
           "T7: B repaired to the old verified image before A was touched");
-    check(memcmp(mock_slot_image_rw(MOCK_SLOT_A), &old_image, sizeof(nvram_t)) == 0,
+    check(memcmp(mock_slot_image_rw(MOCK_SLOT_A), &old_image, sizeof(app_nvram_t)) == 0,
           "T7: A untouched by the rejected save");
-    check(nvram_get_gsm_log_level() == 7U, "T7: RAM value preserved");
+    check(app_nvram_get_gsm_log_level() == 7U, "T7: RAM value preserved");
 
-    check(nvram_sync(false) == 0, "T7: retry succeeds");
+    check(app_nvram_sync(false) == 0, "T7: retry succeeds");
     check(images_equal() && (img(MOCK_SLOT_A)->gsm_log_level == 7U), "T7: retry persisted the new value to both slots");
 }
 
@@ -180,35 +180,35 @@ void test_backup_prepared_before_a(void)
 void test_retry_after_a_failure(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(5U);
+    app_nvram_set_gsm_log_level(5U);
 
     uint32_t eb = mock_erase_calls(MOCK_SLOT_B);
 
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_AFTER_ERASE);
-    check(nvram_sync(false) == -1, "T8: A failure reports -1");
-    check(!nvram_is_busy(), "T8: lock released on failure");
+    check(app_nvram_sync(false) == -1, "T8: A failure reports -1");
+    check(!app_nvram_is_busy(), "T8: lock released on failure");
     check(mock_erase_calls(MOCK_SLOT_B) == eb, "T8: B never erased while A failed");
-    check(nvram_get_gsm_log_level() == 5U, "T8: RAM value preserved");
+    check(app_nvram_get_gsm_log_level() == 5U, "T8: RAM value preserved");
 
-    check(nvram_sync(false) == 0, "T8: retry succeeds");
+    check(app_nvram_sync(false) == 0, "T8: retry succeeds");
     check(images_equal(), "T8: both slots consistent after retry");
-    check(!nvram_is_busy(), "T8: lock released on success");
+    check(!app_nvram_is_busy(), "T8: lock released on success");
 }
 
 void test_retry_after_b_failure(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(9U);
+    app_nvram_set_gsm_log_level(9U);
 
     mock_fail_write(MOCK_SLOT_B, MOCK_FAIL_AFTER_ERASE);
-    check(nvram_sync(false) == -1, "T9: B failure reports -1");
+    check(app_nvram_sync(false) == -1, "T9: B failure reports -1");
     check(img(MOCK_SLOT_A)->gsm_log_level == 9U, "T9: A holds the new verified image");
-    check(!nvram_is_busy(), "T9: lock released on failure");
+    check(!app_nvram_is_busy(), "T9: lock released on failure");
 
     uint32_t wa = mock_write_buff_calls(MOCK_SLOT_A);
     uint32_t wb = mock_write_buff_calls(MOCK_SLOT_B);
 
-    check(nvram_sync(false) == 0, "T9: retry completes");
+    check(app_nvram_sync(false) == 0, "T9: retry completes");
     check((mock_write_buff_calls(MOCK_SLOT_A) == wa) && (mock_write_buff_calls(MOCK_SLOT_B) == wb),
           "T9: retry rewrote NEITHER slot (repair + completion)");
     check(mock_page_writes(MOCK_SLOT_B) > 0U, "T9: missing twin rebuilt page by page from A");
@@ -220,20 +220,20 @@ void test_retry_after_b_failure(void)
 void test_ram_preserved_during_repair(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(4U);
-    (void)nvram_sync(false);
+    app_nvram_set_gsm_log_level(4U);
+    (void)app_nvram_sync(false);
 
-    nvram_set_gsm_log_level(8U); /* unsaved change */
+    app_nvram_set_gsm_log_level(8U); /* unsaved change */
     memset(mock_slot_image_rw(MOCK_SLOT_B), 0xFF, 4096U);
 
     uint32_t wa = mock_write_buff_calls(MOCK_SLOT_A);
 
     mock_fail_erase(MOCK_SLOT_B);
-    check(nvram_sync(false) == -1, "T11: repair failure reports -1");
-    check(nvram_get_gsm_log_level() == 8U, "T11: unsaved RAM settings survived the failed repair");
+    check(app_nvram_sync(false) == -1, "T11: repair failure reports -1");
+    check(app_nvram_get_gsm_log_level() == 8U, "T11: unsaved RAM settings survived the failed repair");
     check(mock_write_buff_calls(MOCK_SLOT_A) == wa, "T11: A not written while its twin was broken");
 
-    check(nvram_sync(false) == 0, "T11: retry repairs then saves");
+    check(app_nvram_sync(false) == 0, "T11: retry repairs then saves");
     check(images_equal() && (img(MOCK_SLOT_A)->gsm_log_level == 8U), "T11: unsaved change persisted after repair");
 }
 
@@ -243,17 +243,17 @@ void test_sequence_behaviour(void)
 {
     boot_virgin();
 
-    nvram_set_gsm_log_level(3U);
-    (void)nvram_sync(false);
-    nvram_set_rf_log_level(3U);
-    (void)nvram_sync(false);
+    app_nvram_set_gsm_log_level(3U);
+    (void)app_nvram_sync(false);
+    app_nvram_set_rf_log_level(3U);
+    (void)app_nvram_sync(false);
 
     check(img(MOCK_SLOT_A)->sequence == 3U, "T12: sequence advances per save");
 
     /* Repair-only: corrupt B, save unchanged data - sequence must stay. */
     uint32_t seq_before = img(MOCK_SLOT_A)->sequence;
     memset(mock_slot_image_rw(MOCK_SLOT_B), 0xFF, 4096U);
-    check(nvram_sync(false) == 0, "T13: repair-only sync succeeds");
+    check(app_nvram_sync(false) == 0, "T13: repair-only sync succeeds");
     check(images_equal(), "T13: twin rebuilt");
     check(img(MOCK_SLOT_A)->sequence == seq_before, "T13: repair-only does not advance the sequence");
 }
@@ -261,16 +261,16 @@ void test_sequence_behaviour(void)
 void test_factory_reset_keeps_sequence(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(7U);
-    check(nvram_sync(false) == 0, "T14: custom settings stored");
+    app_nvram_set_gsm_log_level(7U);
+    check(app_nvram_sync(false) == 0, "T14: custom settings stored");
     uint32_t seq_before = img(MOCK_SLOT_A)->sequence;
 
     mock_fail_write(MOCK_SLOT_B, MOCK_FAIL_AFTER_ERASE);
-    nvram_set_defaults();
-    check(nvram_sync(true) == -1, "T14: partial factory-reset write fails");
+    app_nvram_set_defaults();
+    check(app_nvram_sync(true) == -1, "T14: partial factory-reset write fails");
 
     reboot();
-    check(nvram_get_gsm_log_level() == 2U, "T14: defaults loaded, not the stale settings");
+    check(app_nvram_get_gsm_log_level() == 2U, "T14: defaults loaded, not the stale settings");
     check(img(MOCK_SLOT_A)->sequence == (seq_before + 1U), "T14: defaults continue the sequence");
 }
 
@@ -282,16 +282,16 @@ void test_sequence_wrap(void)
     craft_sequence(MOCK_SLOT_B, 0xFFFFFFFEU);
     reboot();
 
-    nvram_set_gsm_log_level(3U);
-    check(nvram_sync(false) == 0, "T15: save at seq max-1");
+    app_nvram_set_gsm_log_level(3U);
+    check(app_nvram_sync(false) == 0, "T15: save at seq max-1");
     check(img(MOCK_SLOT_A)->sequence == 0xFFFFFFFFU, "T15: seq reaches max");
 
-    nvram_set_rf_log_level(3U);
-    check(nvram_sync(false) == 0, "T15: save wrapping past max");
+    app_nvram_set_rf_log_level(3U);
+    check(app_nvram_sync(false) == 0, "T15: save wrapping past max");
     check(img(MOCK_SLOT_A)->sequence == 0U, "T15: sequence wrapped to 0");
 
     reboot();
-    check(nvram_get_gsm_log_level() == 3U, "T15: wrapped image reloads correctly");
+    check(app_nvram_get_gsm_log_level() == 3U, "T15: wrapped image reloads correctly");
 }
 
 /* Iki gecerli slot hazirlar: eski goruntu (seviye 5, sequence 2) ve yeni
@@ -299,16 +299,16 @@ void test_sequence_wrap(void)
  * diger slot yeni goruntuyu tasir. */
 static void prepare_old_and_new_slots(uint32_t old_slot)
 {
-    nvram_t old_image;
+    app_nvram_t old_image;
 
     boot_virgin();
-    nvram_set_gsm_log_level(5U);
-    check(nvram_sync(false) == 0, "seq: old image stored");
-    memcpy(&old_image, mock_slot_image_rw(old_slot), sizeof(nvram_t));
+    app_nvram_set_gsm_log_level(5U);
+    check(app_nvram_sync(false) == 0, "seq: old image stored");
+    memcpy(&old_image, mock_slot_image_rw(old_slot), sizeof(app_nvram_t));
 
-    nvram_set_gsm_log_level(6U);
-    check(nvram_sync(false) == 0, "seq: new image stored");
-    memcpy(mock_slot_image_rw(old_slot), &old_image, sizeof(nvram_t));
+    app_nvram_set_gsm_log_level(6U);
+    check(app_nvram_sync(false) == 0, "seq: new image stored");
+    memcpy(mock_slot_image_rw(old_slot), &old_image, sizeof(app_nvram_t));
 }
 
 void test_nvram_init_selects_newer_backup_sequence(void)
@@ -320,7 +320,7 @@ void test_nvram_init_selects_newer_backup_sequence(void)
     check(img(MOCK_SLOT_B)->sequence == 3U, "seq: B holds the newer image");
 
     reboot();
-    check(nvram_get_gsm_log_level() == 6U, "seq: newer backup B is loaded");
+    check(app_nvram_get_gsm_log_level() == 6U, "seq: newer backup B is loaded");
     check(images_equal(), "seq: A repaired from the newer B");
     check(img(MOCK_SLOT_A)->sequence == 3U, "seq: repaired A keeps sequence 3");
 }
@@ -334,7 +334,7 @@ void test_nvram_init_selects_newer_primary_sequence(void)
     check(img(MOCK_SLOT_B)->sequence == 2U, "seq: B holds the older image");
 
     reboot();
-    check(nvram_get_gsm_log_level() == 6U, "seq: newer primary A is loaded");
+    check(app_nvram_get_gsm_log_level() == 6U, "seq: newer primary A is loaded");
     check(images_equal(), "seq: B refreshed from the newer A");
     check(img(MOCK_SLOT_B)->sequence == 3U, "seq: refreshed B carries sequence 3");
 }
@@ -348,12 +348,12 @@ void test_nvram_init_selects_wrapped_sequence_as_newer(void)
     craft_sequence(MOCK_SLOT_B, 0U);
 
     reboot();
-    check(nvram_get_gsm_log_level() == 6U, "seq wrap: B with sequence 0 is newer than 0xFFFFFFFF");
+    check(app_nvram_get_gsm_log_level() == 6U, "seq wrap: B with sequence 0 is newer than 0xFFFFFFFF");
     check(images_equal(), "seq wrap: A repaired from B");
 
     /* Yeni kayit en yeni sequence'in (0) devami olmalidir. */
-    nvram_set_rf_log_level(3U);
-    check(nvram_sync(false) == 0, "seq wrap: save after wrap");
+    app_nvram_set_rf_log_level(3U);
+    check(app_nvram_sync(false) == 0, "seq wrap: save after wrap");
     check(img(MOCK_SLOT_A)->sequence == 1U, "seq wrap: next sequence continues from 0");
 }
 
@@ -362,39 +362,39 @@ void test_nvram_init_selects_wrapped_sequence_as_newer(void)
 void test_torn_copy_rejected_and_repaired(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(5U);
-    (void)nvram_sync(false);
+    app_nvram_set_gsm_log_level(5U);
+    (void)app_nvram_sync(false);
 
     /* Torn B: boot repair interrupted mid-copy (page 4 of 10). */
     memset(mock_slot_image_rw(MOCK_SLOT_B), 0xFF, 4096U);
     mock_fail_page(MOCK_SLOT_B, 4);
 
     reboot();
-    check(nvram_get_gsm_log_level() == 5U, "T10: settings readable while the twin is torn");
+    check(app_nvram_get_gsm_log_level() == 5U, "T10: settings readable while the twin is torn");
     check(!images_equal(), "T10: torn twin not trusted");
 
     /* Second interruption during the next repair attempt. */
     mock_fail_page(MOCK_SLOT_B, 7);
     reboot();
-    check(nvram_get_gsm_log_level() == 5U, "T10: settings still readable after the second interruption");
+    check(app_nvram_get_gsm_log_level() == 5U, "T10: settings still readable after the second interruption");
 
     reboot();
     check(images_equal(), "T10: repair finally completes");
-    check(nvram_get_gsm_log_level() == 5U, "T10: values intact");
+    check(app_nvram_get_gsm_log_level() == 5U, "T10: values intact");
 }
 
 void test_mixed_image_rejected(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(5U);
-    (void)nvram_sync(false);
+    app_nvram_set_gsm_log_level(5U);
+    (void)app_nvram_sync(false);
 
     /* Single-byte corruption in the middle of B: CRC must reject it. */
     uint8_t *b = mock_slot_image_rw(MOCK_SLOT_B);
-    b[sizeof(nvram_t) / 2U] ^= 0x01U;
+    b[sizeof(app_nvram_t) / 2U] ^= 0x01U;
 
     reboot();
-    check(nvram_get_gsm_log_level() == 5U, "T16: mixed image rejected, good copy loaded");
+    check(app_nvram_get_gsm_log_level() == 5U, "T16: mixed image rejected, good copy loaded");
     check(images_equal(), "T16: corrupt twin rebuilt");
 }
 
@@ -404,11 +404,11 @@ void test_retry_reuses_sequence(void)
 
     uint32_t last_good = img(MOCK_SLOT_A)->sequence; /* 1 */
 
-    nvram_set_gsm_log_level(4U);
+    app_nvram_set_gsm_log_level(4U);
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_AFTER_ERASE);
-    check(nvram_sync(false) == -1, "T17: A failure reports -1");
+    check(app_nvram_sync(false) == -1, "T17: A failure reports -1");
 
-    check(nvram_sync(false) == 0, "T17: retry succeeds");
+    check(app_nvram_sync(false) == 0, "T17: retry succeeds");
     check(img(MOCK_SLOT_A)->sequence == (last_good + 1U), "T17: retry reused the same next sequence (no double bump)");
     check(images_equal(), "T17: slots consistent");
 }
@@ -416,7 +416,7 @@ void test_retry_reuses_sequence(void)
 void test_iec_default_address_regions(void)
 {
     boot_virgin();
-    const breaker_t *breaker = nvram_get_breaker();
+    const breaker_t *breaker = app_nvram_get_breaker();
     for (uint32_t i = 0U; i < MAX_POWER_LINE_COUNT; i++)
     {
         const iec104_line_config_t *line = &breaker->line[i].iec104;
@@ -437,21 +437,21 @@ void test_iec_default_address_regions(void)
 void test_periodic_default_is_off_and_saved_interval_survives_reboot(void)
 {
     boot_virgin();
-    check(0U == nvram_get_iec104_config()->periodical_send_interval, "IEC periodic: factory default is disabled");
-    nvram_get_iec104_config_rw()->periodical_send_interval = 900U;
-    check(0 == nvram_sync(false), "IEC periodic: custom interval saved");
+    check(0U == app_nvram_get_iec104_config()->periodical_send_interval, "IEC periodic: factory default is disabled");
+    app_nvram_get_iec104_config_rw()->periodical_send_interval = 900U;
+    check(0 == app_nvram_sync(false), "IEC periodic: custom interval saved");
     reboot();
-    check(900U == nvram_get_iec104_config()->periodical_send_interval,
+    check(900U == app_nvram_get_iec104_config()->periodical_send_interval,
           "IEC periodic: reboot preserves the saved interval");
-    nvram_set_defaults();
-    check(0U == nvram_get_iec104_config()->periodical_send_interval,
+    app_nvram_set_defaults();
+    check(0U == app_nvram_get_iec104_config()->periodical_send_interval,
           "IEC periodic: factory reset disables publication");
 }
 
 void test_factory_iec_addresses_are_unchanged(void)
 {
     boot_virgin();
-    const breaker_t *breaker = nvram_get_breaker();
+    const breaker_t *breaker = app_nvram_get_breaker();
     for (uint32_t i = 0U; i < MAX_POWER_LINE_COUNT; i++)
     {
         const iec104_line_config_t *iec = &breaker->line[i].iec104;
@@ -473,17 +473,17 @@ void test_factory_iec_addresses_are_unchanged(void)
 void test_detailed_save_distinguishes_failed_and_primary_only(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(9U);
+    app_nvram_set_gsm_log_level(9U);
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_AFTER_ERASE);
-    check(NVRAM_SAVE_FAILED == nvram_save(false), "detailed: failed A is not a verified new record");
-    check(NVRAM_SAVE_COMPLETE == nvram_save(false), "detailed: retry repairs and saves both copies");
-    nvram_set_gsm_log_level(10U);
+    check(APP_NVRAM_SAVE_FAILED == app_nvram_save(false), "detailed: failed A is not a verified new record");
+    check(APP_NVRAM_SAVE_COMPLETE == app_nvram_save(false), "detailed: retry repairs and saves both copies");
+    app_nvram_set_gsm_log_level(10U);
     mock_fail_write(MOCK_SLOT_B, MOCK_FAIL_AFTER_ERASE);
-    check(NVRAM_SAVE_PRIMARY_ONLY == nvram_save(false), "detailed: failed B distinguishes verified A");
+    check(APP_NVRAM_SAVE_PRIMARY_ONLY == app_nvram_save(false), "detailed: failed B distinguishes verified A");
     check(10U == img(MOCK_SLOT_A)->gsm_log_level, "detailed: verified A contains the new setting");
     reboot();
-    check(10U == nvram_get_gsm_log_level(), "detailed: reboot selects the new setting");
-    check(NVRAM_SAVE_COMPLETE == nvram_save(false), "detailed: repaired copies are complete");
+    check(10U == app_nvram_get_gsm_log_level(), "detailed: reboot selects the new setting");
+    check(APP_NVRAM_SAVE_COMPLETE == app_nvram_save(false), "detailed: repaired copies are complete");
 }
 
 void test_rf_staged_save_with_real_flash_failures(void)
@@ -497,9 +497,9 @@ void test_rf_staged_save_with_real_flash_failures(void)
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_AFTER_ERASE);
     check(-1 == rf_store_sync(), "RF: A failure rejects candidate");
     check(0 == memcmp(&previous, rf_store_get(FEEDER_1), sizeof(previous)), "RF: A failure preserves published store");
-    check(0 == memcmp(&previous, &nvram_get_breaker_rw()->line[0].rf, sizeof(previous)),
+    check(0 == memcmp(&previous, &app_nvram_get_breaker_rw()->line[0].rf, sizeof(previous)),
           "RF: A failure restores mirror");
-    check(0 == nvram_sync(false), "RF: later unrelated save succeeds");
+    check(0 == app_nvram_sync(false), "RF: later unrelated save succeeds");
     reboot();
     rf_store_init();
     check(0 == memcmp(&previous, rf_store_get(FEEDER_1), sizeof(previous)),
@@ -517,7 +517,7 @@ void test_rf_staged_save_with_real_flash_failures(void)
 
 static void update_image_crc(uint32_t slot)
 {
-    nvram_t *image = img(slot);
+    app_nvram_t *image = img(slot);
     image->crc = crc32_finalize(crc32_update(crc32_init(), image, sizeof(*image) - sizeof(image->crc)));
 }
 
@@ -528,8 +528,8 @@ void test_invalid_header_or_crc_uses_valid_peer_without_data_loss(void)
         for (uint8_t fault = 0U; 5U > fault; fault++)
         {
             boot_virgin();
-            nvram_set_gsm_log_level(1U);
-            check(0 == nvram_sync(false), "header: baseline saved");
+            app_nvram_set_gsm_log_level(1U);
+            check(0 == app_nvram_sync(false), "header: baseline saved");
             const uint32_t sequence = img(slot)->sequence;
             switch (fault)
             {
@@ -554,36 +554,36 @@ void test_invalid_header_or_crc_uses_valid_peer_without_data_loss(void)
                 update_image_crc(slot);
             }
             reboot();
-            check(1U == nvram_get_gsm_log_level(), "header: valid peer retains the committed settings");
+            check(1U == app_nvram_get_gsm_log_level(), "header: valid peer retains the committed settings");
             check(sequence == img(MOCK_SLOT_A)->sequence, "header: repair keeps the committed sequence");
             check(images_equal(), "header: bad copy repaired from peer");
-            check(!nvram_is_busy(), "header: repair releases the lock");
+            check(!app_nvram_is_busy(), "header: repair releases the lock");
         }
     }
 }
 
 void test_repair_interrupted_at_every_page_retains_committed_settings(void)
 {
-    const uint32_t pages = ((uint32_t)sizeof(nvram_t) + 255U) / 256U;
+    const uint32_t pages = ((uint32_t)sizeof(app_nvram_t) + 255U) / 256U;
     for (uint32_t slot = 0U; 2U > slot; slot++)
     {
         for (uint32_t page = 0U; pages > page; page++)
         {
             boot_virgin();
-            nvram_set_gsm_log_level(1U);
-            check(0 == nvram_sync(false), "page: baseline saved");
+            app_nvram_set_gsm_log_level(1U);
+            check(0 == app_nvram_sync(false), "page: baseline saved");
             const uint32_t sequence = img(slot)->sequence;
             (void)memset(mock_slot_image_rw(slot), 0xFF, 4096U);
             /* The 4 KB image has at most 16 pages; the mock uses int. */
             mock_fail_page(slot, (int)page);
             reboot();
-            check(1U == nvram_get_gsm_log_level(), "page: interrupted repair retains settings in RAM");
-            check(!nvram_is_busy(), "page: interrupted repair unlocks");
-            check(0 == nvram_sync(false), "page: repair retry succeeds");
+            check(1U == app_nvram_get_gsm_log_level(), "page: interrupted repair retains settings in RAM");
+            check(!app_nvram_is_busy(), "page: interrupted repair unlocks");
+            check(0 == app_nvram_sync(false), "page: repair retry succeeds");
             check(images_equal(), "page: retry reconstructs both images");
             check(sequence == img(MOCK_SLOT_A)->sequence, "page: repair does not create a new settings revision");
             reboot();
-            check(1U == nvram_get_gsm_log_level(), "page: settings survive restart after retry");
+            check(1U == app_nvram_get_gsm_log_level(), "page: settings survive restart after retry");
         }
     }
 }
@@ -591,12 +591,12 @@ void test_repair_interrupted_at_every_page_retains_committed_settings(void)
 void test_two_invalid_images_provision_verified_defaults(void)
 {
     boot_virgin();
-    nvram_set_gsm_log_level(1U);
-    check(0 == nvram_sync(false), "defaults: baseline saved");
+    app_nvram_set_gsm_log_level(1U);
+    check(0 == app_nvram_sync(false), "defaults: baseline saved");
     img(MOCK_SLOT_A)->magic = 0U;
     img(MOCK_SLOT_B)->magic = 0U;
     reboot();
-    check(2U == nvram_get_gsm_log_level(), "defaults: corrupt images do not publish previous RAM settings");
+    check(2U == app_nvram_get_gsm_log_level(), "defaults: corrupt images do not publish previous RAM settings");
     check(NVRAM_MAGIC == img(MOCK_SLOT_A)->magic, "defaults: provisioned image has the current magic");
     check(NVRAM_SCHEMA_VERSION == img(MOCK_SLOT_A)->schema_version,
           "defaults: provisioned image has the current schema");
@@ -606,30 +606,30 @@ void test_two_invalid_images_provision_verified_defaults(void)
 void test_rf_inventory_journal_survives_save_and_torn_clear(void)
 {
     boot_virgin();
-    rf_inventory_journal_t *journal = nvram_get_rf_inventory_journal();
+    rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
     journal->pending = 1U;
     journal->count = 1U;
     journal->entries[0].eui64[0] = 0x11U;
     journal->entries[0].zone = 1U;
     journal->entries[0].phase = 1U;
-    nvram_get_breaker_rw()->line[0].rf.r_eui64[0] = 0U;
-    check(NVRAM_SAVE_COMPLETE == nvram_save(false), "RF journal: pending identity and desired target saved together");
+    app_nvram_get_breaker_rw()->line[0].rf.r_eui64[0] = 0U;
+    check(APP_NVRAM_SAVE_COMPLETE == app_nvram_save(false), "RF journal: pending identity and desired target saved together");
     reboot();
-    journal = nvram_get_rf_inventory_journal();
+    journal = app_nvram_get_rf_inventory_journal();
     check(1U == journal->pending && 1U == journal->count && 0x11U == journal->entries[0].eui64[0],
           "RF journal: pending delete survives power cycle");
     *journal = (rf_inventory_journal_t){0};
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_AFTER_ERASE);
-    check(NVRAM_SAVE_FAILED == nvram_save(false), "RF journal: interrupted A clear is rejected");
+    check(APP_NVRAM_SAVE_FAILED == app_nvram_save(false), "RF journal: interrupted A clear is rejected");
     reboot();
-    journal = nvram_get_rf_inventory_journal();
+    journal = app_nvram_get_rf_inventory_journal();
     check(1U == journal->pending, "RF journal: old backup keeps pending operation after torn clear");
     *journal = (rf_inventory_journal_t){0};
     mock_fail_write(MOCK_SLOT_B, MOCK_FAIL_AFTER_ERASE);
-    check(NVRAM_SAVE_PRIMARY_ONLY == nvram_save(false),
+    check(APP_NVRAM_SAVE_PRIMARY_ONLY == app_nvram_save(false),
           "RF journal: verified A clear is reported separately from B failure");
     reboot();
-    check(0U == nvram_get_rf_inventory_journal()->pending && images_equal(),
+    check(0U == app_nvram_get_rf_inventory_journal()->pending && images_equal(),
           "RF journal: newest verified clear wins and repairs backup");
 }
 
@@ -642,26 +642,26 @@ void test_service_move_marker_and_target_survive_real_store_save_and_torn_clear(
     memset(target->r_eui64, 0, sizeof(target->r_eui64));
     memset(target->t_eui64, 0, sizeof(target->t_eui64));
     target->t_eui64[0] = 0x11U;
-    nvram_get_rf_inventory_journal()->reserved = 0xA540U;
+    app_nvram_get_rf_inventory_journal()->reserved = 0xA540U;
     check(rf_store_sync() == 0, "service move: target and marker saved together");
-    check(images_equal() && (img(MOCK_SLOT_A)->schema_version == 1U) && (img(MOCK_SLOT_A)->length == sizeof(nvram_t)),
+    check(images_equal() && (img(MOCK_SLOT_A)->schema_version == 1U) && (img(MOCK_SLOT_A)->length == sizeof(app_nvram_t)),
           "service move: layout and schema unchanged");
     reboot();
     rf_store_init();
-    check((nvram_get_rf_inventory_journal()->reserved == 0xA540U) && (rf_store_get(FEEDER_1)->r_eui64[0] == 0U) &&
+    check((app_nvram_get_rf_inventory_journal()->reserved == 0xA540U) && (rf_store_get(FEEDER_1)->r_eui64[0] == 0U) &&
               (rf_store_get(FEEDER_1)->t_eui64[0] == 0x11U),
           "service move: reboot restores pending marker with the new target");
-    nvram_get_rf_inventory_journal()->reserved = 0U;
+    app_nvram_get_rf_inventory_journal()->reserved = 0U;
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_AFTER_ERASE);
-    check(nvram_save(false) == NVRAM_SAVE_FAILED, "service move: torn clear reports failure");
+    check(app_nvram_save(false) == APP_NVRAM_SAVE_FAILED, "service move: torn clear reports failure");
     reboot();
     rf_store_init();
-    check((nvram_get_rf_inventory_journal()->reserved == 0xA540U) && (rf_store_get(FEEDER_1)->t_eui64[0] == 0x11U),
+    check((app_nvram_get_rf_inventory_journal()->reserved == 0xA540U) && (rf_store_get(FEEDER_1)->t_eui64[0] == 0x11U),
           "service move: old verified copy preserves the guard");
-    nvram_get_rf_inventory_journal()->reserved = 0U;
-    check(nvram_save(false) == NVRAM_SAVE_COMPLETE, "service move: verified clear succeeds");
+    app_nvram_get_rf_inventory_journal()->reserved = 0U;
+    check(app_nvram_save(false) == APP_NVRAM_SAVE_COMPLETE, "service move: verified clear succeeds");
     reboot();
-    check(nvram_get_rf_inventory_journal()->reserved == 0U, "service move: cleared marker survives reboot");
+    check(app_nvram_get_rf_inventory_journal()->reserved == 0U, "service move: cleared marker survives reboot");
 }
 
 void test_modbus_config_primary_only_boot_selects_new(void)
@@ -672,15 +672,15 @@ void test_modbus_config_primary_only_boot_selects_new(void)
      * the Flash copy. */
     boot_virgin();
     {
-        modbus_configs_t *cfg = (modbus_configs_t *)nvram_get_modbus_config();
+        modbus_configs_t *cfg = (modbus_configs_t *)app_nvram_get_modbus_config();
         cfg->baud_rate = 9600U;
         cfg->device_addr = 17U;
     }
     mock_fail_write(MOCK_SLOT_B, MOCK_FAIL_AFTER_ERASE);
-    check(NVRAM_SAVE_PRIMARY_ONLY == nvram_save(false), "Modbus cfg: A written, B failed -> PRIMARY_ONLY");
+    check(APP_NVRAM_SAVE_PRIMARY_ONLY == app_nvram_save(false), "Modbus cfg: A written, B failed -> PRIMARY_ONLY");
 
     reboot();
-    const modbus_configs_t *active = nvram_get_modbus_config();
+    const modbus_configs_t *active = app_nvram_get_modbus_config();
     check(active->baud_rate == 9600U, "Modbus cfg: reboot selects new baud from A");
     check(active->device_addr == 17U, "Modbus cfg: reboot selects new device_addr from A");
 }
@@ -693,20 +693,20 @@ void test_schema_one_rejects_old_v5_image_and_loads_defaults(void)
     boot_virgin();
     for (uint32_t slot = 0U; 2U > slot; slot++)
     {
-        nvram_t *image = img(slot);
+        app_nvram_t *image = img(slot);
         image->schema_version = 5U;
         image->modbus_config.stop_bits = 2U;
         image->modbus_config.baud_rate = 9600U;
         image->modbus_config.device_addr = 77U;
-        image->length = (uint32_t)sizeof(nvram_t);
-        image->crc = crc32_finalize(crc32_update(crc32_init(), image, sizeof(nvram_t) - sizeof(image->crc)));
+        image->length = (uint32_t)sizeof(app_nvram_t);
+        image->crc = crc32_finalize(crc32_update(crc32_init(), image, sizeof(app_nvram_t) - sizeof(image->crc)));
     }
 
     reboot();
 
     /* Schema 5 != 1: factory defaults must be loaded, NOT the old
      * 9600/8N2/77 values from the schema-5 images. */
-    const modbus_configs_t *cfg = nvram_get_modbus_config();
+    const modbus_configs_t *cfg = app_nvram_get_modbus_config();
     check(cfg->stop_bits == 1U, "v5 image: stop_bits defaults to 1, not old 2");
     check(cfg->baud_rate == 115200U, "v5 image: baud defaults to 115200, not old 9600");
     check(cfg->device_addr == 23U, "v5 image: addr defaults to 23, not old 77");
@@ -717,22 +717,22 @@ void test_stop_bits_persisted_and_restored_on_reboot(void)
     /* WP-J: save with stop_bits=2, reboot, verify it's restored. */
     boot_virgin();
     {
-        modbus_configs_t *cfg = (modbus_configs_t *)nvram_get_modbus_config();
+        modbus_configs_t *cfg = (modbus_configs_t *)app_nvram_get_modbus_config();
         cfg->stop_bits = 2U;
         cfg->baud_rate = 9600U;
     }
-    check(NVRAM_SAVE_COMPLETE == nvram_save(false), "Save with stop_bits=2 and baud=9600");
+    check(APP_NVRAM_SAVE_COMPLETE == app_nvram_save(false), "Save with stop_bits=2 and baud=9600");
 
     reboot();
-    const modbus_configs_t *cfg = nvram_get_modbus_config();
+    const modbus_configs_t *cfg = app_nvram_get_modbus_config();
     check(cfg->stop_bits == 2U, "stop_bits=2 survives reboot");
     check(cfg->baud_rate == 9600U, "baud=9600 survives reboot");
 
     /* Change back to 1 and verify round trip. */
-    ((modbus_configs_t *)nvram_get_modbus_config())->stop_bits = 1U;
-    check(NVRAM_SAVE_COMPLETE == nvram_save(false), "Save with stop_bits=1");
+    ((modbus_configs_t *)app_nvram_get_modbus_config())->stop_bits = 1U;
+    check(APP_NVRAM_SAVE_COMPLETE == app_nvram_save(false), "Save with stop_bits=1");
     reboot();
-    check(nvram_get_modbus_config()->stop_bits == 1U, "stop_bits=1 survives reboot");
+    check(app_nvram_get_modbus_config()->stop_bits == 1U, "stop_bits=1 survives reboot");
 }
 
 void test_schema_three_uses_defaults_without_migration(void)
@@ -740,7 +740,7 @@ void test_schema_three_uses_defaults_without_migration(void)
     boot_virgin();
     for (uint32_t slot = 0U; 2U > slot; slot++)
     {
-        nvram_t *image = img(slot);
+        app_nvram_t *image = img(slot);
         image->schema_version = 3U;
         image->length = 2476U;
         image->modem_config.serial_number = 12345U;
@@ -750,46 +750,46 @@ void test_schema_three_uses_defaults_without_migration(void)
         memcpy((uint8_t *)image + 2472U, &stored_crc, sizeof(stored_crc));
     }
     reboot();
-    check(DEVICE_DEFAULT_SERIAL_NUMBER == nvram_get_device_serial_number(),
+    check(DEVICE_DEFAULT_SERIAL_NUMBER == app_nvram_get_device_serial_number(),
           "Schema 3: development images reset settings as explicitly chosen");
     check(NVRAM_SCHEMA_VERSION == img(MOCK_SLOT_A)->schema_version && images_equal(),
           "Schema 3: both slots become current schema without migration");
-    check(0U == nvram_get_rf_inventory_journal()->pending, "Schema 3: no invented pending device operation");
+    check(0U == app_nvram_get_rf_inventory_journal()->pending, "Schema 3: no invented pending device operation");
 }
 
 void test_relay_states_and_retention(void)
 {
     boot_virgin();
-    check(nvram_retain_output_states(), "relay: retention enabled by default");
-    check(0U == nvram_get_relay_states(), "relay: defaults OFF");
+    check(app_nvram_retain_output_states(), "relay: retention enabled by default");
+    check(0U == app_nvram_get_relay_states(), "relay: defaults OFF");
     for (uint8_t states = 0U; 4U > states; states++)
     {
-        check(nvram_save_relay_states(states), "relay: save all combinations");
+        check(app_nvram_save_relay_states(states), "relay: save all combinations");
         reboot();
-        check(states == nvram_get_relay_states(), "relay: reboot retains bits");
+        check(states == app_nvram_get_relay_states(), "relay: reboot retains bits");
     }
     const uint32_t writes = mock_write_buff_calls(MOCK_SLOT_A);
-    check(nvram_save_relay_states(3U), "relay: repeated command accepted");
+    check(app_nvram_save_relay_states(3U), "relay: repeated command accepted");
     check(writes == mock_write_buff_calls(MOCK_SLOT_A), "relay: repeated command does not erase Flash");
-    check(!nvram_save_relay_states(4U), "relay: invalid bits rejected");
+    check(!app_nvram_save_relay_states(4U), "relay: invalid bits rejected");
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_BEFORE_ERASE);
-    check(!nvram_save_relay_states(0U), "relay: failed A rejects command");
-    check(3U == nvram_get_relay_states(), "relay: failed save restores RAM");
+    check(!app_nvram_save_relay_states(0U), "relay: failed A rejects command");
+    check(3U == app_nvram_get_relay_states(), "relay: failed save restores RAM");
     reboot();
-    check(3U == nvram_get_relay_states(), "relay: failed save keeps old Flash");
+    check(3U == app_nvram_get_relay_states(), "relay: failed save keeps old Flash");
     mock_fail_write(MOCK_SLOT_B, MOCK_FAIL_AFTER_ERASE);
-    check(nvram_save_relay_states(1U), "relay: verified A accepts command");
+    check(app_nvram_save_relay_states(1U), "relay: verified A accepts command");
     reboot();
-    check(1U == nvram_get_relay_states(), "relay: verified A survives reboot");
-    check(nvram_set_output_retention(false), "relay: disable retention");
-    check(0 == nvram_sync(false), "relay: persist disabled preference");
+    check(1U == app_nvram_get_relay_states(), "relay: verified A survives reboot");
+    check(app_nvram_set_output_retention(false), "relay: disable retention");
+    check(0 == app_nvram_sync(false), "relay: persist disabled preference");
     const uint32_t disabled_writes = mock_write_buff_calls(MOCK_SLOT_A);
-    check(nvram_save_relay_states(2U), "relay: disabled tracks current RAM");
+    check(app_nvram_save_relay_states(2U), "relay: disabled tracks current RAM");
     check(disabled_writes == mock_write_buff_calls(MOCK_SLOT_A), "relay: disabled commands do not write Flash");
-    check(nvram_set_output_retention(true), "relay: reenable with current state");
-    check(0 == nvram_sync(false), "relay: save reenabled preference");
+    check(app_nvram_set_output_retention(true), "relay: reenable with current state");
+    check(0 == app_nvram_sync(false), "relay: save reenabled preference");
     reboot();
-    check(nvram_retain_output_states() && (2U == nvram_get_relay_states()),
+    check(app_nvram_retain_output_states() && (2U == app_nvram_get_relay_states()),
           "relay: enabling saves current state, not stale state");
 }
 
@@ -799,7 +799,7 @@ void test_previous_layout_uses_defaults(void)
     img(MOCK_SLOT_A)->modem_config.serial_number = 26000123U;
     uint8_t old_image[1976U];
     memset(old_image, 0, sizeof(old_image));
-    memcpy(old_image, mock_slot_image_rw(MOCK_SLOT_A), offsetof(nvram_t, auth_records));
+    memcpy(old_image, mock_slot_image_rw(MOCK_SLOT_A), offsetof(app_nvram_t, auth_records));
     const uint32_t old_schema = 1U;
     memcpy(&old_image[4], &old_schema, sizeof(old_schema));
     const uint32_t old_length = sizeof(old_image);
@@ -810,10 +810,10 @@ void test_previous_layout_uses_defaults(void)
     memcpy(mock_slot_image_rw(MOCK_SLOT_B), old_image, sizeof(old_image));
     reboot();
     check(1U == NVRAM_SCHEMA_VERSION, "defaults: schema version stays 1");
-    check(nvram_get_modem_config_rw()->serial_number == DEVICE_DEFAULT_SERIAL_NUMBER,
+    check(app_nvram_get_modem_config_rw()->serial_number == DEVICE_DEFAULT_SERIAL_NUMBER,
           "defaults: unsupported length resets old configuration");
-    check(sizeof(nvram_t) == img(MOCK_SLOT_A)->length, "relay: old length reprovisions current layout");
-    check(nvram_retain_output_states() && (0U == nvram_get_relay_states()),
+    check(sizeof(app_nvram_t) == img(MOCK_SLOT_A)->length, "relay: old length reprovisions current layout");
+    check(app_nvram_retain_output_states() && (0U == app_nvram_get_relay_states()),
           "relay: old CRC bytes cannot become output commands");
 }
 
@@ -824,7 +824,7 @@ void test_previous_schema_one_length_keeps_configuration_and_adds_local_io(void)
     const size_t old_crc_offset = old_length - sizeof(uint32_t);
     for (uint32_t slot = MOCK_SLOT_A; slot <= MOCK_SLOT_B; slot++)
     {
-        nvram_t *image = img(slot);
+        app_nvram_t *image = img(slot);
         image->length = old_length;
         image->modem_config.serial_number = 26000123U;
         image->iec104_config.scada_port = 2415U;
@@ -833,58 +833,58 @@ void test_previous_schema_one_length_keeps_configuration_and_adds_local_io(void)
         memcpy(&mock_slot_image_rw(slot)[old_crc_offset], &crc, sizeof(crc));
     }
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_AFTER_ERASE);
-    TEST_ASSERT_NOT_EQUAL(0, nvram_init());
+    TEST_ASSERT_NOT_EQUAL(0, app_nvram_init());
     TEST_ASSERT_EQUAL_UINT32(old_length, img(MOCK_SLOT_B)->length);
     reboot();
-    TEST_ASSERT_EQUAL_UINT32(26000123U, nvram_get_modem_config_rw()->serial_number);
-    TEST_ASSERT_EQUAL_UINT16(2415U, nvram_get_iec104_config()->scada_port);
-    TEST_ASSERT_EQUAL_UINT8(2U, nvram_get_relay_states());
+    TEST_ASSERT_EQUAL_UINT32(26000123U, app_nvram_get_modem_config_rw()->serial_number);
+    TEST_ASSERT_EQUAL_UINT16(2415U, app_nvram_get_iec104_config()->scada_port);
+    TEST_ASSERT_EQUAL_UINT8(2U, app_nvram_get_relay_states());
     TEST_ASSERT_EQUAL_UINT32(1U, img(MOCK_SLOT_A)->schema_version);
-    TEST_ASSERT_EQUAL_UINT32(sizeof(nvram_t), img(MOCK_SLOT_A)->length);
+    TEST_ASSERT_EQUAL_UINT32(sizeof(app_nvram_t), img(MOCK_SLOT_A)->length);
     TEST_ASSERT_TRUE(images_equal());
     const iec104_local_io_config_t defaults = IEC104_LOCAL_IO_DEFAULTS;
-    TEST_ASSERT_EQUAL_MEMORY(&defaults, nvram_get_ioa_io(), sizeof(defaults));
+    TEST_ASSERT_EQUAL_MEMORY(&defaults, app_nvram_get_ioa_io(), sizeof(defaults));
 
     iec104_local_io_config_t local_io = defaults;
     local_io.din[3] = 800004U;
-    nvram_set_ioa_io(&local_io);
-    TEST_ASSERT_EQUAL_INT(0, nvram_sync(false));
+    app_nvram_set_ioa_io(&local_io);
+    TEST_ASSERT_EQUAL_INT(0, app_nvram_sync(false));
     reboot();
-    TEST_ASSERT_EQUAL_UINT32(800004U, nvram_get_ioa_io()->din[3]);
+    TEST_ASSERT_EQUAL_UINT32(800004U, app_nvram_get_ioa_io()->din[3]);
 }
 
 void test_password_save_handles_partial_flash_commit_and_factory_reset(void)
 {
     boot_virgin();
-    const auth_record_t defaults = *nvram_get_auth_record(AUTH_ACCOUNT_ADMIN);
-    const uint32_t revision = nvram_auth_revision(AUTH_ACCOUNT_ADMIN);
+    const auth_record_t defaults = *app_nvram_get_auth_record(AUTH_ACCOUNT_ADMIN);
+    const uint32_t revision = app_nvram_auth_revision(AUTH_ACCOUNT_ADMIN);
     auth_record_t changed = defaults;
     changed.digest[0] ^= 1U;
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_BEFORE_ERASE);
-    TEST_ASSERT_FALSE(nvram_save_auth_record(AUTH_ACCOUNT_ADMIN, &changed));
-    TEST_ASSERT_EQUAL_UINT32(revision, nvram_auth_revision(AUTH_ACCOUNT_ADMIN));
-    TEST_ASSERT_EQUAL_MEMORY(&defaults, nvram_get_auth_record(AUTH_ACCOUNT_ADMIN), sizeof(defaults));
+    TEST_ASSERT_FALSE(app_nvram_save_auth_record(AUTH_ACCOUNT_ADMIN, &changed));
+    TEST_ASSERT_EQUAL_UINT32(revision, app_nvram_auth_revision(AUTH_ACCOUNT_ADMIN));
+    TEST_ASSERT_EQUAL_MEMORY(&defaults, app_nvram_get_auth_record(AUTH_ACCOUNT_ADMIN), sizeof(defaults));
 
     mock_fail_write(MOCK_SLOT_B, MOCK_FAIL_AFTER_ERASE);
-    TEST_ASSERT_TRUE(nvram_save_auth_record(AUTH_ACCOUNT_ADMIN, &changed));
-    TEST_ASSERT_EQUAL_UINT32(revision + 1U, nvram_auth_revision(AUTH_ACCOUNT_ADMIN));
+    TEST_ASSERT_TRUE(app_nvram_save_auth_record(AUTH_ACCOUNT_ADMIN, &changed));
+    TEST_ASSERT_EQUAL_UINT32(revision + 1U, app_nvram_auth_revision(AUTH_ACCOUNT_ADMIN));
     reboot();
-    TEST_ASSERT_EQUAL_MEMORY(&changed, nvram_get_auth_record(AUTH_ACCOUNT_ADMIN), sizeof(changed));
-    nvram_set_defaults();
-    TEST_ASSERT_EQUAL_UINT32(revision + 2U, nvram_auth_revision(AUTH_ACCOUNT_ADMIN));
-    TEST_ASSERT_EQUAL_INT(0, nvram_sync(true));
+    TEST_ASSERT_EQUAL_MEMORY(&changed, app_nvram_get_auth_record(AUTH_ACCOUNT_ADMIN), sizeof(changed));
+    app_nvram_set_defaults();
+    TEST_ASSERT_EQUAL_UINT32(revision + 2U, app_nvram_auth_revision(AUTH_ACCOUNT_ADMIN));
+    TEST_ASSERT_EQUAL_INT(0, app_nvram_sync(true));
     reboot();
-    TEST_ASSERT_EQUAL_MEMORY(&defaults, nvram_get_auth_record(AUTH_ACCOUNT_ADMIN), sizeof(defaults));
+    TEST_ASSERT_EQUAL_MEMORY(&defaults, app_nvram_get_auth_record(AUTH_ACCOUNT_ADMIN), sizeof(defaults));
 }
 
 void test_previous_password_iterations_reset_settings_once(void)
 {
     boot_virgin();
-    const auth_record_t default_admin = *nvram_get_auth_record(AUTH_ACCOUNT_ADMIN);
-    const auth_record_t default_factory = *nvram_get_auth_record(AUTH_ACCOUNT_FACTORY);
+    const auth_record_t default_admin = *app_nvram_get_auth_record(AUTH_ACCOUNT_ADMIN);
+    const auth_record_t default_factory = *app_nvram_get_auth_record(AUTH_ACCOUNT_FACTORY);
     for (uint32_t slot = MOCK_SLOT_A; slot <= MOCK_SLOT_B; slot++)
     {
-        nvram_t *image = img(slot);
+        app_nvram_t *image = img(slot);
         image->auth_iterations = 0U;
         image->modem_config.serial_number = 26000123U;
         image->auth_records[AUTH_ACCOUNT_ADMIN].digest[0U] ^= 1U;
@@ -894,35 +894,35 @@ void test_previous_password_iterations_reset_settings_once(void)
 
     reboot();
     TEST_ASSERT_EQUAL_UINT16(AUTH_DEFAULT_ITERATIONS, img(MOCK_SLOT_A)->auth_iterations);
-    TEST_ASSERT_EQUAL_UINT32(DEVICE_DEFAULT_SERIAL_NUMBER, nvram_get_modem_config_rw()->serial_number);
-    TEST_ASSERT_EQUAL_MEMORY(&default_admin, nvram_get_auth_record(AUTH_ACCOUNT_ADMIN), sizeof(default_admin));
-    TEST_ASSERT_EQUAL_MEMORY(&default_factory, nvram_get_auth_record(AUTH_ACCOUNT_FACTORY), sizeof(default_factory));
+    TEST_ASSERT_EQUAL_UINT32(DEVICE_DEFAULT_SERIAL_NUMBER, app_nvram_get_modem_config_rw()->serial_number);
+    TEST_ASSERT_EQUAL_MEMORY(&default_admin, app_nvram_get_auth_record(AUTH_ACCOUNT_ADMIN), sizeof(default_admin));
+    TEST_ASSERT_EQUAL_MEMORY(&default_factory, app_nvram_get_auth_record(AUTH_ACCOUNT_FACTORY), sizeof(default_factory));
     TEST_ASSERT_TRUE(images_equal());
 
-    nvram_get_modem_config_rw()->serial_number = 26000124U;
-    TEST_ASSERT_EQUAL_INT(0, nvram_sync(false));
+    app_nvram_get_modem_config_rw()->serial_number = 26000124U;
+    TEST_ASSERT_EQUAL_INT(0, app_nvram_sync(false));
     reboot();
-    TEST_ASSERT_EQUAL_UINT32(26000124U, nvram_get_modem_config_rw()->serial_number);
+    TEST_ASSERT_EQUAL_UINT32(26000124U, app_nvram_get_modem_config_rw()->serial_number);
 }
 
 void test_rfwu_save_reports_failure_and_preserves_durable_state(void)
 {
     boot_virgin();
-    const rfwu_nvram_t previous = *nvram_get_rfwu();
+    const rfwu_nvram_t previous = *app_nvram_get_rfwu();
     rfwu_nvram_t next = previous;
     next.magic = 0xFEEDFACEU;
     next.total_size = 8192U;
     next.received_bytes = 4096U;
-    check(!nvram_set_rfwu(NULL), "RFWU: null record rejected");
+    check(!app_nvram_set_rfwu(NULL), "RFWU: null record rejected");
     mock_fail_write(MOCK_SLOT_A, MOCK_FAIL_BEFORE_ERASE);
-    check(!nvram_set_rfwu(&next), "RFWU: primary failure reported");
-    check(memcmp(&previous, nvram_get_rfwu(), sizeof(previous)) == 0, "RFWU: failed save restores RAM record");
+    check(!app_nvram_set_rfwu(&next), "RFWU: primary failure reported");
+    check(memcmp(&previous, app_nvram_get_rfwu(), sizeof(previous)) == 0, "RFWU: failed save restores RAM record");
     reboot();
-    check(memcmp(&previous, nvram_get_rfwu(), sizeof(previous)) == 0, "RFWU: reboot retains previous checkpoint");
+    check(memcmp(&previous, app_nvram_get_rfwu(), sizeof(previous)) == 0, "RFWU: reboot retains previous checkpoint");
     mock_fail_write(MOCK_SLOT_B, MOCK_FAIL_AFTER_ERASE);
-    check(nvram_set_rfwu(&next), "RFWU: verified primary is durable with backup failure");
+    check(app_nvram_set_rfwu(&next), "RFWU: verified primary is durable with backup failure");
     reboot();
-    check(memcmp(&next, nvram_get_rfwu(), sizeof(next)) == 0,
+    check(memcmp(&next, app_nvram_get_rfwu(), sizeof(next)) == 0,
           "RFWU: durable primary survives reboot and repairs backup");
 }
 

@@ -19,7 +19,7 @@ TEST_SOURCE_FILE("json.c")
 #include "mock_modbus_config.h"
 #include "mock_modbus_process.h"
 #include "mock_modem_config.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_rf_config.h"
 #include <string.h>
 #include <stdio.h>

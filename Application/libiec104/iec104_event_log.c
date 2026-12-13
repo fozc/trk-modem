@@ -21,7 +21,7 @@
  *
  * Aralik NVRAM'de tutulur (iec104_evtlog_state_t). Kayit basina degil,
  * yalnizca hat kapaliyken kayit eklendiginde ve replay bitiminde senkronlanir;
- * nvram_sync() 8 KB'lik bolgeyi yeniden yazar.
+ * app_nvram_sync() 8 KB'lik bolgeyi yeniden yazar.
  */
 
 #define CSLOG_MODULE LOG_MOD_IEC104
@@ -30,7 +30,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#include "nvram.h"
+#include "app_nvram.h"
 #include "breaker.h"
 #include "crc32.h"
 #include "cp56time2a.h"
@@ -62,7 +62,7 @@ static log_ctx_t s_log;
 static bool      s_initialized;
 
 /* NVRAM'deki replay durumuna kisayol. */
-#define s_state (nvram_get_iec104_evtlog_state())
+#define s_state (app_nvram_get_iec104_evtlog_state())
 
 /* log_read_last() imleci: replay tek gecisde ilerlesin diye cagrilar arasinda
  * korunur. Araya bir log_write() girerse imlec gecersizlesir (modul dokumani),
@@ -427,7 +427,7 @@ int iec104_event_log_sync(void)
         return -1;
     }
 
-    return nvram_sync(false);
+    return app_nvram_sync(false);
 }
 
 void iec104_event_log_clear(void)
@@ -443,7 +443,7 @@ void iec104_event_log_clear(void)
     }
 
     unsent_clear();
-    (void)nvram_sync(false);
+    (void)app_nvram_sync(false);
 
     s_initialized = false;
     (void)iec104_event_log_init();
@@ -655,7 +655,7 @@ void iec104_event_log_test(uint16_t count)
         }
     }
 
-    (void)nvram_sync(false);
+    (void)app_nvram_sync(false);
 
     SHELL_LOG("evtlog test: %u kayit eklendi (%u fider kullaniliyor) - unsent=%u\r\n",
               (unsigned)count, (unsigned)feeder_count,

@@ -9,7 +9,7 @@
 #define CSLOG_MODULE LOG_MOD_IEC104
 #include "iec104_application.h"
 #include "iec104.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "bsp.h"
 #include "contiki.h"
 #include "contiki_process.h"

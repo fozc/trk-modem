@@ -9,7 +9,7 @@
 
 #include "cp56time2a.h"
 #include "iec104_util.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "rtc.h"
 
 #include <string.h>
@@ -182,27 +182,27 @@ uint32_t iec104_fixture_state(void)
     return (uint32_t)iec104_modem_fixture.modem.server.core.state;
 }
 
-const iec104_config_t *nvram_get_iec104_config(void)
+const iec104_config_t *app_nvram_get_iec104_config(void)
 {
     return &iec104_modem_fixture.config;
 }
 
-iec104_config_t *nvram_get_iec104_config_rw(void)
+iec104_config_t *app_nvram_get_iec104_config_rw(void)
 {
     return &iec104_modem_fixture.config;
 }
 
-breaker_t *nvram_get_breaker_rw(void)
+breaker_t *app_nvram_get_breaker_rw(void)
 {
     return &iec104_modem_fixture.breaker;
 }
 
-bool nvram_is_busy(void)
+bool app_nvram_is_busy(void)
 {
     return false;
 }
 
-int nvram_sync(bool force)
+int app_nvram_sync(bool force)
 {
     (void)force;
     return 0;

@@ -1,5 +1,5 @@
 /*
- * nvram.h
+ * app_nvram.h
  *
  *  Created on: Oct 03, 2026
  *      Author: Fatih Ozcan
@@ -21,7 +21,7 @@ typedef struct
     uint32_t fw_crc;
     uint32_t fw_size;
 } rfwu_nvram_t;
-const rfwu_nvram_t *nvram_get_rfwu(void);
-bool nvram_set_rfwu(const rfwu_nvram_t *record);
+const rfwu_nvram_t *app_nvram_get_rfwu(void);
+bool app_nvram_set_rfwu(const rfwu_nvram_t *record);
 #endif
 /*** end of file ***/

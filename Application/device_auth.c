@@ -11,7 +11,7 @@
 
 #include "bsp_random.h"
 #include "hmac_sha256.h"
-#include "nvram.h"
+#include "app_nvram.h"
 
 #include <string.h>
 
@@ -54,7 +54,7 @@ static bool password_valid(const char *password)
 
 bool device_auth_verify(auth_account_t account, const char *password)
 {
-    const auth_record_t *record = nvram_get_auth_record(account);
+    const auth_record_t *record = app_nvram_get_auth_record(account);
     uint8_t digest[32U];
     uint8_t difference = 0U;
 
@@ -100,11 +100,11 @@ bool device_auth_set_password(auth_account_t account, const char *password)
 
     return pbkdf2_hmac_sha256(record.digest, (const uint8_t *)password, strlen(password),
                             record.salt, AUTH_DEFAULT_ITERATIONS) &&
-           nvram_save_auth_record(account, &record);
+           app_nvram_save_auth_record(account, &record);
 }
 
 uint32_t device_auth_revision(auth_account_t account)
 {
-    return nvram_auth_revision(account);
+    return app_nvram_auth_revision(account);
 }
 /*** end of file ***/

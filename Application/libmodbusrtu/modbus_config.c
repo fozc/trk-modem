@@ -5,14 +5,14 @@
  *      Author: fatih
  */
 #include "modbus_config.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "bsp.h"
 
-#define modbus_config (nvram_get_modbus_config_rw())
+#define modbus_config (app_nvram_get_modbus_config_rw())
 
 int modbus_config_sync(void)
 {
-	return nvram_sync(false);
+	return app_nvram_sync(false);
 }
 
 // ============================================

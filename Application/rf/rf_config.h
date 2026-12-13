@@ -76,7 +76,7 @@ uint16_t rf_config_writable_crc(const rf_feeder_config_t *blk);
 /* --- RAM SSOT store + staging (plan Faz 1) ------------------------------ */
 
 /**
- * @brief Store'u NVRAM last-known aynasindan yukle (app_main, nvram_init
+ * @brief Store'u NVRAM last-known aynasindan yukle (app_main, app_nvram_init
  *        sonrasi cagrilir). Lazily ilk get'te de cagrilir (test kolayligi).
  */
 void rf_store_init(void);

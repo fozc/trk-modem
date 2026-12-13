@@ -11,7 +11,7 @@
 #include "unity.h"
 #include "iec104_config.h"
 #include "iec104_util.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include <string.h>
 
 TEST_SOURCE_FILE("iec104_util.c")
@@ -23,8 +23,8 @@ void setUp(void)
 {
     (void)memset(&config, 0, sizeof(config));
     (void)memset(&breaker, 0, sizeof(breaker));
-    nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
-    nvram_get_breaker_rw_IgnoreAndReturn(&breaker);
+    app_nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
+    app_nvram_get_breaker_rw_IgnoreAndReturn(&breaker);
 }
 
 void tearDown(void)
@@ -42,9 +42,9 @@ void test_config_null_preserves_owned_copy_and_sync_returns_failure(void)
     iec104_config_set(NULL);
     TEST_ASSERT_EQUAL_PTR(&config, iec104_config_get());
     TEST_ASSERT_EQUAL_MEMORY(&input, &config, sizeof(input));
-    nvram_sync_ExpectAndReturn(false, -7);
+    app_nvram_sync_ExpectAndReturn(false, -7);
     TEST_ASSERT_EQUAL_INT(-7, iec104_config_sync());
-    nvram_sync_ExpectAndReturn(false, 0);
+    app_nvram_sync_ExpectAndReturn(false, 0);
     TEST_ASSERT_EQUAL_INT(0, iec104_config_sync());
 }
 
@@ -105,7 +105,7 @@ void test_line_rejects_invalid_index_null_and_busy_without_mutation(void)
     TEST_ASSERT_FALSE(iec104_set_line_config(0U, NULL));
     TEST_ASSERT_NULL(iec104_get_line_config(MAX_POWER_LINE_COUNT));
     TEST_ASSERT_FALSE(iec104_is_line_in_use(UINT32_MAX));
-    nvram_is_busy_ExpectAndReturn(true);
+    app_nvram_is_busy_ExpectAndReturn(true);
     TEST_ASSERT_FALSE(iec104_set_line_config(0U, &input));
     TEST_ASSERT_EQUAL_MEMORY(&before, &breaker, sizeof(before));
 }
@@ -116,7 +116,7 @@ void test_all_line_copies_are_independent_and_zero_disables_use(void)
     {
         iec104_line_config_t input = {.in_use = 2U};
         input.temporary_fault = iec104_make_ioa_3byte(100000U + feeder);
-        nvram_is_busy_ExpectAndReturn(false);
+        app_nvram_is_busy_ExpectAndReturn(false);
         TEST_ASSERT_TRUE(iec104_set_line_config(feeder, &input));
         TEST_ASSERT_EQUAL_MEMORY(&input, iec104_get_line_config(feeder),
                                  sizeof(input));
@@ -125,7 +125,7 @@ void test_all_line_copies_are_independent_and_zero_disables_use(void)
         TEST_ASSERT_TRUE(iec104_is_line_in_use(feeder));
     }
     const iec104_line_config_t empty = {0};
-    nvram_is_busy_ExpectAndReturn(false);
+    app_nvram_is_busy_ExpectAndReturn(false);
     TEST_ASSERT_TRUE(iec104_set_line_config(0U, &empty));
     TEST_ASSERT_FALSE(iec104_is_line_in_use(0U));
     TEST_ASSERT_TRUE(iec104_is_line_in_use(MAX_POWER_LINE_COUNT - 1U));

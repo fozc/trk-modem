@@ -1257,7 +1257,7 @@ void test_batch_reports_peer_and_restart_reasons(void)
 
 void test_primary_only_save_never_starts_inventory_or_rf(void)
 {
-    rf_nvram_fake_set_save_result(NVRAM_SAVE_PRIMARY_ONLY);
+    rf_nvram_fake_set_save_result(APP_NVRAM_SAVE_PRIMARY_ONLY);
     TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_PRIMARY_ONLY, rf_apply_save());
     rf_apply_process();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_STOPPED, batch_status().state);
@@ -1865,7 +1865,7 @@ void test_abort_capability_is_read_only_and_matches_transport_constraints(void)
 static bool stage_pending_inventory(int call_count)
 {
     (void)call_count;
-    rf_inventory_journal_t *journal = nvram_get_rf_inventory_journal();
+    rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
     journal->pending = 1U;
     journal->count = 1U;
     journal->entries[0].eui64[0] = 0x11U;
@@ -1878,10 +1878,10 @@ void test_failed_target_save_restores_journal_and_never_starts_rf(void)
     TEST_ASSERT_TRUE(rf_store_stage_begin());
     rf_store_get_mutable(2U)->r_eui64[0] ^= 1U;
     rf_inventory_prepare_save_StubWithCallback(stage_pending_inventory);
-    rf_nvram_fake_set_save_result(NVRAM_SAVE_FAILED);
+    rf_nvram_fake_set_save_result(APP_NVRAM_SAVE_FAILED);
     TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_ERROR, rf_apply_save());
-    TEST_ASSERT_EQUAL_UINT8(0U, nvram_get_rf_inventory_journal()->pending);
-    TEST_ASSERT_EQUAL_UINT8(0U, nvram_get_rf_inventory_journal()->count);
+    TEST_ASSERT_EQUAL_UINT8(0U, app_nvram_get_rf_inventory_journal()->pending);
+    TEST_ASSERT_EQUAL_UINT8(0U, app_nvram_get_rf_inventory_journal()->count);
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(2U), sizeof(feeder));
 }
@@ -2007,7 +2007,7 @@ void test_relocation_save_stops_before_journal_storage_or_rf_activity(void)
     const int before = rf_nvram_fake_sync_count();
     TEST_ASSERT_EQUAL_INT(RF_APPLY_SAVE_MAINTENANCE, rf_apply_save());
     TEST_ASSERT_EQUAL_INT(before, rf_nvram_fake_sync_count());
-    TEST_ASSERT_EQUAL_UINT8(0U, nvram_get_rf_inventory_journal()->pending);
+    TEST_ASSERT_EQUAL_UINT8(0U, app_nvram_get_rf_inventory_journal()->pending);
     TEST_ASSERT_EQUAL_MEMORY(&feeder, rf_store_get(2U), sizeof(feeder));
     TEST_ASSERT_EQUAL_size_t(0U, request_count);
     TEST_ASSERT_FALSE(rf_apply_is_running());

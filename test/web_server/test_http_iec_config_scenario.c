@@ -22,7 +22,7 @@ TEST_SOURCE_FILE("json.c")
 #include "mock_http_response.h"
 #include "mock_elog.h"
 #include "mock_gsm_engine.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_rtc.h"
 #include <string.h>
 
@@ -72,8 +72,8 @@ void setUp(void)
     current_config.ioa_modem_reset = iec104_make_ioa_3byte(10001U);
     iec104_config_get_IgnoreAndReturn(&current_config);
     current_local_io = default_local_io;
-    nvram_get_ioa_io_IgnoreAndReturn(&current_local_io);
-    nvram_set_ioa_io_Stub(capture_local_io);
+    app_nvram_get_ioa_io_IgnoreAndReturn(&current_local_io);
+    app_nvram_set_ioa_io_Stub(capture_local_io);
     iec104_get_line_config_IgnoreAndReturn(NULL);
 }
 
@@ -283,8 +283,8 @@ void test_device_post_saves_output_retention_with_device_configuration(void)
     device.web_interface_port = 80U;
     device.ntp_server_port = 123U;
     modem_config_get_IgnoreAndReturn(&device);
-    nvram_retain_output_states_ExpectAndReturn(true);
-    nvram_set_output_retention_ExpectAndReturn(false, true);
+    app_nvram_retain_output_states_ExpectAndReturn(true);
+    app_nvram_set_output_retention_ExpectAndReturn(false, true);
     modem_config_set_Expect(&device);
     modem_config_sync_ExpectAndReturn(0);
     gsm_get_web_client_ip_ExpectAndReturn(0U);
@@ -303,7 +303,7 @@ void test_invalid_output_retention_does_not_stage_or_save_any_configuration(
     device.web_interface_port = 80U;
     device.ntp_server_port = 123U;
     modem_config_get_IgnoreAndReturn(&device);
-    nvram_retain_output_states_ExpectAndReturn(true);
+    app_nvram_retain_output_states_ExpectAndReturn(true);
     http_send_error_Expect(400, "JSON parse error");
     handle_post_device_config_json("{\"PreserveOutputStates\":\"true\"}");
 }
@@ -311,8 +311,8 @@ void test_invalid_output_retention_does_not_stage_or_save_any_configuration(
 static void expect_device_clock_save(modem_config_t *device, bool clock_ok)
 {
     modem_config_get_IgnoreAndReturn(device);
-    nvram_retain_output_states_ExpectAndReturn(true);
-    nvram_set_output_retention_ExpectAndReturn(true, true);
+    app_nvram_retain_output_states_ExpectAndReturn(true);
+    app_nvram_set_output_retention_ExpectAndReturn(true, true);
     modem_config_set_Ignore();
     modem_config_sync_ExpectAndReturn(0);
     static const rtc_t expected = {.day = 1U, .month = 1U, .year = 26U};
@@ -353,8 +353,8 @@ void test_device_post_applies_options_and_fields_from_the_same_document(void)
     expected.web_interface_port = 8081U;
     expected.time = 1767225600U;
     modem_config_get_IgnoreAndReturn(&device);
-    nvram_retain_output_states_ExpectAndReturn(true);
-    nvram_set_output_retention_ExpectAndReturn(false, true);
+    app_nvram_retain_output_states_ExpectAndReturn(true);
+    app_nvram_set_output_retention_ExpectAndReturn(false, true);
     modem_config_set_Expect(&expected);
     modem_config_sync_ExpectAndReturn(0);
     static const rtc_t clock_time = {.day = 1U, .month = 1U, .year = 26U};
@@ -381,7 +381,7 @@ void test_device_post_rejects_late_errors_before_any_settings_are_applied(void)
     for (size_t index = 0U; index < sizeof(requests) / sizeof(requests[0]);
          ++index)
     {
-        nvram_retain_output_states_ExpectAndReturn(true);
+        app_nvram_retain_output_states_ExpectAndReturn(true);
         http_send_error_Expect(400, "JSON parse error");
         handle_post_device_config_json(requests[index]);
     }

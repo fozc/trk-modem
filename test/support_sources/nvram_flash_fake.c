@@ -11,7 +11,7 @@
 
 #include <string.h>
 
-#include "nvram.h"
+#include "app_nvram.h"
 #include "w25qxx.h"
 
 #define SLOT_SIZE 4096U

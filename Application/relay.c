@@ -15,7 +15,7 @@
 #include "relay.h"
 #include "elog.h"
 #include "relay_pwm.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "contiki.h"
 #include "console_logger.h"
 #include "shell.h"
@@ -321,11 +321,11 @@ void relay_init(void)
 
     process_start(&relay_process, NULL);
 
-    const uint8_t states = nvram_retain_output_states()
-        ? nvram_get_relay_states() : 0U;
-    if (!nvram_retain_output_states())
+    const uint8_t states = app_nvram_retain_output_states()
+        ? app_nvram_get_relay_states() : 0U;
+    if (!app_nvram_retain_output_states())
     {
-        (void)nvram_save_relay_states(0U);
+        (void)app_nvram_save_relay_states(0U);
     }
     for (uint8_t ch = 0U; ch < (uint8_t)RELAY_CH_COUNT; ch++)
     {
@@ -345,9 +345,9 @@ bool relay_set(relay_channel_t channel, bool on)
     }
 
     const uint8_t bit = (uint8_t)(1U << (uint8_t)channel);
-    uint8_t states = nvram_get_relay_states();
+    uint8_t states = app_nvram_get_relay_states();
     states = on ? (uint8_t)(states | bit) : (uint8_t)(states & ~bit);
-    if (!nvram_save_relay_states(states))
+    if (!app_nvram_save_relay_states(states))
     {
         return false;
     }

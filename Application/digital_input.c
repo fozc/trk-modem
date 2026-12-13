@@ -18,7 +18,7 @@
 #include "contiki.h"
 #include "console_logger.h"
 #include "bsp.h"
-#include "nvram.h"
+#include "app_nvram.h"
 
 /* ======================================================================
  *  Configuration
@@ -134,8 +134,8 @@ static void user_reset_dispatch(clock_time_t held_ticks)
     {
         /* >= 10 s: restore factory defaults, then reboot. */
         CSLOG("[USER_RST] >=10s press -> NVRAM factory reset\r\n");
-        nvram_set_defaults();
-        if (nvram_sync(true) != 0)
+        app_nvram_set_defaults();
+        if (app_nvram_sync(true) != 0)
         {
             /* Defaults kaliciamlasmadi: reboot edersek hayatta kalan eski
              * goruntu geri yuklenebilir. Cihaz acik kalsin; RAM kirli

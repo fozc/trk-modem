@@ -23,7 +23,7 @@
 #include "web_shell.h"
 #include "json_config.h"
 #include "web_json.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "xprintf.h"
 #include <stddef.h>
 #include <string.h>
@@ -823,7 +823,7 @@ void handle_get_device_config_json(void)
     web_json_uint32(&writer, "Time", (uint32_t)(rtc_get_epoch()));
     web_json_int32(&writer, "TimeZone", (int32_t)(config->time_zone));
     web_json_bool(&writer, "PreserveOutputStates",
-                  nvram_retain_output_states());
+                  app_nvram_retain_output_states());
     web_json_uint32(&writer, "PeriyodikModemResetPeriyodu",
                     (uint32_t)(config->periodic_modem_reset_period));
     web_json_uint32(&writer, "WebIlkVeriZamanAsimi",
@@ -889,7 +889,7 @@ void handle_post_device_config_json(const char *json_body)
     config = *get_device_config();
 
     device_config_options_t options = {.retain_outputs =
-                                           nvram_retain_output_states()};
+                                           app_nvram_retain_output_states()};
     if (!parse_device_config(json_body, &config, &options))
     {
         CSLOG_ERR("[HTTP] ERROR: JSON parse failed\r\n");
@@ -901,7 +901,7 @@ void handle_post_device_config_json(const char *json_body)
     CSLOG("[HTTP] SimKartAPN: %s\r\n", config.apn.apn);
 
     /* Save config via data_model */
-    if (!nvram_set_output_retention(options.retain_outputs))
+    if (!app_nvram_set_output_retention(options.retain_outputs))
     {
         http_send_error(500, "Configuration is busy");
         return;
@@ -1221,7 +1221,7 @@ void handle_get_iec_config_json(void)
         &writer, "ModemReset",
         (uint32_t)(iec104_ioa_3byte_to_uint32(config->ioa_modem_reset)));
 
-    const iec104_local_io_config_t *local_io = nvram_get_ioa_io();
+    const iec104_local_io_config_t *local_io = app_nvram_get_ioa_io();
     for (size_t i = 0U; i < IEC104_RELAY_COUNT + IEC104_DIN_COUNT; i++)
     {
         const uint32_t ioa = i < IEC104_RELAY_COUNT ? local_io->relay[i] :
@@ -1294,7 +1294,7 @@ void handle_post_iec_config_json(const char *json_body)
         iec104_ioa_3byte_to_uint32(nvram_config->ioa_aku_uyarisi);
     config.ioa_modem_reset =
         iec104_ioa_3byte_to_uint32(nvram_config->ioa_modem_reset);
-    config.local_io = *nvram_get_ioa_io();
+    config.local_io = *app_nvram_get_ioa_io();
 
     // Convert line configs
     for (uint32_t i = 0U; i < MAX_ARRAYS; i++)

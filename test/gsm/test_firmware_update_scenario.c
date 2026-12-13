@@ -15,7 +15,7 @@
 #include "efw_crc.h"
 #include "rfwu_product_key.h"
 #include "mock_w25qxx.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_boot.h"
 #include "mock_app_ipc.h"
 #include "mock_reboot.h"
@@ -163,8 +163,8 @@ void setUp(void)
     periodic_reset_defer_for_update_StubWithCallback(defer_reset);
     boot_get_download_address_IgnoreAndReturn(FIRMWARE_A_ADDRESS);
     w25qxx_write_buff_StubWithCallback(write_flash);
-    nvram_get_rfwu_StubWithCallback(get_record);
-    nvram_set_rfwu_StubWithCallback(save_record);
+    app_nvram_get_rfwu_StubWithCallback(get_record);
+    app_nvram_set_rfwu_StubWithCallback(save_record);
     bsp_random_secure_word_StubWithCallback(random_word);
     bsp_get_tick_IgnoreAndReturn(0U);
     http_send_json_StubWithCallback(capture_json);

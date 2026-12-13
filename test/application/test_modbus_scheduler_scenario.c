@@ -26,7 +26,7 @@ TEST_SOURCE_FILE("cp56time2a.c")
 #include "mock_modbus_gsm_stats.h"
 #include "mock_breaker.h"
 #include "mock_rf.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_fault_log.h"
 #include "mock_reboot.h"
 #include "mock_uart.h"
@@ -142,8 +142,8 @@ void setUp(void)
     relay_on_calls = 0U;
     bsp_get_tick_StubWithCallback(bsp_tick_cb);
     relay_set_StubWithCallback(relay_set_cb);
-    nvram_get_modbus_device_addr_IgnoreAndReturn(1U);
-    nvram_get_modbus_config_IgnoreAndReturn(&modbus_cfg);
+    app_nvram_get_modbus_device_addr_IgnoreAndReturn(1U);
+    app_nvram_get_modbus_config_IgnoreAndReturn(&modbus_cfg);
     uart_send_buffer_rs485_Ignore();
     uart_set_rx_interrupt_Ignore();
     rf_get_phase_data_IgnoreAndReturn(false);

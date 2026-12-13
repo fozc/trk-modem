@@ -48,8 +48,8 @@ const iec104_config_t *iec104_config_get(void)
 {
     return &iec;
 }
-const iec104_local_io_config_t *nvram_get_ioa_io(void);
-const iec104_local_io_config_t *nvram_get_ioa_io(void)
+const iec104_local_io_config_t *app_nvram_get_ioa_io(void);
+const iec104_local_io_config_t *app_nvram_get_ioa_io(void)
 {
     return &ioa_io;
 }
@@ -82,7 +82,7 @@ bsp_rtc_t bsp_get_datetime(void)
     bsp_rtc_t date = {0};
     return date;
 }
-bool nvram_retain_output_states(void)
+bool app_nvram_retain_output_states(void)
 {
     return true;
 }

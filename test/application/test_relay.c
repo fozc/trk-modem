@@ -20,7 +20,7 @@
 #include "mock_elog.h"
 #include "mock_shell.h"
 #include "mock_utils.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "relay.h"
 
 #define TEST_PEAK_TICKS \
@@ -150,9 +150,9 @@ void setUp(void)
     saved_states = 0U;
     retain_outputs = true;
     reject_save = false;
-    nvram_get_relay_states_StubWithCallback(get_states_callback);
-    nvram_retain_output_states_StubWithCallback(retention_callback);
-    nvram_save_relay_states_StubWithCallback(save_states_callback);
+    app_nvram_get_relay_states_StubWithCallback(get_states_callback);
+    app_nvram_retain_output_states_StubWithCallback(retention_callback);
+    app_nvram_save_relay_states_StubWithCallback(save_states_callback);
     (void)memset(duty, 0, sizeof(duty));
     (void)memset(duty_set_count, 0, sizeof(duty_set_count));
     (void)memset(&registered_command, 0, sizeof(registered_command));

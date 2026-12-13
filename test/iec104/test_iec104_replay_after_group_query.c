@@ -23,7 +23,7 @@
 #include "sys/pt-sem.h"
 #include "mock_fault_log.h"
 #include "mock_w25qxx.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"
 #include "mock_breaker.h"
@@ -189,7 +189,7 @@ static void start_link(void)
 void setUp(void)
 {
     static iec104_local_io_config_t local_io = IEC104_LOCAL_IO_DEFAULTS;
-    nvram_get_ioa_io_IgnoreAndReturn(&local_io);
+    app_nvram_get_ioa_io_IgnoreAndReturn(&local_io);
     power_board_get_snapshot_IgnoreAndReturn(false);
     config_apply_pending = false;
     reset_fixture();
@@ -201,8 +201,8 @@ void setUp(void)
     config = (iec104_config_t){.k_max = 12U, .w_max = 8U,
         .t1_max = 45U, .t2_max = 10U, .t3_max = 60U, .common_address = 1U};
     breaker_state.line[2].iec104.trip_failed[1] = iec104_make_ioa_3byte(ALARM_IOA);
-    nvram_get_breaker_rw_IgnoreAndReturn(&breaker_state);
-    nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
+    app_nvram_get_breaker_rw_IgnoreAndReturn(&breaker_state);
+    app_nvram_get_iec104_config_rw_IgnoreAndReturn(&config);
     breaker_get_power_line_by_idx_StubWithCallback(get_line);
     breaker_get_active_powerline_count_IgnoreAndReturn(0U);
     gsm_get_tx_state_IgnoreAndReturn(GSM_TX_READY);

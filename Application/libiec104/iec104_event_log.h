@@ -125,7 +125,7 @@ void iec104_event_log_mark_sent(uint16_t seq);
 /**
  * Replay durumunu NVRAM'e yazar. Cagrilmasi gereken yerler: hat kapaliyken
  * kayit eklendiginde ve replay bittiginde/kesildiginde. Kayit basina
- * cagrilmaz - nvram_sync() 8 KB'lik bolgeyi yeniden yazar.
+ * cagrilmaz - app_nvram_sync() 8 KB'lik bolgeyi yeniden yazar.
  */
 int iec104_event_log_sync(void);
 

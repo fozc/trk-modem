@@ -8,7 +8,7 @@
  * Host-only RFWU dependency double; no hardware access.
  */
 #include "raw_tcp_fw_update.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "app_ipc.h"
 #include "bsp.h"
 #include "bsp_random.h"
@@ -31,12 +31,12 @@ static uint32_t finish_count;
 static uint32_t written_bytes;
 static uint32_t init_offset;
 
-const rfwu_nvram_t *nvram_get_rfwu(void)
+const rfwu_nvram_t *app_nvram_get_rfwu(void)
 {
     return &record;
 }
 
-bool nvram_set_rfwu(const rfwu_nvram_t *value)
+bool app_nvram_set_rfwu(const rfwu_nvram_t *value)
 {
     if (persistence_failure)
     {

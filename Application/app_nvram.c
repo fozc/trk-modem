@@ -1,11 +1,11 @@
 /*
- * nvram.c
+ * app_nvram.c
  *
  *  Created on: 15 Agu 2025
  *      Author: Fatih Ozcan
  *              fatihozcan@gmail.com
  */
-#include "nvram.h"
+#include "app_nvram.h"
 #include "iec104_config.h"
 #include "iec104.h"
 #include <stdio.h>
@@ -27,7 +27,7 @@
 
 _Static_assert(AUTH_DEFAULT_ITERATIONS <= UINT16_MAX, "auth_iterations field size");
 
-static nvram_t nvram = {0};
+static app_nvram_t nvram = {0};
 static uint32_t auth_revisions[AUTH_ACCOUNT_COUNT];
 
 /* =====================================================================
@@ -48,7 +48,7 @@ static uint32_t auth_revisions[AUTH_ACCOUNT_COUNT];
 #define NVRAM_SLOT_COUNT 2U
 
 /* Goruntu tek sektorun icinde kalmali: slotlar bagimsiz silinir. */
-_Static_assert(sizeof(nvram_t) <= 4096U,
+_Static_assert(sizeof(app_nvram_t) <= 4096U,
                "nvram goruntusu tek 4K sektor sinirini asmamalidir");
 /* Slot adresleri sektore hizali ve birbirinden farkli olmali. */
 _Static_assert(((NVRAM_ADDRESS % 4096U) == 0U)
@@ -57,7 +57,7 @@ _Static_assert(((NVRAM_ADDRESS % 4096U) == 0U)
 _Static_assert(NVRAM_ADDRESS != NVRAM_BACKUP_ADDRESS,
                "nvram slot adresleri cakismamalidir");
 
-static const uint32_t nvram_slot_addr[NVRAM_SLOT_COUNT] =
+static const uint32_t app_nvram_slot_addr[NVRAM_SLOT_COUNT] =
 {
     NVRAM_ADDRESS,        /* A: ana alan  */
     NVRAM_BACKUP_ADDRESS  /* B: yedek alan */
@@ -70,25 +70,25 @@ typedef struct
     uint32_t length;
     uint32_t sequence;
     crc32_t  crc;        /* goruntunun saklanan CRC alani */
-} nvram_slot_state_t;
+} app_nvram_slot_state_t;
 
 /* Ortak kucuk calisma tamponu: akiskan dogrulama + flash->flash kopya.
  * Tam boy ikinci bir goruntu (RAM ya da stack) KULLANILMAZ. */
-static uint8_t nvram_page_buf[256];
+static uint8_t app_nvram_page_buf[256];
 
 /* Kalicilastirilan surumun veri CRC'si: kirli-durum algisinin tek kaynagi
  * (calc == persisted ise veri degismedi demektir). */
-static crc32_t nvram_persisted_crc;
+static crc32_t app_nvram_persisted_crc;
 
 /* Save/onarim kilidi: tek sahip, ic ice lock yok. Kilitliyken RAM
  * goruntusu donuktur - setter'lar mutasyonu reddeder. */
-static bool nvram_busy;
+static bool app_nvram_busy;
 
 /* Setter'larin save/onarim kilidini sorgulamasi icin (tanim asagida). */
-static bool nvram_change_allowed(void);
+static bool app_nvram_change_allowed(void);
 
 /* Tasima guvenli tazelik karsilastirmasi (uint32 sarma). */
-static bool nvram_seq_newer(uint32_t a, uint32_t b)
+static bool app_nvram_seq_newer(uint32_t a, uint32_t b)
 {
     return ((int32_t)(a - b)) > 0;
 }
@@ -98,14 +98,14 @@ static uint32_t ioa_to_u32(ioa_3byte_t ioa)
 	return ((uint32_t)ioa.ioa_high << 16) | ((uint32_t)ioa.ioa_mid << 8) | (uint32_t)ioa.ioa_low;
 }
 
-static crc32_t nvram_calculate_crc(void)
+static crc32_t app_nvram_calculate_crc(void)
 {
     crc32_t crc = crc32_init();
     crc = crc32_update(crc, &nvram, (sizeof(nvram) - sizeof(nvram.crc)));
     return crc32_finalize(crc);
 }
 
-void nvram_test_fill(void)
+void app_nvram_test_fill(void)
 {
     nvram.breaker.line[0].breaker_state = 1;
     nvram.breaker.line[0].iec104.in_use = 1;
@@ -129,7 +129,7 @@ void nvram_test_fill(void)
     nvram.iec104_config.sbo_execute_timeout = IEC104_DEFAULT_SBO_EXECUTE_TIMEOUT;
 }
 
-static void nvram_set_auth_defaults(void)
+static void app_nvram_set_auth_defaults(void)
 {
     nvram.auth_iterations = AUTH_DEFAULT_ITERATIONS;
     nvram.auth_records[AUTH_ACCOUNT_ADMIN] = (auth_record_t){
@@ -142,9 +142,9 @@ static void nvram_set_auth_defaults(void)
     auth_revisions[AUTH_ACCOUNT_FACTORY]++;
 }
 
-void nvram_set_defaults(void)
+void app_nvram_set_defaults(void)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
@@ -152,7 +152,7 @@ void nvram_set_defaults(void)
     /* Fabrika reseti mevcut sequence ile devam etmeli: sequence sifirlanirsa
      * kismi yazma hatasinda hayatta kalan ESKI yedek kopya "daha yeni" sayilir
      * ve fabrika ayarlari sessizce geri alinir. Ilk kurulum (bakir flash) yolu
-     * nvram_init icinde acikca sifirdan baslatir. */
+     * app_nvram_init icinde acikca sifirdan baslatir. */
     uint32_t keep_sequence = nvram.sequence;
 
     memset(&nvram, 0, sizeof(nvram));
@@ -161,10 +161,10 @@ void nvram_set_defaults(void)
      * sonraki acilista yine default-reset'e dusardi. */
     nvram.magic = NVRAM_MAGIC;
     nvram.schema_version = NVRAM_SCHEMA_VERSION;
-    nvram.length = (uint32_t)sizeof(nvram_t);
+    nvram.length = (uint32_t)sizeof(app_nvram_t);
     nvram.retain_output_states = 1U;
     nvram.sequence = keep_sequence;
-    nvram_set_auth_defaults();
+    app_nvram_set_auth_defaults();
 
     // Modem Config Defaults
 	nvram.modem_config.serial_number = DEVICE_DEFAULT_SERIAL_NUMBER;
@@ -255,7 +255,7 @@ void nvram_set_defaults(void)
     nvram.iec104_log_level = 1U; /* LOG_LVL_NORMAL (baglanti akisi VERBOSE'ta) */
 }
 
-void nvram_dump()
+void app_nvram_dump()
 {
 	CSLOG_NODT("\r\n");
 	CSLOG_NODT("=============================================================================\r\n");
@@ -404,7 +404,7 @@ void nvram_dump()
 	CSLOG_NODT("\r\n");
 }
 
-/* Slot basligi - nvram_t'nin ilk 16 bayti ile ayni sirada
+/* Slot basligi - app_nvram_t'nin ilk 16 bayti ile ayni sirada
  * (types.h'teki offsetof assert'leri bu sozlesme korur). */
 typedef struct
 {
@@ -412,19 +412,19 @@ typedef struct
     uint32_t schema_version;
     uint32_t length;
     uint32_t sequence;
-} nvram_hdr_t;
+} app_nvram_hdr_t;
 
-static void nvram_read_hdr(uint32_t addr, nvram_hdr_t *hdr)
+static void app_nvram_read_hdr(uint32_t addr, app_nvram_hdr_t *hdr)
 {
-    w25qxx_read_buff(addr, hdr, sizeof(nvram_hdr_t));
+    w25qxx_read_buff(addr, hdr, sizeof(app_nvram_hdr_t));
 }
 
 /* Header akil sagligi kontrolu: magic + uzunluk sinirlari (ucuz on bakis;
- * tam dogrulama nvram_validate_slot'in CRC akisindadir). */
-static bool nvram_hdr_sane(const nvram_hdr_t *hdr)
+ * tam dogrulama app_nvram_validate_slot'in CRC akisindadir). */
+static bool app_nvram_hdr_sane(const app_nvram_hdr_t *hdr)
 {
     return (NVRAM_MAGIC == hdr->magic) &&
-           ((sizeof(nvram_t) == hdr->length) || (NVRAM_V1_PRE_LOCAL_IO_LENGTH == hdr->length)) &&
+           ((sizeof(app_nvram_t) == hdr->length) || (NVRAM_V1_PRE_LOCAL_IO_LENGTH == hdr->length)) &&
            (NVRAM_SCHEMA_VERSION == hdr->schema_version);
 }
 
@@ -433,20 +433,20 @@ static bool nvram_hdr_sane(const nvram_hdr_t *hdr)
 /* Slotu AKISKAN dogrula: header -> sema -> CRC. Goruntu RAM'e YUKLENMEZ;
  * 256 B sayfa tamponuyla okunur, CRC artimli hesaplanir - boylece ikinci
  * tam boy goruntuye gerek kalmaz ve dogrulama fiziksel readback olur. */
-static bool nvram_validate_slot(uint32_t slot, nvram_slot_state_t *st)
+static bool app_nvram_validate_slot(uint32_t slot, app_nvram_slot_state_t *st)
 {
-    const uint32_t addr = nvram_slot_addr[slot];
-    nvram_hdr_t hdr;
+    const uint32_t addr = app_nvram_slot_addr[slot];
+    app_nvram_hdr_t hdr;
     crc32_t crc;
     uint32_t off;
     uint32_t remaining;
     uint32_t chunk;
     uint32_t stored_crc;
 
-    *st = (nvram_slot_state_t){0};   /* gecersiz durumda alanlar da tanimli olsun */
+    *st = (app_nvram_slot_state_t){0};   /* gecersiz durumda alanlar da tanimli olsun */
 
-    nvram_read_hdr(addr, &hdr);
-    if (!nvram_hdr_sane(&hdr))
+    app_nvram_read_hdr(addr, &hdr);
+    if (!app_nvram_hdr_sane(&hdr))
     {
         return false;
     }
@@ -457,10 +457,10 @@ static bool nvram_validate_slot(uint32_t slot, nvram_slot_state_t *st)
 
     while (remaining > 0U)
     {
-        chunk = (remaining > (uint32_t)sizeof(nvram_page_buf))
-                    ? (uint32_t)sizeof(nvram_page_buf) : remaining;
-        w25qxx_read_buff(addr + off, nvram_page_buf, chunk);
-        crc = crc32_update(crc, nvram_page_buf, chunk);
+        chunk = (remaining > (uint32_t)sizeof(app_nvram_page_buf))
+                    ? (uint32_t)sizeof(app_nvram_page_buf) : remaining;
+        w25qxx_read_buff(addr + off, app_nvram_page_buf, chunk);
+        crc = crc32_update(crc, app_nvram_page_buf, chunk);
         off += chunk;
         remaining -= chunk;
     }
@@ -482,8 +482,8 @@ static bool nvram_validate_slot(uint32_t slot, nvram_slot_state_t *st)
  * + ayni saklanan CRC. CRC esitligi bayt-esitliginin KANITI degildir
  * (cati$ma teorik olarak mumkun); amac yalnizca "B tazeleme gerekli mi"
  * karari verdirmektir. */
-static bool nvram_slots_equal(const nvram_slot_state_t *a,
-                              const nvram_slot_state_t *b)
+static bool app_nvram_slots_equal(const app_nvram_slot_state_t *a,
+                              const app_nvram_slot_state_t *b)
 {
     return a->valid && b->valid
            && (a->length == b->length)
@@ -493,9 +493,9 @@ static bool nvram_slots_equal(const nvram_slot_state_t *a,
 
 /* Global RAM goruntusunu slota yaz ve dogrula. Surucu erase-once yazar ve
  * fiziksel readback ile dogrular: tek cagri = tek sektor silme + dogrulama. */
-static int nvram_write_slot(uint32_t slot)
+static int app_nvram_write_slot(uint32_t slot)
 {
-    if (w25qxx_write_buff(nvram_slot_addr[slot], &nvram, sizeof(nvram))
+    if (w25qxx_write_buff(app_nvram_slot_addr[slot], &nvram, sizeof(nvram))
             != W25QXX_RES_OK)
     {
         return -1;
@@ -507,11 +507,11 @@ static int nvram_write_slot(uint32_t slot)
  * ardindan akiskan dogrula (fiziksel readback). Global RAM'e DOKUNMAZ -
  * kaydedilmemis ayarlar korunur. Kopya, kaynak goruntuyu AYNI sequence ile
  * tasiyacak bicimde birebir kopyalar. */
-static int nvram_copy_slot(uint32_t dst, uint32_t src, uint32_t length)
+static int app_nvram_copy_slot(uint32_t dst, uint32_t src, uint32_t length)
 {
-    const uint32_t dst_addr = nvram_slot_addr[dst];
-    const uint32_t src_addr = nvram_slot_addr[src];
-    nvram_slot_state_t st;
+    const uint32_t dst_addr = app_nvram_slot_addr[dst];
+    const uint32_t src_addr = app_nvram_slot_addr[src];
+    app_nvram_slot_state_t st;
     uint32_t off;
     uint32_t chunk;
 
@@ -521,22 +521,22 @@ static int nvram_copy_slot(uint32_t dst, uint32_t src, uint32_t length)
     }
 
     for (off = 0U; off < length;
-         off += (uint32_t)sizeof(nvram_page_buf))
+         off += (uint32_t)sizeof(app_nvram_page_buf))
     {
         chunk = length - off;
-        if (chunk > (uint32_t)sizeof(nvram_page_buf))
+        if (chunk > (uint32_t)sizeof(app_nvram_page_buf))
         {
-            chunk = (uint32_t)sizeof(nvram_page_buf);
+            chunk = (uint32_t)sizeof(app_nvram_page_buf);
         }
-        w25qxx_read_buff(src_addr + off, nvram_page_buf, chunk);
-        if (w25qxx_page_write(dst_addr + off, nvram_page_buf, chunk)
+        w25qxx_read_buff(src_addr + off, app_nvram_page_buf, chunk);
+        if (w25qxx_page_write(dst_addr + off, app_nvram_page_buf, chunk)
                 != W25QXX_RES_OK)
         {
             return -1;
         }
     }
 
-    if (!nvram_validate_slot(dst, &st))
+    if (!app_nvram_validate_slot(dst, &st))
     {
         return -1;
     }
@@ -546,44 +546,44 @@ static int nvram_copy_slot(uint32_t dst, uint32_t src, uint32_t length)
 /* Faz 1 - yedek tamamlama: A silinmeden ONCE her iki slot elden gecirilir.
  * Tum kopyalar flash->flash yapilir; global RAM goruntusune dokunulmaz.
  * Donus -1: tek saglam kopya dogrulanmadan kayda gecilmez. */
-static int nvram_prepare_slots(nvram_slot_state_t *a, nvram_slot_state_t *b)
+static int app_nvram_prepare_slots(app_nvram_slot_state_t *a, app_nvram_slot_state_t *b)
 {
     /* Yalniz B gecerliyse (ya da B daha tazeyse): once A'yi B'den kur -
      * boylece kayit A'yi silerken B eldeki guncel goruntuyu tasir. */
-    if (b->valid && (!a->valid || nvram_seq_newer(b->sequence, a->sequence)))
+    if (b->valid && (!a->valid || app_nvram_seq_newer(b->sequence, a->sequence)))
     {
-        if (nvram_copy_slot(NVRAM_SLOT_A, NVRAM_SLOT_B, b->length) != 0)
+        if (app_nvram_copy_slot(NVRAM_SLOT_A, NVRAM_SLOT_B, b->length) != 0)
         {
             return -1;
         }
-        (void)nvram_validate_slot(NVRAM_SLOT_A, a);
+        (void)app_nvram_validate_slot(NVRAM_SLOT_A, a);
     }
 
     /* A gecerli ve B onun aynisi degilse: B'yi A'dan tazele. */
-    if (a->valid && !nvram_slots_equal(a, b))
+    if (a->valid && !app_nvram_slots_equal(a, b))
     {
-        if (nvram_copy_slot(NVRAM_SLOT_B, NVRAM_SLOT_A, a->length) != 0)
+        if (app_nvram_copy_slot(NVRAM_SLOT_B, NVRAM_SLOT_A, a->length) != 0)
         {
             return -1;
         }
-        (void)nvram_validate_slot(NVRAM_SLOT_B, b);
+        (void)app_nvram_validate_slot(NVRAM_SLOT_B, b);
     }
     return 0;
 }
 
 /* ---- Acilis ----------------------------------------------------------- */
 
-int nvram_init(void)
+int app_nvram_init(void)
 {
 #ifdef IEC104_TEST
-    nvram_test_fill();
+    app_nvram_test_fill();
 #endif
-    nvram_slot_state_t a;
-    nvram_slot_state_t b;
+    app_nvram_slot_state_t a;
+    app_nvram_slot_state_t b;
     int res = 0;
 
-    (void)nvram_validate_slot(NVRAM_SLOT_A, &a);
-    (void)nvram_validate_slot(NVRAM_SLOT_B, &b);
+    (void)app_nvram_validate_slot(NVRAM_SLOT_A, &a);
+    (void)app_nvram_validate_slot(NVRAM_SLOT_B, &b);
 
     if (a.valid || b.valid)
     {
@@ -594,20 +594,20 @@ int nvram_init(void)
         {
             load_slot = NVRAM_SLOT_B;
         }
-        else if (b.valid && nvram_seq_newer(b.sequence, a.sequence))
+        else if (b.valid && app_nvram_seq_newer(b.sequence, a.sequence))
         {
             load_slot = NVRAM_SLOT_B;
         }
 
-        const nvram_slot_state_t *loaded = load_slot == NVRAM_SLOT_A ? &a : &b;
+        const app_nvram_slot_state_t *loaded = load_slot == NVRAM_SLOT_A ? &a : &b;
         const bool add_local_io = loaded->length == NVRAM_V1_PRE_LOCAL_IO_LENGTH;
-        w25qxx_read_buff(nvram_slot_addr[load_slot], &nvram, loaded->length);
-        nvram_persisted_crc = loaded->crc;
+        w25qxx_read_buff(app_nvram_slot_addr[load_slot], &nvram, loaded->length);
+        app_nvram_persisted_crc = loaded->crc;
         if (add_local_io)
         {
             nvram.iec104_local_io = (iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS;
             nvram.length = (uint32_t)sizeof(nvram);
-            nvram.crc = nvram_calculate_crc();
+            nvram.crc = app_nvram_calculate_crc();
         }
 
         if (load_slot == NVRAM_SLOT_B)
@@ -625,14 +625,14 @@ int nvram_init(void)
         if (nvram.auth_iterations != AUTH_DEFAULT_ITERATIONS)
         {
             CSLOG_WARN("NVRAM: parola tur sayisi degisti, varsayilan ayarlar yuklendi.\r\n");
-            nvram_set_defaults();
-            res = nvram_sync(true);
+            app_nvram_set_defaults();
+            res = app_nvram_sync(true);
         }
         else if (add_local_io)
         {
-            res = nvram_sync(true);
+            res = app_nvram_sync(true);
         }
-        else if (nvram_prepare_slots(&a, &b) != 0)
+        else if (app_nvram_prepare_slots(&a, &b) != 0)
         {
             CSLOG_ERR("NVRAM: slot repair at boot FAILED - settings usable, "
                       "repair retried on next sync.\r\n");
@@ -641,10 +641,10 @@ int nvram_init(void)
     else
     {
         xcprintf(XCOLOR_RED, "NVRAM: kullanilabilir slot yok - defaults\r\n");
-        nvram_set_defaults();
+        app_nvram_set_defaults();
         nvram.sequence = 0U;    /* ilk kurulum: bakir flash sifirdan baslar */
         elog_log_nvram_recovery(ELOG_NVRAM_DEFAULTS_REWRITTEN, 0U, 0U);
-        if (nvram_sync(true) != 0)
+        if (app_nvram_sync(true) != 0)
         {
             xcprintf(XCOLOR_RED, "Failed to write default NVRAM values to flash.\r\n");
             res = -1;
@@ -652,29 +652,29 @@ int nvram_init(void)
     }
 
     console_logger_init();   /* on/off + modul seviyelerini NVRAM'den yukler */
-    nvram_dump();
+    app_nvram_dump();
 
     return res;
 }
 
-rf_inventory_journal_t *nvram_get_rf_inventory_journal(void)
+rf_inventory_journal_t *app_nvram_get_rf_inventory_journal(void)
 {
     return &nvram.rf_inventory_journal;
 }
 
-uint8_t nvram_get_relay_states(void)
+uint8_t app_nvram_get_relay_states(void)
 {
     return (3U >= nvram.relay_states) ? nvram.relay_states : 0U;
 }
 
-bool nvram_retain_output_states(void)
+bool app_nvram_retain_output_states(void)
 {
     return (1U == nvram.retain_output_states);
 }
 
-bool nvram_set_output_retention(bool enabled)
+bool app_nvram_set_output_retention(bool enabled)
 {
-    if (nvram_busy)
+    if (app_nvram_busy)
     {
         return false;
     }
@@ -682,9 +682,9 @@ bool nvram_set_output_retention(bool enabled)
     return true;
 }
 
-bool nvram_save_relay_states(uint8_t states)
+bool app_nvram_save_relay_states(uint8_t states)
 {
-    if (nvram_busy || (3U < states)){
+    if (app_nvram_busy || (3U < states)){
         return false;
     }
 
@@ -695,18 +695,18 @@ bool nvram_save_relay_states(uint8_t states)
     const uint8_t previous = nvram.relay_states;
     nvram.relay_states = states;
 
-    if (!nvram_retain_output_states()){
+    if (!app_nvram_retain_output_states()){
         return true;
     }
 
-    const nvram_save_result_t result = nvram_save(false);
-    if (NVRAM_SAVE_FAILED == result)
+    const app_nvram_save_result_t result = app_nvram_save(false);
+    if (APP_NVRAM_SAVE_FAILED == result)
     {
         nvram.relay_states = previous;
         return false;
     }
 
-    if (NVRAM_SAVE_PRIMARY_ONLY == result){
+    if (APP_NVRAM_SAVE_PRIMARY_ONLY == result){
         CSLOG_WARN("Relay state saved; NVRAM backup repair pending\r\n");
     }
 
@@ -715,31 +715,31 @@ bool nvram_save_relay_states(uint8_t states)
 
 /* ---- Save ------------------------------------------------------------- */
 
-static nvram_save_result_t nvram_sync_locked(bool crc_no_check)
+static app_nvram_save_result_t app_nvram_sync_locked(bool crc_no_check)
 {
-    nvram_slot_state_t a;
-    nvram_slot_state_t b;
-    crc32_t ram_crc = nvram_calculate_crc();
+    app_nvram_slot_state_t a;
+    app_nvram_slot_state_t b;
+    crc32_t ram_crc = app_nvram_calculate_crc();
 
-    (void)nvram_validate_slot(NVRAM_SLOT_A, &a);
-    (void)nvram_validate_slot(NVRAM_SLOT_B, &b);
+    (void)app_nvram_validate_slot(NVRAM_SLOT_A, &a);
+    (void)app_nvram_validate_slot(NVRAM_SLOT_B, &b);
 
     /* Faz 1 - yedek tamamlama (flash->flash; RAM goruntusu donuk). */
-    if (nvram_prepare_slots(&a, &b) != 0)
+    if (app_nvram_prepare_slots(&a, &b) != 0)
     {
         xcprintf(XCOLOR_RED,
                  "NVRAM: slot prepare FAILED - save rejected, good copy untouched.\r\n");
-        return NVRAM_SAVE_FAILED;
+        return APP_NVRAM_SAVE_FAILED;
     }
 
     if (!a.valid && !b.valid)
     {
         /* Bakir kurulum akisi: defaults init'ten buraya seq=0 ile gelir. */
     }
-    else if (!crc_no_check && (ram_crc == nvram_persisted_crc))
+    else if (!crc_no_check && (ram_crc == app_nvram_persisted_crc))
     {
         /* Veri degismedi; slotlar Faz 1'de esitlendi - gereksiz yazma yok. */
-        return NVRAM_SAVE_COMPLETE;
+        return APP_NVRAM_SAVE_COMPLETE;
     }
     else if (a.valid && (a.crc == ram_crc))
     {
@@ -747,8 +747,8 @@ static nvram_save_result_t nvram_sync_locked(bool crc_no_check)
          * B de Faz 1'de esitlendi - yeniden yazmaya gerek yok. */
         nvram.crc = ram_crc;
         nvram.sequence = a.sequence;
-        nvram_persisted_crc = ram_crc;
-        return NVRAM_SAVE_COMPLETE;
+        app_nvram_persisted_crc = ram_crc;
+        return APP_NVRAM_SAVE_COMPLETE;
     }
 
     /* Yeni goruntu: sequence YALNIZ gecerli flash goruntusunden uretilir -
@@ -761,7 +761,7 @@ static nvram_save_result_t nvram_sync_locked(bool crc_no_check)
 
         if (a.valid && b.valid)
         {
-            base = nvram_seq_newer(a.sequence, b.sequence) ? a.sequence : b.sequence;
+            base = app_nvram_seq_newer(a.sequence, b.sequence) ? a.sequence : b.sequence;
         }
         else if (a.valid)
         {
@@ -773,61 +773,61 @@ static nvram_save_result_t nvram_sync_locked(bool crc_no_check)
         }
         nvram.sequence = base + 1U;
     }
-    nvram.length = (uint32_t)sizeof(nvram_t);
-    nvram.crc = nvram_calculate_crc();
+    nvram.length = (uint32_t)sizeof(app_nvram_t);
+    nvram.crc = app_nvram_calculate_crc();
 
     /* A once: A silinmeden once B, mevcut goruntunun dogrulanmis kopyasini
      * tasir (Faz 1). A yazilamazsa B saglam kalir. */
-    if (nvram_write_slot(NVRAM_SLOT_A) != 0)
+    if (app_nvram_write_slot(NVRAM_SLOT_A) != 0)
     {
         xcprintf(XCOLOR_RED,
                  "NVRAM: slot A write FAILED - B keeps the last verified image.\r\n");
-        return NVRAM_SAVE_FAILED;
+        return APP_NVRAM_SAVE_FAILED;
     }
 
     /* B sonra: B silinirken A yeni goruntunun dogrulanmis kopyasini tasir. */
-    if (nvram_write_slot(NVRAM_SLOT_B) != 0)
+    if (app_nvram_write_slot(NVRAM_SLOT_B) != 0)
     {
         xcprintf(XCOLOR_RED,
                  "NVRAM: slot B write FAILED - A holds the new verified image.\r\n");
-        return NVRAM_SAVE_PRIMARY_ONLY;
+        return APP_NVRAM_SAVE_PRIMARY_ONLY;
     }
 
-    nvram_persisted_crc = nvram.crc;
-    return NVRAM_SAVE_COMPLETE;
+    app_nvram_persisted_crc = nvram.crc;
+    return APP_NVRAM_SAVE_COMPLETE;
 }
 
-nvram_save_result_t nvram_save(bool crc_no_check)
+app_nvram_save_result_t app_nvram_save(bool crc_no_check)
 {
-    nvram_save_result_t res;
+    app_nvram_save_result_t res;
 
-    if (nvram_busy)
+    if (app_nvram_busy)
     {
         /* Ic ice lock yasak: tek sahip kurali. */
         CSLOG_ERR("NVRAM: sync re-entry rejected (save in progress).\r\n");
-        return NVRAM_SAVE_FAILED;
+        return APP_NVRAM_SAVE_FAILED;
     }
 
-    nvram_busy = true;
-    res = nvram_sync_locked(crc_no_check);
-    nvram_busy = false;
+    app_nvram_busy = true;
+    res = app_nvram_sync_locked(crc_no_check);
+    app_nvram_busy = false;
     return res;
 }
 
-int nvram_sync(bool crc_no_check)
+int app_nvram_sync(bool crc_no_check)
 {
-    return (NVRAM_SAVE_COMPLETE == nvram_save(crc_no_check)) ? 0 : -1;
+    return (APP_NVRAM_SAVE_COMPLETE == app_nvram_save(crc_no_check)) ? 0 : -1;
 }
 
-const auth_record_t *nvram_get_auth_record(auth_account_t account)
+const auth_record_t *app_nvram_get_auth_record(auth_account_t account)
 {
     return ((uint32_t)account < (uint32_t)AUTH_ACCOUNT_COUNT) ? &nvram.auth_records[account] : NULL;
 }
 
-bool nvram_save_auth_record(auth_account_t account, const auth_record_t *record)
+bool app_nvram_save_auth_record(auth_account_t account, const auth_record_t *record)
 {
     if (((uint32_t)account >= (uint32_t)AUTH_ACCOUNT_COUNT) ||
-        (record == NULL) || nvram_busy)
+        (record == NULL) || app_nvram_busy)
     {
         return false;
     }
@@ -836,7 +836,7 @@ bool nvram_save_auth_record(auth_account_t account, const auth_record_t *record)
     const uint32_t old_sequence = nvram.sequence;
     const uint32_t old_crc = nvram.crc;
     nvram.auth_records[account] = *record;
-    if (nvram_save(false) == NVRAM_SAVE_FAILED)
+    if (app_nvram_save(false) == APP_NVRAM_SAVE_FAILED)
     {
         nvram.auth_records[account] = old;
         nvram.sequence = old_sequence;
@@ -847,26 +847,26 @@ bool nvram_save_auth_record(auth_account_t account, const auth_record_t *record)
     return true;
 }
 
-uint32_t nvram_auth_revision(auth_account_t account)
+uint32_t app_nvram_auth_revision(auth_account_t account)
 {
     return ((uint32_t)account < (uint32_t)AUTH_ACCOUNT_COUNT) ? auth_revisions[account] : 0U;
 }
 
-bool nvram_is_busy(void)
+bool app_nvram_is_busy(void)
 {
-    return nvram_busy;
+    return app_nvram_busy;
 }
 
-bool nvram_is_cslog_enabled(void)
+bool app_nvram_is_cslog_enabled(void)
 {
     return (bool)nvram.cslog_enabled;
 }
 
 /* Save/onarim sirasinda RAM goruntusu donuktur: setter'lar mutasyonu
  * reddeder (doc: kayit beklerken goruntunun degistirilmesine izin verilmez). */
-static bool nvram_change_allowed(void)
+static bool app_nvram_change_allowed(void)
 {
-    if (nvram_busy)
+    if (app_nvram_busy)
     {
         CSLOG_ERR("NVRAM: change rejected - save/repair in progress.\r\n");
         return false;
@@ -874,51 +874,51 @@ static bool nvram_change_allowed(void)
     return true;
 }
 
-void nvram_set_cslog_enabled(bool enabled)
+void app_nvram_set_cslog_enabled(bool enabled)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
 	nvram.cslog_enabled = (uint8_t)enabled;
 }
 
-uint8_t nvram_get_gsm_log_level(void)
+uint8_t app_nvram_get_gsm_log_level(void)
 {
 	return nvram.gsm_log_level;
 }
 
-void nvram_set_gsm_log_level(uint8_t level)
+void app_nvram_set_gsm_log_level(uint8_t level)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
 	nvram.gsm_log_level = level;
 }
 
-uint8_t nvram_get_rf_log_level(void)
+uint8_t app_nvram_get_rf_log_level(void)
 {
 	return nvram.rf_log_level;
 }
 
-void nvram_set_rf_log_level(uint8_t level)
+void app_nvram_set_rf_log_level(uint8_t level)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
 	nvram.rf_log_level = level;
 }
 
-uint8_t nvram_get_iec104_log_level(void)
+uint8_t app_nvram_get_iec104_log_level(void)
 {
 	return nvram.iec104_log_level;
 }
 
-void nvram_set_iec104_log_level(uint8_t level)
+void app_nvram_set_iec104_log_level(uint8_t level)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
@@ -926,42 +926,42 @@ void nvram_set_iec104_log_level(uint8_t level)
 }
 
 
-void nvram_set_is_sbo_active(bool is_active)
+void app_nvram_set_is_sbo_active(bool is_active)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
     nvram.iec104_config.is_sbo_active = is_active;
 }
 
-bool nvram_get_is_sbo_active(void)
+bool app_nvram_get_is_sbo_active(void)
 {
     return nvram.iec104_config.is_sbo_active;
 }
 
-void nvram_set_sbo_execute_timeout(uint16_t timeout)
+void app_nvram_set_sbo_execute_timeout(uint16_t timeout)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
     nvram.iec104_config.sbo_execute_timeout = timeout;
 }
 
-uint16_t nvram_get_sbo_execute_timeout(void)
+uint16_t app_nvram_get_sbo_execute_timeout(void)
 {
     return nvram.iec104_config.sbo_execute_timeout;
 }
 
-breaker_t* nvram_get_breaker(void)
+breaker_t* app_nvram_get_breaker(void)
 {
     return &nvram.breaker;
 }
 
-int nvram_set_breaker(const breaker_t* breaker)
+int app_nvram_set_breaker(const breaker_t* breaker)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return -1;
     }
@@ -974,38 +974,38 @@ int nvram_set_breaker(const breaker_t* breaker)
     return 0;
 }
 
-uint32_t nvram_get_device_serial_number(void)
+uint32_t app_nvram_get_device_serial_number(void)
 {
     return nvram.modem_config.serial_number;
 }
 
-void nvram_set_device_serial_number(uint32_t serial_number)
+void app_nvram_set_device_serial_number(uint32_t serial_number)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
 	nvram.modem_config.serial_number = serial_number;
 }
 
-void nvram_set_modbus_device_addr(uint8_t slave_id)
+void app_nvram_set_modbus_device_addr(uint8_t slave_id)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
 	nvram.modbus_config.device_addr = slave_id;
 }
 
-uint8_t nvram_get_modbus_device_addr(void)
+uint8_t app_nvram_get_modbus_device_addr(void)
 {
 	return nvram.modbus_config.device_addr;
 }
  
 
-int nvram_set_m_sp_na_1_ioa(uint32_t line_index, uint8_t phase, uint32_t ioa)
+int app_nvram_set_m_sp_na_1_ioa(uint32_t line_index, uint8_t phase, uint32_t ioa)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return -1;
     }
@@ -1017,7 +1017,7 @@ int nvram_set_m_sp_na_1_ioa(uint32_t line_index, uint8_t phase, uint32_t ioa)
     return 0;
 }
 
-ioa_3byte_t nvram_get_m_sp_na_1_ioa(uint32_t line_index, uint8_t phase)
+ioa_3byte_t app_nvram_get_m_sp_na_1_ioa(uint32_t line_index, uint8_t phase)
 {
     if (line_index >= MAX_POWER_LINE_COUNT || phase >= PHASE_MAX) {
         return (ioa_3byte_t){0}; // Invalid parameters
@@ -1026,9 +1026,9 @@ ioa_3byte_t nvram_get_m_sp_na_1_ioa(uint32_t line_index, uint8_t phase)
     return nvram.breaker.line[line_index].iec104.m_sp_tb_1_ioa[phase];
 }
 
-int nvram_set_m_me_tf_1_ioa(uint32_t line_index, uint8_t phase, uint32_t ioa)
+int app_nvram_set_m_me_tf_1_ioa(uint32_t line_index, uint8_t phase, uint32_t ioa)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return -1;
     }
@@ -1040,7 +1040,7 @@ int nvram_set_m_me_tf_1_ioa(uint32_t line_index, uint8_t phase, uint32_t ioa)
     return 0;
 }
 
-ioa_3byte_t nvram_get_m_me_tf_1_ioa(uint32_t line_index, uint8_t phase)
+ioa_3byte_t app_nvram_get_m_me_tf_1_ioa(uint32_t line_index, uint8_t phase)
 {
     if (line_index >= MAX_POWER_LINE_COUNT || phase >= PHASE_MAX) {
         return (ioa_3byte_t){0}; // Invalid parameters
@@ -1049,24 +1049,24 @@ ioa_3byte_t nvram_get_m_me_tf_1_ioa(uint32_t line_index, uint8_t phase)
     return nvram.breaker.line[line_index].iec104.m_me_tf_1_ioa[phase];
 }
 
-int nvram_set_ioa(uint8_t type_id, uint32_t line_index, uint8_t phase, uint32_t ioa)
+int app_nvram_set_ioa(uint8_t type_id, uint32_t line_index, uint8_t phase, uint32_t ioa)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return -1;
     }
     switch (type_id)
     {
     case M_SP_NA_1:
-        return nvram_set_m_sp_na_1_ioa(line_index, phase, ioa);
+        return app_nvram_set_m_sp_na_1_ioa(line_index, phase, ioa);
     case M_ME_TF_1:
-        return nvram_set_m_me_tf_1_ioa(line_index, phase, ioa);
+        return app_nvram_set_m_me_tf_1_ioa(line_index, phase, ioa);
     default:
         return -1; // Invalid type_id
     }
 }
 
-int nvram_get_line_config(uint32_t line_index, iec104_line_config_t* config)
+int app_nvram_get_line_config(uint32_t line_index, iec104_line_config_t* config)
 {
     if (line_index >= MAX_POWER_LINE_COUNT || config == NULL) {
         // Handle invalid line index or null pointer
@@ -1076,9 +1076,9 @@ int nvram_get_line_config(uint32_t line_index, iec104_line_config_t* config)
     return 0;
 }
 
-int nvram_set_line_config(uint32_t line_index, const iec104_line_config_t* config, bool sync)
+int app_nvram_set_line_config(uint32_t line_index, const iec104_line_config_t* config, bool sync)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return -1;
     }
@@ -1090,7 +1090,7 @@ int nvram_set_line_config(uint32_t line_index, const iec104_line_config_t* confi
     nvram.breaker.line[line_index].iec104 = *config;
 
     if(sync) {
-        nvram_sync(false);
+        app_nvram_sync(false);
     }
 
     return 0;
@@ -1100,19 +1100,19 @@ int nvram_set_line_config(uint32_t line_index, const iec104_line_config_t* confi
 /////////////////// MODEM CONFIG GETTERS/SETTERS START //////////////////
 /////////////////////////////////////////////////////////////////////////
  
-const modem_config_t *nvram_get_modem_config(void)
+const modem_config_t *app_nvram_get_modem_config(void)
 {
     return &nvram.modem_config;
 }
 
-modem_config_t *nvram_get_modem_config_rw(void)
+modem_config_t *app_nvram_get_modem_config_rw(void)
 {
     return &nvram.modem_config;
 }
 
-void nvram_set_modem_config(const modem_config_t *info)
+void app_nvram_set_modem_config(const modem_config_t *info)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
@@ -1121,7 +1121,7 @@ void nvram_set_modem_config(const modem_config_t *info)
 	}
 }
 
-breaker_t *nvram_get_breaker_rw(void)
+breaker_t *app_nvram_get_breaker_rw(void)
 {
 	return &nvram.breaker;
 }
@@ -1133,47 +1133,47 @@ breaker_t *nvram_get_breaker_rw(void)
 
 
 
-const iec104_config_t *nvram_get_iec104_config(void)
+const iec104_config_t *app_nvram_get_iec104_config(void)
 {
 	return &nvram.iec104_config;
 }
 
-const iec104_local_io_config_t *nvram_get_ioa_io(void)
+const iec104_local_io_config_t *app_nvram_get_ioa_io(void)
 {
     return &nvram.iec104_local_io;
 }
 
-void nvram_set_ioa_io(const iec104_local_io_config_t *settings)
+void app_nvram_set_ioa_io(const iec104_local_io_config_t *settings)
 {
-    if ((settings != NULL) && nvram_change_allowed())
+    if ((settings != NULL) && app_nvram_change_allowed())
     {
         nvram.iec104_local_io = *settings;
     }
 }
 
-iec104_config_t *nvram_get_iec104_config_rw(void)
+iec104_config_t *app_nvram_get_iec104_config_rw(void)
 {
 	return &nvram.iec104_config;
 }
 
-iec104_evtlog_state_t *nvram_get_iec104_evtlog_state(void)
+iec104_evtlog_state_t *app_nvram_get_iec104_evtlog_state(void)
 {
 	return &nvram.iec104_evtlog;
 }
 
-void nvram_set_iec104_config(const iec104_config_t *cfg)
+void app_nvram_set_iec104_config(const iec104_config_t *cfg)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
 	if(cfg) {
 		nvram.iec104_config = *cfg;
-		nvram_sync(false);
+		app_nvram_sync(false);
 	}
 }
 
-bool nvram_is_power_line_in_use(uint32_t line_index)
+bool app_nvram_is_power_line_in_use(uint32_t line_index)
 {
 	if(line_index >= MAX_POWER_LINE_COUNT) {
 		return false;
@@ -1182,7 +1182,7 @@ bool nvram_is_power_line_in_use(uint32_t line_index)
 	return (nvram.breaker.line[line_index].iec104.in_use != 0);
 }
 
-const iec104_line_config_t* nvram_iec104_get_line_config(uint32_t line_index)
+const iec104_line_config_t* app_nvram_iec104_get_line_config(uint32_t line_index)
 {
 	if(line_index >= MAX_POWER_LINE_COUNT) {
 		return NULL;
@@ -1191,7 +1191,7 @@ const iec104_line_config_t* nvram_iec104_get_line_config(uint32_t line_index)
 	return &nvram.breaker.line[line_index].iec104;
 }
 
-bool nvram_iec104_set_line_config(uint32_t line_index, const iec104_line_config_t* config)
+bool app_nvram_iec104_set_line_config(uint32_t line_index, const iec104_line_config_t* config)
 {
 	if(line_index >= MAX_POWER_LINE_COUNT || config == NULL) {
 		return false;
@@ -1201,44 +1201,44 @@ bool nvram_iec104_set_line_config(uint32_t line_index, const iec104_line_config_
 	return true;
 }
 
-const modbus_configs_t *nvram_get_modbus_config(void)
+const modbus_configs_t *app_nvram_get_modbus_config(void)
 {
 	return &nvram.modbus_config;
 }
 
-modbus_configs_t *nvram_get_modbus_config_rw(void)
+modbus_configs_t *app_nvram_get_modbus_config_rw(void)
 {
 	return &nvram.modbus_config;
 }
 
-void nvram_set_modbus_config(const modbus_configs_t *cfg)
+void app_nvram_set_modbus_config(const modbus_configs_t *cfg)
 {
-    if (!nvram_change_allowed())
+    if (!app_nvram_change_allowed())
     {
         return;
     }
 	if(cfg) {
 		nvram.modbus_config = *cfg;
-		nvram_sync(false);
+		app_nvram_sync(false);
 	}
 }
 
 /* ── RFWU session ───────────────────────────────────────────────── */
 
-const rfwu_nvram_t *nvram_get_rfwu(void)
+const rfwu_nvram_t *app_nvram_get_rfwu(void)
 {
     return &nvram.rfwu;
 }
 
-bool nvram_set_rfwu(const rfwu_nvram_t *record)
+bool app_nvram_set_rfwu(const rfwu_nvram_t *record)
 {
-    if ((record == NULL) || !nvram_change_allowed())
+    if ((record == NULL) || !app_nvram_change_allowed())
     {
         return false;
     }
     const rfwu_nvram_t previous = nvram.rfwu;
     nvram.rfwu = *record;
-    if (nvram_save(false) == NVRAM_SAVE_FAILED)
+    if (app_nvram_save(false) == APP_NVRAM_SAVE_FAILED)
     {
         nvram.rfwu = previous;
         return false;

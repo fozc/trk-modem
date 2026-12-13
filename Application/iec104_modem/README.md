@@ -275,12 +275,12 @@ handler ekleme** bölümündeki extension sınırı kullanılır.
 | Yük | `line->iec104.yuk_akimi_varyok[phase]` | RF cache: `live.flags` bit 1 |
 | RF haberleşme | `line->iec104.rf_haberlesme_varyok[phase]` | RF cache: `is_online` |
 | Trip-failure | `line->iec104.trip_failed[phase]` | RF cache: `trip_failed` |
-| Akü | `nvram_get_iec104_config()->ioa_aku_uyarisi` | PowerBoard alarm özeti |
-| Reset komut adresi | `nvram_get_iec104_config()->ioa_modem_reset` | Gelen komut IOA'sı ile karşılaştırma |
+| Akü | `app_nvram_get_iec104_config()->ioa_aku_uyarisi` | PowerBoard alarm özeti |
+| Reset komut adresi | `app_nvram_get_iec104_config()->ioa_modem_reset` | Gelen komut IOA'sı ile karşılaştırma |
 | Geçici/kalıcı arıza | `line->iec104.temporary_fault/permanent_fault` tabanı + mevcut IOA yardımcıları | `fault_log_read_nth()` |
 
 Buradaki `line`, `breaker_get_power_line_by_idx(feeder)` sonucudur.
-`breaker.c` bu pointer'ı `nvram_get_breaker_rw()->line[feeder]` içinden
+`breaker.c` bu pointer'ı `app_nvram_get_breaker_rw()->line[feeder]` içinden
 verir. Yani IOA'lar NVRAM'in RAM'deki yapılandırma görüntüsünden gelir;
 core içine sabit adres yazılmaz. Global akü/reset IOA'ları init sırasında
 adaptöre alınır; satır IOA'ları nokta okunurken mevcut yapıdan alınır.
@@ -288,13 +288,13 @@ Yapılandırma değişikliği zamanı **Modeme bağlama** bölümünde tanımlı
 
 ### Flash'tan RAM'e yükleme nerede yapılıyor?
 
-`nvram.c` içindeki `static nvram_t nvram` uygulamanın RAM görüntüsüdür.
-Açılışta `nvram_init()` ana ve yedek slotu `nvram_validate_slot()` ile
+`app_nvram.c` içindeki `static app_nvram_t nvram` uygulamanın RAM görüntüsüdür.
+Açılışta `app_nvram_init()` ana ve yedek slotu `app_nvram_validate_slot()` ile
 header, şema ve CRC açısından doğrular. Geçerli slotlar arasından sequence
 değerine göre güncel görüntüyü seçer ve şu çağrıyla RAM'e yükler:
 
 ```c
-w25qxx_read_buff(nvram_slot_addr[load_slot], &nvram, sizeof(nvram));
+w25qxx_read_buff(app_nvram_slot_addr[load_slot], &nvram, sizeof(nvram));
 ```
 
 Geçerli slot bulunamazsa mevcut defaults yolu kullanılır. IEC104 sorgusu
@@ -302,25 +302,25 @@ geldiğinde tekrar Flash okuması yapılmaz; çağrı zinciri şöyledir:
 
 ```text
 Acilis:
-nvram_init -> nvram_validate_slot -> w25qxx_read_buff -> RAM: nvram
+app_nvram_init -> app_nvram_validate_slot -> w25qxx_read_buff -> RAM: nvram
 
 Canli IOA:
 read_live -> breaker_get_power_line_by_idx(feeder)
-          -> nvram_get_breaker_rw() -> &nvram.breaker
+          -> app_nvram_get_breaker_rw() -> &nvram.breaker
           -> line[feeder].iec104.anlik_akim[phase]  (ornek alan)
           -> live_ioa -> iec104_ioa_3byte_to_uint32 -> point.ioa
 
 Ariza IOA:
 fault_ioa -> secilen iec104_get_feeder_*_ioa yardimcisi
-          -> nvram_get_breaker_rw() -> nvram.breaker.line[feeder].iec104
+          -> app_nvram_get_breaker_rw() -> nvram.breaker.line[feeder].iec104
           -> temporary_fault/permanent_fault tabani + fider/faz/kayit/alan ofseti
 
 Global IOA:
-iec104_modem_init -> nvram_get_iec104_config() -> &nvram.iec104_config
+iec104_modem_init -> app_nvram_get_iec104_config() -> &nvram.iec104_config
                  -> ioa_aku_uyarisi / ioa_modem_reset
 ```
 
-`nvram_get_breaker_rw()` ve `nvram_get_iec104_config()` birer pointer
+`app_nvram_get_breaker_rw()` ve `app_nvram_get_iec104_config()` birer pointer
 döndürür; kendi başlarına Flash I/O yapmaz. `iec104_ioa_3byte_to_uint32()`
 da yalnız üç adres byte'ını sayıya çevirir. IOA okuması ile ölçüm/arıza
 değerinin okunması ayrıdır; arıza verisi için `fault_log_read_nth()` yine

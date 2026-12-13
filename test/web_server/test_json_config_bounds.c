@@ -15,7 +15,7 @@ TEST_SOURCE_FILE("json.c")
 #include "mock_modbus_config.h"
 #include "mock_modbus_process.h"
 #include "mock_modem_config.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_rf_config.h"
 #include <string.h>
 #include <stdio.h>
@@ -64,7 +64,7 @@ void setUp(void)
     iec.ioa_aku_uyarisi = 10000U;
     iec.ioa_modem_reset = 10001U;
     iec.local_io = (iec104_local_io_config_t)IEC104_LOCAL_IO_DEFAULTS;
-    nvram_set_ioa_io_Ignore();
+    app_nvram_set_ioa_io_Ignore();
     iec104_get_line_config_IgnoreAndReturn(NULL);
 }
 

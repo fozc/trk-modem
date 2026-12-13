@@ -15,7 +15,7 @@
 #include "mock_device_auth.h"
 #include "mock_gsm_info.h"
 #include "mock_modem_config.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_rtc.h"
 #include "xprintf.h"
 #include "xscanf.h"
@@ -31,7 +31,7 @@ static modem_config_t stored_config;
 static char output[4096];
 static size_t output_used;
 static uint32_t save_calls;
-static nvram_save_result_t save_result;
+static app_nvram_save_result_t save_result;
 static bool storage_busy;
 
 static void capture(int chr)
@@ -64,12 +64,12 @@ static bool is_busy(int call)
     return storage_busy;
 }
 
-static nvram_save_result_t save(bool force, int call)
+static app_nvram_save_result_t save(bool force, int call)
 {
     (void)call;
     TEST_ASSERT_FALSE(force);
     save_calls++;
-    if (save_result != NVRAM_SAVE_FAILED)
+    if (save_result != APP_NVRAM_SAVE_FAILED)
     {
         stored_config = current_config;
     }
@@ -106,12 +106,12 @@ void setUp(void)
     current_config.ntp_server_port = 123U;
     stored_config = current_config;
     save_calls = 0U;
-    save_result = NVRAM_SAVE_COMPLETE;
+    save_result = APP_NVRAM_SAVE_COMPLETE;
     storage_busy = false;
     modem_config_get_Stub(get_config);
-    nvram_get_modem_config_rw_Stub(get_writable_config);
-    nvram_is_busy_Stub(is_busy);
-    nvram_save_Stub(save);
+    app_nvram_get_modem_config_rw_Stub(get_writable_config);
+    app_nvram_is_busy_Stub(is_busy);
+    app_nvram_save_Stub(save);
     shell_init("test", "testpass", capture);
     config_shell_register_real();
     command("su testpass");
@@ -322,7 +322,7 @@ void test_text_settings_reject_truncation_and_at_injection_and_allow_clear(void)
 
 void test_failed_save_rolls_back_and_busy_storage_does_not_modify_ram(void)
 {
-    save_result = NVRAM_SAVE_FAILED;
+    save_result = APP_NVRAM_SAVE_FAILED;
     command("config set serial 123");
     TEST_ASSERT_EQUAL_UINT32(99999999U, current_config.serial_number);
     TEST_ASSERT_NOT_NULL(strstr(output, "Save failed"));
@@ -335,7 +335,7 @@ void test_failed_save_rolls_back_and_busy_storage_does_not_modify_ram(void)
 
 void test_verified_primary_copy_is_success_with_backup_warning(void)
 {
-    save_result = NVRAM_SAVE_PRIMARY_ONLY;
+    save_result = APP_NVRAM_SAVE_PRIMARY_ONLY;
     command("config set serial 123");
     TEST_ASSERT_EQUAL_UINT32(123U, stored_config.serial_number);
     TEST_ASSERT_EQUAL_UINT32(123U, current_config.serial_number);
@@ -514,7 +514,7 @@ void test_maximum_ntp_hostname_fits_shell_and_overlong_command_is_rejected(void)
 void test_password_save_failure_preserves_old_value_and_logout_revokes_pending_write(void)
 {
     strcpy(current_config.apn.user_pass, "original");
-    save_result = NVRAM_SAVE_FAILED;
+    save_result = APP_NVRAM_SAVE_FAILED;
     command("config set apn-password");
     command("new-secret");
     TEST_ASSERT_EQUAL_STRING("original", current_config.apn.user_pass);

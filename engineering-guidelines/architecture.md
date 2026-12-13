@@ -92,10 +92,10 @@ Headless CI/Docker işi kullanıcı kararıyla ertelidir.
 ## A06. Bellek ve kalıcı veri
 
 Mevcut NVRAM ABI korunmalıdır. Kaynaklar:
-[types.h](../Application/types.h), [nvram.c](../Application/nvram.c).
+[types.h](../Application/types.h), [app_nvram.c](../Application/app_nvram.c).
 
 24.10.2026 kullanıcı kararı: sahada cihaz yoktur; NVRAM_SCHEMA_VERSION
-1U olarak kalır ve migration yapılmaz. `nvram_t` boyutu 1976U, crc ofseti
+1U olarak kalır ve migration yapılmaz. `app_nvram_t` boyutu 1976U, crc ofseti
 1972U'dur. Değerler GCC 14.3 / Cortex-M33 derlemesindeki assert'lerle
 doğrulanmıştır. Header magic/version/length/sequence taşır; eski boyuttaki
 görüntüler length kontrolünden geçemediğinde mevcut default yolu kullanılır.

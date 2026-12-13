@@ -11,12 +11,12 @@
 #ifndef TEST_SUPPORT_RF_NVRAM_FAKE_H_
 #define TEST_SUPPORT_RF_NVRAM_FAKE_H_
 
-#include "nvram.h"
+#include "app_nvram.h"
 
 int rf_nvram_fake_sync_count(void);
 void rf_nvram_fake_reset(void);
 void rf_nvram_fake_set_sync_result(int result);
-void rf_nvram_fake_set_save_result(nvram_save_result_t result);
+void rf_nvram_fake_set_save_result(app_nvram_save_result_t result);
 
 #endif /* TEST_SUPPORT_RF_NVRAM_FAKE_H_ */
 

@@ -13,7 +13,7 @@
 #include "datetime.h"
 #include "gsm_info.h"
 #include "modem_config.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "rtc.h"
 #include "shell.h"
 #include "version.h"
@@ -86,22 +86,22 @@ static bool copy_text(char *destination, size_t capacity, const char *value)
 
 static int save_config(const modem_config_t *candidate, bool gsm_changed)
 {
-    if (nvram_is_busy())
+    if (app_nvram_is_busy())
     {
         SHELL_LOG("Configuration storage busy; unchanged.\r\n");
         return -1;
     }
-    modem_config_t *current = nvram_get_modem_config_rw();
+    modem_config_t *current = app_nvram_get_modem_config_rw();
     const modem_config_t previous = *current;
     *current = *candidate;
-    const nvram_save_result_t result = nvram_save(false);
-    if (result == NVRAM_SAVE_FAILED)
+    const app_nvram_save_result_t result = app_nvram_save(false);
+    if (result == APP_NVRAM_SAVE_FAILED)
     {
         *current = previous;
         SHELL_LOG("Save failed; previous configuration restored in RAM.\r\n");
         return -1;
     }
-    SHELL_LOG("Saved.%s\r\n", result == NVRAM_SAVE_PRIMARY_ONLY ? " Backup copy incomplete." : "");
+    SHELL_LOG("Saved.%s\r\n", result == APP_NVRAM_SAVE_PRIMARY_ONLY ? " Backup copy incomplete." : "");
     if (gsm_changed)
     {
         SHELL_LOG("GSM settings apply on the next modem initialization; no connection was restarted.\r\n");

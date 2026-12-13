@@ -22,7 +22,7 @@
 #include "datetime.h"
 #include "web_shell.h"
 #include "rtc.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "http_response.h"
 #include <stdlib.h>
 #include <stdio.h>

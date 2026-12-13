@@ -25,7 +25,7 @@ TEST_SOURCE_FILE("cp56time2a.c")
 #include "mock_modbus_gsm_stats.h"
 #include "mock_breaker.h"
 #include "mock_rf.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_fault_log.h"
 #include "mock_reboot.h"
 #include "mock_uart.h"
@@ -116,8 +116,8 @@ static void set_config(uint32_t baud, uint8_t stop)
     test_cfg.device_addr = 1U;
     test_cfg.stop_bits = stop;
     test_cfg.baud_rate = baud;
-    nvram_get_modbus_config_StopIgnore();
-    nvram_get_modbus_config_IgnoreAndReturn(&test_cfg);
+    app_nvram_get_modbus_config_StopIgnore();
+    app_nvram_get_modbus_config_IgnoreAndReturn(&test_cfg);
 }
 
 void setUp(void)
@@ -135,7 +135,7 @@ void setUp(void)
 
     bsp_get_tick_StubWithCallback(bsp_tick_cb);
     relay_set_IgnoreAndReturn(true);
-    nvram_get_modbus_device_addr_IgnoreAndReturn(1U);
+    app_nvram_get_modbus_device_addr_IgnoreAndReturn(1U);
     uart_send_buffer_rs485_Ignore();
     uart_set_rx_interrupt_Ignore();
     rf_get_phase_data_IgnoreAndReturn(false);
@@ -154,7 +154,7 @@ void setUp(void)
     test_cfg = (modbus_configs_t){ .device_addr = 1U,
                                     .stop_bits = 1U,
                                     .baud_rate = 115200U };
-    nvram_get_modbus_config_IgnoreAndReturn(&test_cfg);
+    app_nvram_get_modbus_config_IgnoreAndReturn(&test_cfg);
 
     libmodbusrtu_slave_init(&s_modbus, 1U, millis, uart_write);
     libmodbusrtu_register_critical_section(&s_modbus, noop_enter, noop_exit);

@@ -19,7 +19,7 @@
 #include "iec104_util.h"
 #include "iec104_config.h"
 #include "iec104_process.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "modbus_config.h"
 #include "modbus_process.h"
 #include "rf_config.h"
@@ -2714,7 +2714,7 @@ int set_iec_config(const jiec_config_t *config)
 
     // Write global config using config manager
     iec104_config_set(&config_to_write);
-    nvram_set_ioa_io(&config->local_io);
+    app_nvram_set_ioa_io(&config->local_io);
 
     // Write line config fields
     for (uint32_t i = 0U; i < MAX_ARRAYS; i++)

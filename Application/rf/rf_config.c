@@ -12,10 +12,10 @@
 #include "rf_config.h"
 #include "rf_scp_codec.h"
 #include "types.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include <string.h>
 
-#define breaker_config (nvram_get_breaker_rw())
+#define breaker_config (app_nvram_get_breaker_rw())
 
 /* ---------------------------------------------------------------------------
  * 96 baytlik blok codec (spec R2 Ek-A).
@@ -223,9 +223,9 @@ int rf_store_sync(void)
     {
         breaker_config->line[index].rf = candidate[index];
     }
-    const nvram_save_result_t result = nvram_save(false);
+    const app_nvram_save_result_t result = app_nvram_save(false);
 
-    if (NVRAM_SAVE_FAILED == result)
+    if (APP_NVRAM_SAVE_FAILED == result)
     {
         if (staging_active)
         {
@@ -238,7 +238,7 @@ int rf_store_sync(void)
         return -1;
     }
     rf_store_stage_commit();
-    return (NVRAM_SAVE_COMPLETE == result) ? 0 : 1;
+    return (APP_NVRAM_SAVE_COMPLETE == result) ? 0 : 1;
 }
 
 const rf_feeder_t* rf_store_get(feeder_id_t line_id)

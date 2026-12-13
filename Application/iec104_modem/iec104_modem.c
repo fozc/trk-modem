@@ -11,7 +11,7 @@
 #include "cp56time2a.h"
 #include "iec104_config.h"
 #include "iec104_util.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "power_board_scp.h"
 #include "rf.h"
 #include "rtc.h"
@@ -515,7 +515,7 @@ bool iec104_modem_init(iec104_modem_t *modem, const iec104_modem_io_t *io)
 {
     /* Bu getter Flash okumaz: baslangicta yuklenmis NVRAM ayarlarinin RAM goruntusunu verir.
      * Global ayarlar burada kopyalanir; fider IOA'lari read_live/read_fault yolunda cozulur. */
-    const iec104_config_t *config = nvram_get_iec104_config();
+    const iec104_config_t *config = app_nvram_get_iec104_config();
     if ((modem == NULL) || (io == NULL) || (config == NULL) || (io->write == NULL) || (io->request_close == NULL) ||
         (io->request_reset == NULL) || (config->periodical_send_interval > INT32_MAX / 1000U))
     {

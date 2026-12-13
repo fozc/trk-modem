@@ -13,7 +13,7 @@
 #include "rf_group.h"
 #include "rf_comm.h"
 #include "rf_inventory.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include <stddef.h>
 
 /* Cooperative context only. Web is the sole production settings writer
@@ -74,7 +74,7 @@ rf_apply_save_result_t rf_apply_save(void)
     {
         return RF_APPLY_SAVE_MAINTENANCE;
     }
-    rf_inventory_journal_t *journal = nvram_get_rf_inventory_journal();
+    rf_inventory_journal_t *journal = app_nvram_get_rf_inventory_journal();
     const rf_inventory_journal_t previous = *journal;
     if (!rf_inventory_prepare_save())
     {

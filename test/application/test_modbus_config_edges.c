@@ -8,7 +8,7 @@
  */
 #include "unity.h"
 #include "modbus_config.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include <string.h>
 
 static modbus_configs_t config;
@@ -16,7 +16,7 @@ static modbus_configs_t config;
 void setUp(void)
 {
     memset(&config, 0, sizeof(config));
-    nvram_get_modbus_config_rw_IgnoreAndReturn(&config);
+    app_nvram_get_modbus_config_rw_IgnoreAndReturn(&config);
     modbus_config_set_last_error_time(0U);
 }
 void tearDown(void)
@@ -35,9 +35,9 @@ void test_modbus_config_null_preserves_config_and_valid_set_copies_input(void)
 }
 void test_modbus_config_sync_returns_both_success_and_error_unchanged(void)
 {
-    nvram_sync_ExpectAndReturn(false, 0);
+    app_nvram_sync_ExpectAndReturn(false, 0);
     TEST_ASSERT_EQUAL_INT(0, modbus_config_sync());
-    nvram_sync_ExpectAndReturn(false, -7);
+    app_nvram_sync_ExpectAndReturn(false, -7);
     TEST_ASSERT_EQUAL_INT(-7, modbus_config_sync());
 }
 void test_modbus_config_fields_preserve_full_width_values_without_auto_sync(void)

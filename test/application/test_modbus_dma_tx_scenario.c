@@ -26,7 +26,7 @@ TEST_SOURCE_FILE("cp56time2a.c")
 #include "mock_modbus_gsm_stats.h"
 #include "mock_breaker.h"
 #include "mock_rf.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_fault_log.h"
 #include "mock_reboot.h"
 #include "mock_uart.h"
@@ -238,8 +238,8 @@ void setUp(void)
     oe_level = 0U;
     bsp_get_tick_StubWithCallback(bsp_tick_cb);
     relay_set_IgnoreAndReturn(true);
-    nvram_get_modbus_device_addr_IgnoreAndReturn(1U);
-    nvram_get_modbus_config_IgnoreAndReturn(&modbus_cfg);
+    app_nvram_get_modbus_device_addr_IgnoreAndReturn(1U);
+    app_nvram_get_modbus_config_IgnoreAndReturn(&modbus_cfg);
     uart_send_buffer_rs485_Ignore();
     uart_set_rx_interrupt_Ignore();
     rf_get_phase_data_IgnoreAndReturn(false);
@@ -373,8 +373,8 @@ static void change_config_during_tx(void)
 {
     exchange();
     TEST_ASSERT_TRUE(s_modbus_tx_busy);
-    nvram_get_modbus_config_StopIgnore();
-    nvram_get_modbus_config_IgnoreAndReturn(&changed_config);
+    app_nvram_get_modbus_config_StopIgnore();
+    app_nvram_get_modbus_config_IgnoreAndReturn(&changed_config);
     recovery_result = true;
 }
 
@@ -414,8 +414,8 @@ void test_abort_timeout_recovers_channel_and_next_request_is_answered(void)
 void test_successful_recovery_applies_new_slave_id_after_line_config(void)
 {
     change_config_during_tx();
-    nvram_get_modbus_device_addr_StopIgnore();
-    nvram_get_modbus_device_addr_IgnoreAndReturn(2U);
+    app_nvram_get_modbus_device_addr_StopIgnore();
+    app_nvram_get_modbus_device_addr_IgnoreAndReturn(2U);
     uart_set_line_config_ExpectAndReturn(UART_4, 9600U, 2U, true);
     TEST_ASSERT_EQUAL_INT(0, modbus_process_notify_config_changed());
     TEST_ASSERT_EQUAL_UINT8(2U, s_modbus.slave_id);
@@ -425,8 +425,8 @@ void test_successful_recovery_applies_new_slave_id_after_line_config(void)
 void test_channel_reset_failure_reports_error_and_keeps_active_config(void)
 {
     change_config_during_tx();
-    nvram_get_modbus_device_addr_StopIgnore();
-    nvram_get_modbus_device_addr_IgnoreAndReturn(2U);
+    app_nvram_get_modbus_device_addr_StopIgnore();
+    app_nvram_get_modbus_device_addr_IgnoreAndReturn(2U);
     recovery_result = false;
     TEST_ASSERT_EQUAL_INT(-1, modbus_process_notify_config_changed());
     TEST_ASSERT_EQUAL_UINT8(1U, s_modbus.slave_id);
@@ -456,8 +456,8 @@ void test_explicit_apply_after_failed_recovery_can_restore_old_config(void)
     recovery_result = false;
     TEST_ASSERT_EQUAL_INT(-1, modbus_process_notify_config_changed());
     /* Returning to the old target must not report success with DMA stuck. */
-    nvram_get_modbus_config_StopIgnore();
-    nvram_get_modbus_config_IgnoreAndReturn(&modbus_cfg);
+    app_nvram_get_modbus_config_StopIgnore();
+    app_nvram_get_modbus_config_IgnoreAndReturn(&modbus_cfg);
     recovery_result = true;
     uart_set_line_config_ExpectAndReturn(UART_4, 115200U, 1U, true);
     TEST_ASSERT_EQUAL_INT(0, modbus_process_notify_config_changed());

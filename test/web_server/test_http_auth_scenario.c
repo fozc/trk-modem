@@ -27,17 +27,17 @@ static int response_status;
 static char output[512];
 static auth_record_t records[AUTH_ACCOUNT_COUNT];
 static uint32_t revisions[AUTH_ACCOUNT_COUNT];
-const auth_record_t *nvram_get_auth_record(auth_account_t account)
+const auth_record_t *app_nvram_get_auth_record(auth_account_t account)
 {
     return ((uint32_t)account < AUTH_ACCOUNT_COUNT) ? &records[account] : NULL;
 }
-bool nvram_save_auth_record(auth_account_t account, const auth_record_t *record)
+bool app_nvram_save_auth_record(auth_account_t account, const auth_record_t *record)
 {
     records[account] = *record;
     revisions[account]++;
     return true;
 }
-uint32_t nvram_auth_revision(auth_account_t account)
+uint32_t app_nvram_auth_revision(auth_account_t account)
 {
     return ((uint32_t)account < AUTH_ACCOUNT_COUNT) ? revisions[account] : 0U;
 }

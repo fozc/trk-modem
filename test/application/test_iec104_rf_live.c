@@ -12,7 +12,7 @@
 #include "rf.h"
 #include "mock_rf_inventory.h"
 #include "mock_bsp.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_breaker.h"
 #include "mock_gsm_engine.h"
 #include "mock_gsm_socket.h"

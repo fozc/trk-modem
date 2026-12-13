@@ -12,7 +12,7 @@
 #include "spi_flash_log.h"
 #include "spi_flash_organization.h"
 #include "mock_w25qxx.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "mock_shell.h"
 #include "mock_bsp.h"
 #include "mock_breaker.h"

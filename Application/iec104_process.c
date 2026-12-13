@@ -11,7 +11,7 @@
 #include "stm32u3xx_hal.h"
 #include "iec104.h"
 #include "iec104_config.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "bsp.h"
 #include "contiki.h"
 #include "contiki_process.h"
@@ -144,7 +144,7 @@ void iec104_process_apply_pending_config(void)
 
 void iec104_process_config_changed(void)
 {
-    const iec104_config_t *new_config = nvram_get_iec104_config();
+    const iec104_config_t *new_config = app_nvram_get_iec104_config();
     if ((NULL == new_config) ||
         (IEC104_T3_MIN_SECONDS > new_config->t3_max) ||
         (IEC104_T3_MAX_SECONDS < new_config->t3_max))
@@ -152,7 +152,7 @@ void iec104_process_config_changed(void)
         return;
     }
     iec104_config = *new_config;
-    local_io_config = *nvram_get_ioa_io();
+    local_io_config = *app_nvram_get_ioa_io();
     config_apply_pending = true;
     /* No connected master: prepare the listener with the new settings. */
     const uint8_t socket_state = gsm_get_socket_state(IEC104_LISTENER_SOCKET);
@@ -500,8 +500,8 @@ PROCESS_THREAD(iec104_process, ev, data)
 
 void iec104_process_init(void)
 {
-	iec104_config = *nvram_get_iec104_config();
-    local_io_config = *nvram_get_ioa_io();
+	iec104_config = *app_nvram_get_iec104_config();
+    local_io_config = *app_nvram_get_ioa_io();
     digital_input_set_change_handler(din_changed);
 	generate_dummy_test_data();
 	iec104_application_init();

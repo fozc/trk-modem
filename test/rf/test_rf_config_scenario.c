@@ -256,8 +256,8 @@ void test_store_and_staging(void)
     probe.config.fider_id = 2U;
     TEST_CHECK(rf_store_set(FEEDER_1, &probe) == true, "store set OK");
     TEST_CHECK(rf_store_sync() == 0, "store sync OK");
-    TEST_CHECK(rf_nvram_fake_sync_count() == 1, "nvram_sync bir kez cagrildi");
-    TEST_CHECK(nvram_get_breaker_rw()->line[FEEDER_1].rf.config.fider_id == 2U,
+    TEST_CHECK(rf_nvram_fake_sync_count() == 1, "app_nvram_sync bir kez cagrildi");
+    TEST_CHECK(app_nvram_get_breaker_rw()->line[FEEDER_1].rf.config.fider_id == 2U,
                "NVRAM aynasina yazildi");
 
     /* Staging: yarim kalan POST kirletmemeli. */
@@ -416,7 +416,7 @@ void test_failed_staged_save_preserves_store_and_nvram_mirror(void)
     TEST_ASSERT_EQUAL_MEMORY(&previous, rf_store_get(FEEDER_1),
                              sizeof(previous));
     TEST_ASSERT_EQUAL_MEMORY(&previous,
-                             &nvram_get_breaker_rw()->line[0].rf,
+                             &app_nvram_get_breaker_rw()->line[0].rf,
                              sizeof(previous));
     TEST_ASSERT_TRUE(rf_store_stage_begin());
     rf_store_stage_abort();
@@ -427,14 +427,14 @@ void test_primary_only_staged_save_publishes_the_persistent_candidate(void)
     rf_store_init();
     TEST_ASSERT_TRUE(rf_store_stage_begin());
     rf_store_get_mutable(FEEDER_1)->config.ia_threshold = 27.0f;
-    rf_nvram_fake_set_save_result(NVRAM_SAVE_PRIMARY_ONLY);
+    rf_nvram_fake_set_save_result(APP_NVRAM_SAVE_PRIMARY_ONLY);
     TEST_ASSERT_EQUAL_INT(1, rf_store_sync());
     TEST_ASSERT_EQUAL_FLOAT(27.0f,
                             rf_store_get(FEEDER_1)->config.ia_threshold);
     TEST_ASSERT_EQUAL_MEMORY(rf_store_get(FEEDER_1),
-                             &nvram_get_breaker_rw()->line[0].rf,
+                             &app_nvram_get_breaker_rw()->line[0].rf,
                              sizeof(rf_feeder_t));
-    rf_nvram_fake_set_save_result(NVRAM_SAVE_COMPLETE);
+    rf_nvram_fake_set_save_result(APP_NVRAM_SAVE_COMPLETE);
     TEST_ASSERT_EQUAL_INT(0, rf_store_sync());
 }
 

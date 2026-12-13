@@ -25,7 +25,7 @@
 #include "mock_shell.h"
 #include "mock_power_board_control.h"
 #include "mock_breaker.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "modbus_rtu_slave.h"
 #include <math.h>
 #include <string.h>

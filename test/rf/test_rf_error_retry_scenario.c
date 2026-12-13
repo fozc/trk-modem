@@ -15,7 +15,7 @@ TEST_SOURCE_FILE("json.c")
 #define CSLOG_MODULE LOG_MOD_RF
 #include "mock_bsp.h"
 #include "mock_bsp_rf_reset.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "scp.h"
 #include "scp_endian.h"
 #include "cobs.h"
@@ -141,7 +141,7 @@ static rf_inventory_journal_t journal;
 static rf_inventory_journal_t persisted_journal;
 static rf_feeder_t *staged_feeder;
 static rf_feeder_t move_staging;
-static nvram_save_result_t journal_save_result;
+static app_nvram_save_result_t journal_save_result;
 static uint8_t terminal_level;
 
 uint8_t shell_get_session_level(void)
@@ -149,11 +149,11 @@ uint8_t shell_get_session_level(void)
     return terminal_level;
 }
 
-static nvram_save_result_t save_journal(bool force, int call_count)
+static app_nvram_save_result_t save_journal(bool force, int call_count)
 {
     (void)force;
     (void)call_count;
-    if (journal_save_result != NVRAM_SAVE_FAILED)
+    if (journal_save_result != APP_NVRAM_SAVE_FAILED)
     {
         persisted_journal = journal;
     }
@@ -187,8 +187,8 @@ void rf_store_stage_abort(void)
 
 int rf_store_sync(void)
 {
-    const nvram_save_result_t result = save_journal(false, 0);
-    if (result == NVRAM_SAVE_FAILED)
+    const app_nvram_save_result_t result = save_journal(false, 0);
+    if (result == APP_NVRAM_SAVE_FAILED)
     {
         rf_store_stage_abort();
         return -1;
@@ -198,7 +198,7 @@ int rf_store_sync(void)
         feeder = *staged_feeder;
         staged_feeder = NULL;
     }
-    return (result == NVRAM_SAVE_COMPLETE) ? 0 : 1;
+    return (result == APP_NVRAM_SAVE_COMPLETE) ? 0 : 1;
 }
 static rf_feeder_t second_feeder;
 static rf_feeder_t extra_feeders[MAX_POWER_LINE_COUNT - 2U];
@@ -352,10 +352,10 @@ void setUp(void)
     persisted_journal = journal;
     terminal_level = SHELL_LVL_USER;
     staged_feeder = NULL;
-    nvram_get_rf_inventory_journal_IgnoreAndReturn(&journal);
-    nvram_is_busy_IgnoreAndReturn(false);
-    journal_save_result = NVRAM_SAVE_COMPLETE;
-    nvram_save_StubWithCallback(save_journal);
+    app_nvram_get_rf_inventory_journal_IgnoreAndReturn(&journal);
+    app_nvram_is_busy_IgnoreAndReturn(false);
+    journal_save_result = APP_NVRAM_SAVE_COMPLETE;
+    app_nvram_save_StubWithCallback(save_journal);
     rf_alarm_init_Ignore();
     rf_alarm_live_Ignore();
     rf_alarm_process_Ignore();
@@ -3590,12 +3590,12 @@ void test_journal_clear_failure_keeps_pending_work_and_blocks_final_match(void)
     TEST_ASSERT_TRUE(rf_inventory_start());
     deliver_response(SCP_TYPE_ACK, 0U);
     rf_inventory_continue();
-    journal_save_result = NVRAM_SAVE_FAILED;
+    journal_save_result = APP_NVRAM_SAVE_FAILED;
     deliver_response(SCP_TYPE_ACK, 0U);
     TEST_ASSERT_EQUAL_INT(RF_INVENTORY_ERROR, rf_inventory_get_status());
     TEST_ASSERT_EQUAL_UINT8(1U, journal.pending);
     TEST_ASSERT_FALSE(rf_inventory_matches_config());
-    journal_save_result = NVRAM_SAVE_COMPLETE;
+    journal_save_result = APP_NVRAM_SAVE_COMPLETE;
     TEST_ASSERT_TRUE(rf_inventory_start());
     rf_inventory_continue();
     rf_inventory_continue();
@@ -3614,7 +3614,7 @@ void test_pending_inventory_allows_same_target_but_rejects_replacement(void)
     TEST_ASSERT_EQUAL_UINT8(1U, journal.pending);
     candidate = feeder;
     TEST_ASSERT_TRUE(rf_inventory_prepare_save());
-    nvram_is_busy_IgnoreAndReturn(true);
+    app_nvram_is_busy_IgnoreAndReturn(true);
     TEST_ASSERT_FALSE(rf_inventory_prepare_save());
 }
 
@@ -4631,7 +4631,7 @@ void test_service_target_storage_failure_preserves_old_mapping_and_does_not_send
     const rf_feeder_t previous = feeder;
     const uint32_t before = transmit_calls;
     TEST_ASSERT_TRUE(rf_inventory_move_begin(0U, 0U, 2U, true));
-    journal_save_result = NVRAM_SAVE_FAILED;
+    journal_save_result = APP_NVRAM_SAVE_FAILED;
     rf_inventory_continue();
     rf_inventory_continue();
     TEST_ASSERT_EQUAL_UINT32(before, transmit_calls);
@@ -4647,7 +4647,7 @@ void test_service_primary_only_target_save_blocks_rf_and_retains_durable_marker(
     load_one_phase();
     const uint32_t before = transmit_calls;
     TEST_ASSERT_TRUE(rf_inventory_move_begin(0U, 0U, 2U, true));
-    journal_save_result = NVRAM_SAVE_PRIMARY_ONLY;
+    journal_save_result = APP_NVRAM_SAVE_PRIMARY_ONLY;
     rf_inventory_continue();
     rf_inventory_continue();
     TEST_ASSERT_EQUAL_UINT32(before, transmit_calls);
@@ -4675,12 +4675,12 @@ void test_service_cannot_finish_without_new_source_live_and_failed_clear_can_be_
     TEST_ASSERT_FALSE(rf_inventory_move_finish());
     live.data[0] = 7U;
     inject_packet(&live);
-    journal_save_result = NVRAM_SAVE_FAILED;
+    journal_save_result = APP_NVRAM_SAVE_FAILED;
     TEST_ASSERT_FALSE(rf_inventory_move_finish());
     TEST_ASSERT_TRUE(rf_inventory_service_pending());
     TEST_ASSERT_NOT_EQUAL(0U, persisted_journal.reserved);
     TEST_ASSERT_EQUAL_INT(RF_MOVE_SAVE_FAILED, move_status.state);
-    journal_save_result = NVRAM_SAVE_COMPLETE;
+    journal_save_result = APP_NVRAM_SAVE_COMPLETE;
     TEST_ASSERT_TRUE(rf_inventory_move_finish());
     TEST_ASSERT_EQUAL_HEX16(0U, persisted_journal.reserved);
 }

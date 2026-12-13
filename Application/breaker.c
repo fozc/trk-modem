@@ -8,12 +8,12 @@
 #include <stdio.h>
 #include <string.h>
 #include "breaker.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "bsp.h"
 #include "shell.h"
 #include "utils.h"
  
-#define breaker (nvram_get_breaker_rw())
+#define breaker (app_nvram_get_breaker_rw())
 
 static breaker_data_t breaker_data = {0};
 

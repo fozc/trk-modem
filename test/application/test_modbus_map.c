@@ -16,7 +16,7 @@
 #include "mock_fault_log.h"
 #include "mock_bsp.h"
 #include "mock_breaker.h"
-#include "mock_nvram.h"
+#include "mock_app_nvram.h"
 #include "cp56time2a.h"
 #include <string.h>
 #include <math.h>

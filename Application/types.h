@@ -187,7 +187,7 @@ typedef struct
 /** NVRAM layout gecerlilik magic'i - "TRKN". */
 #define NVRAM_MAGIC           0x54524B4EU
 /** NVRAM layout surumu. Yapi boyutu/ofseti degistiginde bump edilir
- *  (nvram_init eski surumu bilincli default-reset ile karsilar;
+ *  (app_nvram_init eski surumu bilincli default-reset ile karsilar;
  *  release sonrasi bump = migration + test zorunlu — bkz. AGENTS.md).
  *  v1: baslikta magic + schema_version + length + sequence — goruntu
  *  kendi boyutunu tanimlar (CRC/okuma kapsami goruntuden) ve cift
@@ -274,31 +274,31 @@ typedef struct
 
     iec104_local_io_config_t iec104_local_io;
     uint32_t crc;
-}nvram_t;
+}app_nvram_t;
 
 /* Sema 1 icinde IOA alani CRC'den once eklenir. Onceki uzunluk acilista taninir. */
 #define NVRAM_V1_PRE_LOCAL_IO_LENGTH 2072U
-_Static_assert(offsetof(nvram_t, magic) == 0U, "nvram_t: magic@0");
-_Static_assert(offsetof(nvram_t, schema_version) == 4U, "nvram_t: schema_version@4");
-_Static_assert(offsetof(nvram_t, length) == 8U, "nvram_t: length@8");
-_Static_assert(offsetof(nvram_t, sequence) == 12U, "nvram_t: sequence@12");
+_Static_assert(offsetof(app_nvram_t, magic) == 0U, "app_nvram_t: magic@0");
+_Static_assert(offsetof(app_nvram_t, schema_version) == 4U, "app_nvram_t: schema_version@4");
+_Static_assert(offsetof(app_nvram_t, length) == 8U, "app_nvram_t: length@8");
+_Static_assert(offsetof(app_nvram_t, sequence) == 12U, "app_nvram_t: sequence@12");
 _Static_assert(sizeof(rf_inventory_journal_t) == 148U,
                "RF inventory journal layout");
 _Static_assert(offsetof(rf_inventory_journal_t, reserved) == 146U,
                "RF service marker reuses the reserved journal tail");
-_Static_assert(offsetof(nvram_t, rf_inventory_journal) == 1820U,
+_Static_assert(offsetof(app_nvram_t, rf_inventory_journal) == 1820U,
                "Schema v1 journal offset");
-_Static_assert(offsetof(nvram_t, relay_states) == 1968U,
-               "nvram_t: relay states offset");
-_Static_assert(offsetof(nvram_t, retain_output_states) == 1969U,
-               "nvram_t: output retention offset");
-_Static_assert(offsetof(nvram_t, auth_iterations) == 1970U, "nvram_t: auth iterations offset");
+_Static_assert(offsetof(app_nvram_t, relay_states) == 1968U,
+               "app_nvram_t: relay states offset");
+_Static_assert(offsetof(app_nvram_t, retain_output_states) == 1969U,
+               "app_nvram_t: output retention offset");
+_Static_assert(offsetof(app_nvram_t, auth_iterations) == 1970U, "app_nvram_t: auth iterations offset");
 _Static_assert(sizeof(auth_record_t) == 48U, "auth_record_t layout");
-_Static_assert(offsetof(nvram_t, auth_records) == 1972U, "nvram_t: auth records");
-_Static_assert(offsetof(nvram_t, iec104_local_io) == NVRAM_V1_PRE_LOCAL_IO_LENGTH - sizeof(uint32_t),
-               "nvram_t: local IO replaces the previous CRC position");
-_Static_assert(sizeof(nvram_t) == 2096U, "nvram_t schema v1 layout with local IO");
-_Static_assert(offsetof(nvram_t, crc) == 2092U, "nvram_t: crc at tail");
-_Static_assert(sizeof(nvram_t) <= 0x2000U, "nvram_t NVRAM bolumunu (8 KB, spi_flash_organization.h) asiyor");
+_Static_assert(offsetof(app_nvram_t, auth_records) == 1972U, "app_nvram_t: auth records");
+_Static_assert(offsetof(app_nvram_t, iec104_local_io) == NVRAM_V1_PRE_LOCAL_IO_LENGTH - sizeof(uint32_t),
+               "app_nvram_t: local IO replaces the previous CRC position");
+_Static_assert(sizeof(app_nvram_t) == 2096U, "app_nvram_t schema v1 layout with local IO");
+_Static_assert(offsetof(app_nvram_t, crc) == 2092U, "app_nvram_t: crc at tail");
+_Static_assert(sizeof(app_nvram_t) <= 0x2000U, "app_nvram_t NVRAM bolumunu (8 KB, spi_flash_organization.h) asiyor");
 
 #endif /* TYPES_H_ */

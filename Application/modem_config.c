@@ -7,20 +7,20 @@
  */
 #include <string.h>
 #include "modem_config.h"
-#include "nvram.h"
+#include "app_nvram.h"
 #include "bsp.h"
 #include "periodic_reset.h"
 #include "runtime_stats.h"
 
-#define modem_config (nvram_get_modem_config_rw())
+#define modem_config (app_nvram_get_modem_config_rw())
 int modem_config_sync(void)
 {
-	return nvram_sync(false);
+	return app_nvram_sync(false);
 }
 
 const modem_config_t* modem_config_get(void)
 {
-	return nvram_get_modem_config();
+	return app_nvram_get_modem_config();
 }
 
 void modem_config_set(const modem_config_t* config)
