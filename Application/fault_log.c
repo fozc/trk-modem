@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "fault_log.h"
+#include "flash_storage.h"
 #include "w25qxx.h"
 #include "bsp.h"
 #include "crc32.h"
@@ -110,12 +111,39 @@ static crc32_t calculate_crc(const void *data, uint32_t len);
 static bool fault_log_change_allowed(void);
 static int fault_log_sync_internal(bool crc_no_check);
 
-/* Guncel feeder'in kopya adresleri. */
-static uint32_t fault_log_slot_addr(uint32_t slot)
+/* Fiderin kopya adresleri. Fider acikca verilir: yukleme sirasinda
+ * g_current_feeder bilincli olarak -1'dir. */
+static uint32_t fault_log_slot_addr(uint8_t feeder, uint32_t slot)
 {
-	return (slot == FAULT_LOG_SLOT_B)
-	    ? (FAULT_LOG_BACKUP_ADDRESS + (uint32_t)g_current_feeder * 4096U)
-	    : fault_log_feeder_addresses[g_current_feeder];
+    return (slot == FAULT_LOG_SLOT_B)
+        ? (FAULT_LOG_BACKUP_ADDRESS + (uint32_t)feeder * 4096U)
+        : fault_log_feeder_addresses[feeder];
+}
+
+/* SPI hata durumu ve yonga siniri denetimli okuma (flash_storage). */
+static bool fault_log_read(uint32_t addr, void *buffer, uint32_t len)
+{
+    return flash_storage_get_nvram_port()->read(addr, buffer, len);
+}
+
+/* Yazma indeksleri 15 elemanli dizilerin icinde olmalidir; CRC'si gecerli
+ * ama indeksi sinir disi goruntu bozuk sayilir. */
+static bool fault_log_index_valid(const uint8_t *image, uint32_t image_off, uint32_t len)
+{
+    const uint32_t first = (uint32_t)offsetof(fault_log_feeder_history_t, temporary_fault_log_index);
+    const uint32_t end   = (uint32_t)offsetof(fault_log_feeder_history_t, permanent_fault_log_index) + PHASE_MAX;
+
+    for (uint32_t i = 0U; i < len; i++)
+    {
+        const uint32_t pos = image_off + i;
+
+        if ((pos >= first) && (pos < end) && (image[i] >= FAULT_LOG_COUNT))
+        {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 /* Tasima guvenli tazelik karsilastirmasi (uint32 sarma). */
@@ -134,9 +162,9 @@ typedef struct
 	uint32_t sequence;
 } fault_log_hdr_t;
 
-static void fault_log_read_hdr(uint32_t addr, fault_log_hdr_t *hdr)
+static bool fault_log_read_hdr(uint32_t addr, fault_log_hdr_t *hdr)
 {
-	w25qxx_read_buff(addr, hdr, sizeof(fault_log_hdr_t));
+    return fault_log_read(addr, hdr, sizeof(fault_log_hdr_t));
 }
 
 /* Header akil sagligi kontrolu: magic + uzunluk sinirlari (ucuz on bakis;
@@ -152,6 +180,7 @@ static bool fault_log_hdr_sane(const fault_log_hdr_t *hdr)
 typedef struct
 {
 	bool     valid;      /* header + sema + CRC dogrulandi */
+    bool     is_read_ok; /* false: SPI hatasi; slotun icerigi bilinmiyor */
 	uint32_t sequence;
 	crc32_t  crc;        /* goruntunun saklanan CRC alani */
 } fault_log_slot_state_t;
@@ -159,9 +188,9 @@ typedef struct
 /* Slotu AKISKAN dogrula: header -> sema -> CRC. Goruntu RAM'e YUKLENMEZ;
  * 256 B sayfa tamponuyla okunur, CRC artimli hesaplanir - boylece ikinci
  * tam boy goruntuye gerek kalmaz ve dogrulama fiziksel readback olur. */
-static bool fault_log_validate_slot(uint32_t slot, fault_log_slot_state_t *st)
+static bool fault_log_validate_slot(uint8_t feeder, uint32_t slot, fault_log_slot_state_t *st)
 {
-	const uint32_t addr = fault_log_slot_addr(slot);
+	const uint32_t addr = fault_log_slot_addr(feeder, slot);
 	fault_log_hdr_t hdr;
 	crc32_t crc;
 	uint32_t off;
@@ -171,7 +200,11 @@ static bool fault_log_validate_slot(uint32_t slot, fault_log_slot_state_t *st)
 
 	*st = (fault_log_slot_state_t){0};   /* gecersiz durumda alanlar da tanimli olsun */
 
-	fault_log_read_hdr(addr, &hdr);
+    if (!fault_log_read_hdr(addr, &hdr))
+    {
+        return false;
+    }
+    st->is_read_ok = true;
 	if (!fault_log_hdr_sane(&hdr))
 	{
 		return false;
@@ -189,13 +222,25 @@ static bool fault_log_validate_slot(uint32_t slot, fault_log_slot_state_t *st)
 	{
 		chunk = (remaining > (uint32_t)sizeof(fault_log_page_buf))
 		            ? (uint32_t)sizeof(fault_log_page_buf) : remaining;
-		w25qxx_read_buff(addr + off, fault_log_page_buf, chunk);
+        if (!fault_log_read(addr + off, fault_log_page_buf, chunk))
+        {
+            st->is_read_ok = false;
+            return false;
+        }
+        if (!fault_log_index_valid(fault_log_page_buf, off, chunk))
+        {
+            return false;
+        }
 		crc = crc32_update(crc, fault_log_page_buf, chunk);
 		off += chunk;
 		remaining -= chunk;
 	}
 
-	w25qxx_read_buff(addr + off, &stored_crc, 4U);
+    if (!fault_log_read(addr + off, &stored_crc, 4U))
+    {
+        st->is_read_ok = false;
+        return false;
+    }
 	if (crc32_finalize(crc) != stored_crc)
 	{
 		return false;
@@ -221,9 +266,9 @@ static bool fault_log_slots_equal(const fault_log_slot_state_t *a,
 
 /* Global RAM goruntusunu slota yaz ve dogrula. Surucu erase-once yazar ve
  * fiziksel readback ile dogrular: tek cagri = tek sektor silme + dogrulama. */
-static int fault_log_write_slot(uint32_t slot)
+static int fault_log_write_slot(uint8_t feeder, uint32_t slot)
 {
-	if (w25qxx_write_buff(fault_log_slot_addr(slot), &g_feeder_log, sizeof(g_feeder_log))
+	if (w25qxx_write_buff(fault_log_slot_addr(feeder, slot), &g_feeder_log, sizeof(g_feeder_log))
 	        != W25QXX_RES_OK)
 	{
 		return -1;
@@ -235,11 +280,10 @@ static int fault_log_write_slot(uint32_t slot)
  * ardindan akiskan dogrula (fiziksel readback). Global RAM'e DOKUNMAZ -
  * kaydedilmemis kayitlar korunur. Kopya, kaynak goruntuyu AYNI sequence ile
  * tasiyacak bicimde birebir kopyalar. */
-static int fault_log_copy_slot(uint32_t dst, uint32_t src)
+static int fault_log_copy_slot(uint8_t feeder, uint32_t dst, uint32_t src, fault_log_slot_state_t *result)
 {
-	const uint32_t dst_addr = fault_log_slot_addr(dst);
-	const uint32_t src_addr = fault_log_slot_addr(src);
-	fault_log_slot_state_t st;
+	const uint32_t dst_addr = fault_log_slot_addr(feeder, dst);
+	const uint32_t src_addr = fault_log_slot_addr(feeder, src);
 	uint32_t off;
 	uint32_t chunk;
 
@@ -256,7 +300,10 @@ static int fault_log_copy_slot(uint32_t dst, uint32_t src)
 		{
 			chunk = (uint32_t)sizeof(fault_log_page_buf);
 		}
-		w25qxx_read_buff(src_addr + off, fault_log_page_buf, chunk);
+        if (!fault_log_read(src_addr + off, fault_log_page_buf, chunk))
+        {
+            return -1;
+        }
 		if (w25qxx_page_write(dst_addr + off, fault_log_page_buf, chunk)
 		        != W25QXX_RES_OK)
 		{
@@ -264,7 +311,8 @@ static int fault_log_copy_slot(uint32_t dst, uint32_t src)
 		}
 	}
 
-	if (!fault_log_validate_slot(dst, &st))
+    /* Hedefin dogrulama sonucu cagirana doner; ikinci dogrulama gerekmez. */
+	if (!fault_log_validate_slot(feeder, dst, result))
 	{
 		return -1;
 	}
@@ -274,27 +322,25 @@ static int fault_log_copy_slot(uint32_t dst, uint32_t src)
 /* Faz 1 - yedek tamamlama: A silinmeden ONCE her iki slot elden gecirilir.
  * Tum kopyalar flash->flash yapilir; global RAM goruntusune dokunulmaz.
  * Donus -1: tek saglam kopya dogrulanmadan kayda gecilmez. */
-static int fault_log_prepare_slots(fault_log_slot_state_t *a, fault_log_slot_state_t *b)
+static int fault_log_prepare_slots(uint8_t feeder, fault_log_slot_state_t *a, fault_log_slot_state_t *b)
 {
 	/* Yalniz B gecerliyse (ya da B daha tazeyse): once A'yi B'den kur -
 	 * boylece kayit A'yi silerken B eldeki guncel goruntuyu tasir. */
 	if (b->valid && (!a->valid || fault_log_seq_newer(b->sequence, a->sequence)))
 	{
-		if (fault_log_copy_slot(FAULT_LOG_SLOT_A, FAULT_LOG_SLOT_B) != 0)
+		if (fault_log_copy_slot(feeder, FAULT_LOG_SLOT_A, FAULT_LOG_SLOT_B, a) != 0)
 		{
 			return -1;
 		}
-		(void)fault_log_validate_slot(FAULT_LOG_SLOT_A, a);
 	}
 
 	/* A gecerli ve B onun aynisi degilse: B'yi A'dan tazele. */
 	if (a->valid && !fault_log_slots_equal(a, b))
 	{
-		if (fault_log_copy_slot(FAULT_LOG_SLOT_B, FAULT_LOG_SLOT_A) != 0)
+		if (fault_log_copy_slot(feeder, FAULT_LOG_SLOT_B, FAULT_LOG_SLOT_A, b) != 0)
 		{
 			return -1;
 		}
-		(void)fault_log_validate_slot(FAULT_LOG_SLOT_B, b);
 	}
 	return 0;
 }
@@ -317,12 +363,21 @@ static int fault_log_sync_locked(bool crc_no_check)
 	fault_log_slot_state_t a;
 	fault_log_slot_state_t b;
 	crc32_t ram_crc = fault_log_image_crc();
+    const uint8_t feeder = (uint8_t)g_current_feeder;
 
-	(void)fault_log_validate_slot(FAULT_LOG_SLOT_A, &a);
-	(void)fault_log_validate_slot(FAULT_LOG_SLOT_B, &b);
+	(void)fault_log_validate_slot(feeder, FAULT_LOG_SLOT_A, &a);
+	(void)fault_log_validate_slot(feeder, FAULT_LOG_SLOT_B, &b);
+
+    /* Okunamayan slot bos sayilmaz: bakir kurulum yoluna ve yazma
+     * girisimine gerek yok; RAM goruntusu de degismeden kalir. */
+    if (!a.is_read_ok || !b.is_read_ok)
+    {
+        CCSLOG(XCOLOR_RED, "Feeder %d: slot okunamadi - save rejected.\r\n", g_current_feeder + 1);
+        return -1;
+    }
 
 	/* Faz 1 - yedek tamamlama (flash->flash; RAM goruntusu donuk). */
-	if (fault_log_prepare_slots(&a, &b) != 0)
+	if (fault_log_prepare_slots(feeder, &a, &b) != 0)
 	{
 		CCSLOG(XCOLOR_RED,
 		       "Feeder %d: slot prepare FAILED - save rejected, good copy untouched.\r\n",
@@ -381,7 +436,7 @@ static int fault_log_sync_locked(bool crc_no_check)
 
 	/* A once: A silinmeden once B, mevcut goruntunun dogrulanmis kopyasini
 	 * tasir (Faz 1). A yazilamazsa B saglam kalir. */
-	if (fault_log_write_slot(FAULT_LOG_SLOT_A) != 0)
+	if (fault_log_write_slot(feeder, FAULT_LOG_SLOT_A) != 0)
 	{
 		CCSLOG(XCOLOR_RED,
 		       "Feeder %d: slot A write FAILED - B keeps the last verified image.\r\n",
@@ -390,7 +445,7 @@ static int fault_log_sync_locked(bool crc_no_check)
 	}
 
 	/* B sonra: B silinirken A yeni goruntunun dogrulanmis kopyasini tasir. */
-	if (fault_log_write_slot(FAULT_LOG_SLOT_B) != 0)
+	if (fault_log_write_slot(feeder, FAULT_LOG_SLOT_B) != 0)
 	{
 		CCSLOG(XCOLOR_RED,
 		       "Feeder %d: slot B write FAILED - A holds the new verified image.\r\n",
@@ -435,7 +490,8 @@ static bool fault_log_change_allowed(void)
  * RAM'de tek aktif goruntu vardir; baska feeder'a gecmeden once degisen
  * goruntu flush edilir. Flush basarisizsa gecis REDDEDILIR - kaydedilmemis
  * RAM tamponu boylece hayatta kalir ve sonraki deneme yeniden dener.
- * Donus 0: gecis tamam; -1: bekleyen flush basarisiz (gecis yok). */
+ * Donus 0: gecis tamam; -1: bekleyen flush basarisiz ya da slot/goruntu
+ * okunamadi (gecis yok; okuma hatasinda hicbir fider etkin kalmayabilir). */
 static int fault_log_load_feeder(uint8_t feeder_id)
 {
 	fault_log_slot_state_t a;
@@ -456,10 +512,16 @@ static int fault_log_load_feeder(uint8_t feeder_id)
 		}
 	}
 
-	g_current_feeder = (int8_t)feeder_id;
+	(void)fault_log_validate_slot(feeder_id, FAULT_LOG_SLOT_A, &a);
+	(void)fault_log_validate_slot(feeder_id, FAULT_LOG_SLOT_B, &b);
 
-	(void)fault_log_validate_slot(FAULT_LOG_SLOT_A, &a);
-	(void)fault_log_validate_slot(FAULT_LOG_SLOT_B, &b);
+    /* Okunamayan slot bos veya bozuk sayilmaz. RAM'e henuz dokunulmadi; onceki
+     * fiderin dogrulanmis goruntusu etkin kalir. */
+    if (!a.is_read_ok || !b.is_read_ok)
+    {
+        CCSLOG(XCOLOR_RED, "Feeder %d: slot okunamadi - gecis reddedildi.\r\n", feeder_id + 1);
+        return -1;
+    }
 
 	if (a.valid || b.valid)
 	{
@@ -475,7 +537,18 @@ static int fault_log_load_feeder(uint8_t feeder_id)
 			load_slot = FAULT_LOG_SLOT_B;
 		}
 
-		w25qxx_read_buff(fault_log_slot_addr(load_slot), &g_feeder_log, sizeof(g_feeder_log));
+        /* Tek RAM goruntusunun uzerine yaziliyor: okuma dogrulanana kadar
+         * hicbir fider etkin degildir. */
+        g_current_feeder = -1;
+        if (!fault_log_read(fault_log_slot_addr(feeder_id, load_slot), &g_feeder_log, sizeof(g_feeder_log)) ||
+            (g_feeder_log.crc != fault_log_image_crc()) ||
+            !fault_log_index_valid((const uint8_t *)&g_feeder_log, 0U, sizeof(g_feeder_log)))
+        {
+            CCSLOG(XCOLOR_RED, "Feeder %d: goruntu okunamadi - gecis reddedildi.\r\n", feeder_id + 1);
+            return -1;
+        }
+
+        g_current_feeder = (int8_t)feeder_id;
 		fault_log_persisted_crc = g_feeder_log.crc;
 
 		if (load_slot == FAULT_LOG_SLOT_B)
@@ -487,7 +560,7 @@ static int fault_log_load_feeder(uint8_t feeder_id)
 		/* Acilis onarimi: iki kopya da ayni dogrulanmis goruntuyu tasin.
 		 * Basarisizsa kayitlar okunabilir kalir; sonraki sync, onarimi
 		 * Faz 1'de tamamlamadan A'yi silmez. */
-		if (fault_log_prepare_slots(&a, &b) != 0)
+		if (fault_log_prepare_slots(feeder_id, &a, &b) != 0)
 		{
 			CCSLOG(XCOLOR_RED,
 			       "Feeder %d: slot repair FAILED - data usable, repair retried on next sync.\r\n",
@@ -497,6 +570,7 @@ static int fault_log_load_feeder(uint8_t feeder_id)
 	else
 	{
 		CCSLOG(XCOLOR_RED, "Feeder %d: kullanilabilir slot yok - log temizleniyor.\r\n", feeder_id + 1);
+        g_current_feeder = (int8_t)feeder_id;
 		memset(&g_feeder_log, 0, sizeof(g_feeder_log));
 		g_feeder_log.magic          = FAULT_LOG_MAGIC;
 		g_feeder_log.schema_version = FAULT_LOG_SCHEMA_VERSION;

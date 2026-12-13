@@ -25,6 +25,7 @@ TEST_SOURCE_FILE("crc32.c")
 TEST_SOURCE_FILE("cp56time2a.c")
 TEST_SOURCE_FILE("xprintf.c")
 TEST_SOURCE_FILE("fault_log_flash_fake.c")
+TEST_SOURCE_FILE("flash_storage.c")
 
 static char shell_output[8192U];
 static size_t shell_output_len;
@@ -528,6 +529,248 @@ void test_invalid_append_and_read_preserve_the_valid_history_and_output(void)
     TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(0U, 0U));
     TEST_ASSERT_TRUE(fault_log_read_nth(0U, 0U, FAULT_LOG_TYPE_TEMPORARY, 0U, &output));
     TEST_ASSERT_EQUAL_UINT32(123456U, output.fault_duration_ms);
+}
+
+/* ------------------------------------------------------------- F23 */
+
+/* Fider goruntusunun Flash duzeni (fault_log.c): 16 B baslik, 2 x 900 B
+ * kayit, 3 + 3 B indeks, 2 B dolgu, 2 x 12 B toplam, 4 B CRC. */
+#define IMAGE_LEN               1852U
+#define IMAGE_CRC_OFFSET        1848U
+#define TEMP_INDEX_OFFSET       1816U
+
+static uint8_t primary_before[IMAGE_LEN];
+static uint8_t backup_before[IMAGE_LEN];
+
+static void add_temp_fault(uint8_t feeder, uint8_t phase)
+{
+    TEST_ASSERT_TRUE(fault_log_add(111.0f, 1110U, 0U, 0U, 0U, feeder, phase));
+    TEST_ASSERT_EQUAL_INT(0, fault_log_sync());
+}
+
+static void save_images(uint8_t feeder)
+{
+    memcpy(primary_before, mock_slot_image_rw(false, feeder), IMAGE_LEN);
+    memcpy(backup_before, mock_slot_image_rw(true, feeder), IMAGE_LEN);
+}
+
+static void assert_images_unchanged(uint8_t feeder)
+{
+    TEST_ASSERT_EQUAL_MEMORY(primary_before, mock_slot_image_rw(false, feeder), IMAGE_LEN);
+    TEST_ASSERT_EQUAL_MEMORY(backup_before, mock_slot_image_rw(true, feeder), IMAGE_LEN);
+}
+
+/* Acilistaki w25qxx_reset() sonrasi yeniden yukleme. */
+static void reboot_after_spi_recovery(void)
+{
+    mock_spi_recover();
+    fault_log_init();
+}
+
+static void set_temp_index_with_valid_crc(uint8_t feeder, uint8_t index)
+{
+    for (uint32_t copy = 0U; copy < 2U; copy++)
+    {
+        uint8_t *image = mock_slot_image_rw(copy == 1U, feeder);
+        crc32_t crc;
+
+        image[TEMP_INDEX_OFFSET] = index;
+        crc = crc32_finalize(crc32_update(crc32_init(), image, IMAGE_CRC_OFFSET));
+        memcpy(&image[IMAGE_CRC_OFFSET], &crc, sizeof(crc));
+    }
+}
+
+/* Son tam goruntu okumasi zaman asimina ugrar: bozuk goruntu etkin olmaz. */
+void test_image_read_timeout_does_not_activate_corrupt_history(void)
+{
+    boot_virgin();
+    add_temp_fault(0U, 0U);
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(1U, 0U));
+    save_images(0U);
+
+    mock_spi_timeout_on_image_read();
+
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_FALSE(fault_log_add(222.0f, 2220U, 0U, 0U, 0U, 0U, 0U));
+    assert_images_unchanged(0U);
+
+    reboot_after_spi_recovery();
+    TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(0U, 0U));
+}
+
+/* Basarisiz fider gecisi tek RAM goruntusunu yarim birakir; eski fider de
+ * bu goruntuden okunmamali. */
+void test_failed_switch_does_not_leave_old_feeder_on_corrupt_ram(void)
+{
+    boot_virgin();
+    add_temp_fault(1U, 0U);
+    add_temp_fault(0U, 0U);
+    add_temp_fault(0U, 0U);
+    save_images(0U);
+
+    mock_spi_timeout_on_image_read();
+
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(1U, 0U));
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_FALSE(fault_log_add(222.0f, 2220U, 0U, 0U, 0U, 0U, 0U));
+    assert_images_unchanged(0U);
+
+    reboot_after_spi_recovery();
+    TEST_ASSERT_EQUAL_UINT8(2U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(1U, 0U));
+}
+
+/* Okuma hatasiz donup veri bozulursa (bit cevrimi) goruntu CRC ile elenir. */
+void test_image_read_with_flipped_bit_is_not_activated(void)
+{
+    boot_virgin();
+    add_temp_fault(0U, 0U);
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(1U, 0U));
+
+    mock_flip_image_read();
+
+    TEST_ASSERT_FALSE(fault_log_add(222.0f, 2220U, 0U, 0U, 0U, 0U, 0U));
+    TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(0U, 0U));
+}
+
+/* Iki slot okunamiyor: bos Flash gibi varsayilan gecmis etkinlesmez. */
+void test_unreadable_slots_are_not_treated_as_blank_flash(void)
+{
+    boot_virgin();
+    add_temp_fault(0U, 0U);
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(1U, 0U));
+    save_images(0U);
+
+    mock_spi_timeout_at_read(1U);
+
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_FALSE(fault_log_add(222.0f, 2220U, 0U, 0U, 0U, 0U, 0U));
+    assert_images_unchanged(0U);
+
+    reboot_after_spi_recovery();
+    TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(0U, 0U));
+}
+
+/* CRC'si gecerli ama yazma indeksi sinir disi olan kopyalar bozuk sayilir:
+ * gecmis bos baslar ve ekleme baska fazin kaydini ya da diziyi asmaz. */
+static void check_out_of_range_index_is_corrupt(uint8_t index)
+{
+    boot_virgin();
+    add_temp_fault(0U, 1U);
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(1U, 0U));
+    set_temp_index_with_valid_crc(0U, index);
+    fault_log_init();
+
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(0U, 1U));
+    add_temp_fault(0U, 0U);
+    TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(0U, 1U));
+}
+
+void test_valid_crc_with_index_15_is_treated_as_corrupt(void)
+{
+    check_out_of_range_index_is_corrupt(15U);
+}
+
+void test_valid_crc_with_index_255_is_treated_as_corrupt(void)
+{
+    check_out_of_range_index_is_corrupt(255U);
+}
+
+/* Bekleyen kayit varken flush sirasinda okuma zaman asimi: gecis reddedilir,
+ * kaydedilmemis RAM korunur ve SPI duzelince kalicilasir. */
+void test_flush_read_timeout_keeps_unsaved_record(void)
+{
+    boot_virgin();
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_TRUE(fault_log_add(111.0f, 1110U, 0U, 0U, 0U, 0U, 0U));
+
+    mock_spi_timeout_at_read(1U);
+
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(1U, 0U));
+    TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_NOT_EQUAL(0, fault_log_sync());
+
+    mock_spi_recover();
+    TEST_ASSERT_EQUAL_INT(0, fault_log_sync());
+    fault_log_init();
+    TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(0U, 0U));
+}
+
+/* Sync sirasinda slotlar okunamiyor: yazma girisimi yapilmaz, RAM'deki
+ * kaydedilmemis kayit ve sequence degismez. */
+void test_sync_read_timeout_makes_no_write_attempt(void)
+{
+    boot_virgin();
+    add_temp_fault(0U, 0U);
+    TEST_ASSERT_TRUE(fault_log_add(222.0f, 2220U, 0U, 0U, 0U, 0U, 0U));
+    const uint32_t primary_writes = mock_writes_primary(0U);
+    const uint32_t backup_writes  = mock_writes_backup(0U);
+
+    mock_spi_timeout_at_read(1U);
+
+    TEST_ASSERT_NOT_EQUAL(0, fault_log_sync());
+    TEST_ASSERT_EQUAL_UINT32(primary_writes, mock_writes_primary(0U));
+    TEST_ASSERT_EQUAL_UINT32(backup_writes, mock_writes_backup(0U));
+    TEST_ASSERT_EQUAL_UINT8(2U, fault_log_get_temp_count(0U, 0U));
+
+    mock_spi_recover();
+    TEST_ASSERT_EQUAL_INT(0, fault_log_sync());
+    fault_log_init();
+    TEST_ASSERT_EQUAL_UINT8(2U, fault_log_get_temp_count(0U, 0U));
+}
+
+/* A okunur, B'nin basligi okunurken zaman asimi: RAM'e dokunulmaz, onceki
+ * fider RAM'den hizmet vermeye devam eder. A dogrulamasi 10 okumadir
+ * (baslik + 8 parca + CRC). */
+void test_backup_read_timeout_keeps_previous_feeder_active(void)
+{
+    boot_virgin();
+    add_temp_fault(0U, 0U);
+    add_temp_fault(0U, 0U);
+
+    mock_spi_timeout_at_read(11U);
+
+    TEST_ASSERT_EQUAL_UINT8(0U, fault_log_get_temp_count(1U, 0U));
+    TEST_ASSERT_EQUAL_UINT8(2U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_FALSE(fault_log_add(222.0f, 2220U, 0U, 0U, 0U, 1U, 0U));
+}
+
+/* Yedek onarilirken hedef dogrulamasi zaman asimina ugrar: sync hata doner. */
+void test_repair_target_verify_timeout_fails_sync(void)
+{
+    boot_virgin();
+    add_temp_fault(0U, 0U);
+    memset(mock_slot_image_rw(true, 0U), 0xFF, IMAGE_LEN);
+
+    /* A: 10 okuma, B basligi: 1, A'dan kopya: 8 parca; 20. okuma hedef baslik. */
+    mock_spi_timeout_at_read(20U);
+
+    TEST_ASSERT_NOT_EQUAL(0, fault_log_sync());
+
+    reboot_after_spi_recovery();
+    TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_EQUAL_MEMORY(mock_slot_image_rw(false, 0U), mock_slot_image_rw(true, 0U), IMAGE_LEN);
+}
+
+/* Yalniz yedekte CRC'si gecerli sinir disi kalici indeks: ana kopya yuklenir,
+ * yedek ondan onarilir. */
+void test_single_copy_with_bad_index_is_repaired_from_good_copy(void)
+{
+    uint8_t *backup;
+    crc32_t  crc;
+
+    boot_virgin();
+    add_temp_fault(0U, 0U);
+    backup = mock_slot_image_rw(true, 0U);
+    backup[TEMP_INDEX_OFFSET + PHASE_MAX] = 255U;
+    crc = crc32_finalize(crc32_update(crc32_init(), backup, IMAGE_CRC_OFFSET));
+    memcpy(&backup[IMAGE_CRC_OFFSET], &crc, sizeof(crc));
+
+    fault_log_init();
+
+    TEST_ASSERT_EQUAL_UINT8(1U, fault_log_get_temp_count(0U, 0U));
+    TEST_ASSERT_EQUAL_MEMORY(mock_slot_image_rw(false, 0U), mock_slot_image_rw(true, 0U), IMAGE_LEN);
 }
 
 /*** end of file ***/

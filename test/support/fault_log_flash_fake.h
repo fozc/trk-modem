@@ -49,6 +49,17 @@ uint32_t mock_writes_backup(uint8_t feeder);
  * real driver's erase-before-program failure mode. */
 uint8_t *mock_slot_image_rw(bool backup, uint8_t feeder);
 
+/* Gercek spi.c gibi kalici SPI zaman asimi: tetiklenen okuma yarisindan
+ * sonra 0xFF dondurur; sonraki butun okumalar 0xFF, yazma ve silmeler hata
+ * olur ve Flash degismez. mock_spi_recover() acilistaki w25qxx_reset()
+ * karsiligidir. */
+void mock_spi_timeout_at_read(uint32_t read_number); /* 1: bir sonraki okuma */
+void mock_spi_timeout_on_image_read(void);           /* 256 B'tan uzun ilk okuma */
+void mock_spi_recover(void);
+
+/* 256 B'tan uzun bir sonraki okumada SPI hatasi olmadan bir bit cevrilir. */
+void mock_flip_image_read(void);
+
 /* Sahte shell: oturum seviyesini ayarlar ve son kaydedilen komutu calistirir. */
 void mock_set_session_level(uint8_t level);
 int mock_run_registered_command(int argc, char *argv[]);

@@ -13,6 +13,7 @@
 
 #include "fault_log.h"
 #include "shell.h"
+#include "spi.h"
 #include "w25qxx.h"
 
 #define SLOT_SIZE 4096U
@@ -29,6 +30,10 @@ static int fail_erase_primary_cnt[MAX_POWER_LINE_COUNT];
 static int fail_erase_backup_cnt[MAX_POWER_LINE_COUNT];
 static int torn_budget_primary[MAX_POWER_LINE_COUNT];
 static int torn_budget_backup[MAX_POWER_LINE_COUNT];
+static bool     is_spi_timeout;
+static bool     is_image_read_armed;
+static uint32_t reads_until_timeout;
+static bool     is_flip_armed;
 
 void mock_reset(void)
 {
@@ -44,6 +49,57 @@ void mock_reset(void)
     memset(fail_erase_backup_cnt, 0, sizeof(fail_erase_backup_cnt));
     memset(torn_budget_primary, 0xFF, sizeof(torn_budget_primary));
     memset(torn_budget_backup, 0xFF, sizeof(torn_budget_backup));
+    mock_spi_recover();
+}
+
+void mock_spi_timeout_at_read(uint32_t read_number)
+{
+    reads_until_timeout = read_number;
+}
+
+void mock_spi_timeout_on_image_read(void)
+{
+    is_image_read_armed = true;
+}
+
+void mock_spi_recover(void)
+{
+    is_spi_timeout      = false;
+    is_image_read_armed = false;
+    reads_until_timeout = 0U;
+    is_flip_armed       = false;
+}
+
+void mock_flip_image_read(void)
+{
+    is_flip_armed = true;
+}
+
+spi_transfer_status_t spi_get_transfer_status(void)
+{
+    return is_spi_timeout ? SPI_TRANSFER_TIMEOUT : SPI_TRANSFER_OK;
+}
+
+/* Okuma bu cagrida zaman asimina ugruyor mu? Ugrarsa durum kalici olur. */
+static bool read_times_out(uint32_t len)
+{
+    bool is_hit = false;
+
+    if (reads_until_timeout > 0U)
+    {
+        reads_until_timeout--;
+        is_hit = (reads_until_timeout == 0U);
+    }
+    if (is_image_read_armed && (len > 256U))
+    {
+        is_image_read_armed = false;
+        is_hit = true;
+    }
+    if (is_hit)
+    {
+        is_spi_timeout = true;
+    }
+    return is_hit;
 }
 
 void mock_fail_primary(uint8_t feeder, int n)
@@ -150,7 +206,24 @@ void w25qxx_read_buff(uint32_t addr, void *buff, uint32_t len)
         memset(buff, 0xFF, len);
         return;
     }
+    if (is_spi_timeout)
+    {
+        memset(buff, 0xFF, len);
+        return;
+    }
+    if (read_times_out(len))
+    {
+        /* Zaman asimi okumanin ortasinda: kalan baytlar SPI_DUMMY_DATA (0xFF). */
+        memcpy(buff, &image[off], len / 2U);
+        memset((uint8_t *)buff + (len / 2U), 0xFF, len - (len / 2U));
+        return;
+    }
     memcpy(buff, &image[off], len);
+    if (is_flip_armed && (len > 256U))
+    {
+        is_flip_armed = false;
+        ((uint8_t *)buff)[len / 2U] ^= 0x01U;
+    }
 }
 
 /* Apply the write-failure knobs to a mutating raw op on the given slot.
@@ -221,7 +294,8 @@ int w25qxx_write_buff(uint32_t addr, const void *buff, uint32_t buff_len)
         writes_backup_cnt[feeder]++;
     }
 
-    if (raw_write_knob_fails(feeder, is_primary))
+    /* Basarisiz girisim de sayilir; kalici SPI hatasinda Flash degismez. */
+    if (is_spi_timeout || raw_write_knob_fails(feeder, is_primary))
     {
         return W25QXX_RES_WRITE_FAIL;
     }
@@ -239,6 +313,10 @@ int w25qxx_write_buff(uint32_t addr, const void *buff, uint32_t buff_len)
  * non-destructive erase-failure knob. */
 int w25qxx_erase_sector(uint32_t addr)
 {
+    if (is_spi_timeout)
+    {
+        return W25QXX_RES_WRITE_FAIL;
+    }
     uint32_t feeder = 0U;
     uint32_t off = 0U;
     uint8_t *image = mock_resolve(addr, &feeder, &off);
@@ -282,6 +360,10 @@ int w25qxx_erase_sector(uint32_t addr)
  * itself after firing. */
 int w25qxx_page_write(uint32_t addr, const void *buff, uint32_t len)
 {
+    if (is_spi_timeout)
+    {
+        return W25QXX_RES_WRITE_FAIL;
+    }
     uint32_t feeder = 0U;
     uint32_t off = 0U;
     uint8_t *image = mock_resolve(addr, &feeder, &off);
