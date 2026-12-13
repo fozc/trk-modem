@@ -23,6 +23,9 @@ static uint32_t program_calls;
 static uint32_t erase_calls;
 static uint32_t sync_calls;
 static uint32_t failed_program_call;
+static uint32_t failed_erase_call;  /* 0 degilse yalniz bu sira numarali silme basarisiz olur. */
+static uint32_t last_good_erase_call;  /* 0 degilse bundan sonraki butun silmeler basarisiz olur
+                                         (kalici hata veya enerji kesintisi). */
 static uint32_t silent_program_call;
 static size_t torn_program_bytes;
 static iec104_evtlog_state_t persisted_replay_state;
@@ -89,7 +92,8 @@ static int erase_flash(uint32_t address, int call_count)
     (void)call_count;
     TEST_ASSERT_EQUAL_UINT32(0U, address % LOG_SECTOR_SIZE);
     erase_calls++;
-    if (erase_fails)
+    if (erase_fails || (failed_erase_call == erase_calls) ||
+        ((0U != last_good_erase_call) && (erase_calls > last_good_erase_call)))
     {
         return W25QXX_RES_ERROR;
     }
@@ -138,6 +142,8 @@ static void reset_fixture(void)
     erase_calls = 0U;
     sync_calls = 0U;
     failed_program_call = 0U;
+    failed_erase_call = 0U;
+    last_good_erase_call = 0U;
     silent_program_call = 0U;
     torn_program_bytes = 0U;
     (void)memset(&persisted_replay_state, 0, sizeof(persisted_replay_state));

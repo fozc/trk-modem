@@ -694,4 +694,429 @@ void test_verification_failure_then_retry_with_pending_records_never_loses_a_rec
     TEST_ASSERT_EQUAL_UINT32(1U, stored.payload.fault.fault_duration_ms);
 }
 
+/* Silme basarisizsa kayitlar Flash'ta kalir; replay araligi silinmemeli ve
+ * sonraki basarili okuma ayni kaydi vermelidir. */
+void test_clear_keeps_range_when_erase_fails(void)
+{
+    fault_log_t record = {.fault_duration_ms = 10U};
+    iec104_event_record_t stored;
+    uint16_t seq = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+    record.fault_duration_ms = 20U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+
+    erase_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_clear());
+    erase_fails = false;
+
+    TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT32(20U, stored.payload.fault.fault_duration_ms);
+}
+
+/* 150 kayit ilk iki sektore yayilir (sektor basina 141 kayit). */
+#define TWO_SECTOR_RECORD_COUNT    150U
+
+/* Kismi silme: iki dolu sektorden biri silinemez. Aralik korunur, gunluk yeniden
+ * taranir, yeni kayit eklenebilir ve yeniden baslatmadan sonra silinmeyen
+ * sektordeki kayitlar ile yeni kayit gonderilir; silinenler atlanir. */
+static void check_clear_with_one_sector_left(uint32_t failed_sector_call, uint32_t expected_replayed)
+{
+    fault_log_t record = {.fault_duration_ms = 1U};
+    iec104_event_record_t stored;
+    uint16_t seq = 0U;
+    uint16_t new_seq = 0U;
+    uint32_t replayed = 0U;
+    for (uint32_t i = 0U; i < TWO_SECTOR_RECORD_COUNT; i++)
+    {
+        TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+    }
+
+    failed_erase_call = erase_calls + failed_sector_call;
+    TEST_ASSERT_FALSE(iec104_event_log_clear());
+    failed_erase_call = 0U;
+
+    record.fault_duration_ms = 3U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &new_seq));
+    reboot_fixture();
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(new_seq, seq);
+    TEST_ASSERT_EQUAL_UINT32(3U, stored.payload.fault.fault_duration_ms);
+    do
+    {
+        replayed++;
+        iec104_event_log_mark_sent(seq);
+    } while (iec104_event_log_read_newest_unsent(&stored, &seq) && (replayed < 1000U));
+    TEST_ASSERT_EQUAL_UINT32(expected_replayed, replayed);
+}
+
+/* Silme en eski sektorden baslar: 150 kayitta sira 2..7 (bos), 0, 1'dir. */
+void test_clear_stops_when_oldest_record_sector_fails_and_keeps_all_records(void)
+{
+    /* 0. sektor silinemez, silme durur: 150 kayit ve yeni kayit. */
+    check_clear_with_one_sector_left(7U, 151U);
+}
+
+void test_clear_with_newest_sector_left_keeps_its_records_and_new_record(void)
+{
+    /* 0. sektor silinir, 1. sektor silinemez: 9 kayit ve yeni kayit. */
+    check_clear_with_one_sector_left(8U, 10U);
+}
+
+/* F08: Flash silinir ama bos aralik NVRAM'e yazilamaz. Yeniden baslatmada kalici
+ * aralik artik olmayan seq'leri gosterir; replay calismadan eklenen yeni kayit
+ * (seq bastan baslar) yine de gonderilmelidir. */
+void test_new_record_after_clear_with_failed_sync_is_replayed(void)
+{
+    const fault_log_t record = {.fault_duration_ms = 7U};
+    iec104_event_record_t stored;
+    uint16_t first_seq = 0U;
+    uint16_t new_seq = 0U;
+    uint16_t seq = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &first_seq));
+    iec104_event_log_mark_sent(first_seq);
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+
+    sync_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_clear());
+    sync_fails = false;
+    reboot_fixture();
+
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &new_seq));
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(new_seq, seq);
+}
+
+/* Bos aralik NVRAM'e yazilamazsa temizleme basarili bildirilmemelidir. */
+void test_clear_reports_failure_when_range_sync_fails(void)
+{
+    const fault_log_t record = {0};
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+
+    sync_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_clear());
+    sync_fails = false;
+}
+
+/* Basarili temizleme kayitlari ve araligi siler. */
+void test_clear_erases_records_and_range(void)
+{
+    const fault_log_t record = {0};
+    iec104_event_record_t stored;
+    uint16_t seq = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+
+    TEST_ASSERT_TRUE(iec104_event_log_clear());
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_FALSE(iec104_event_log_read_newest_unsent(&stored, &seq));
+}
+
+/* Acilis kontrolu seq sarmasini dogru yorumlar: 65535'ten 0'a gecen aralik
+ * gunlukle uyumluysa korunur, ileri kalan ust siniri son yazilmis seq'e cekilir. */
+void test_startup_range_check_handles_seq_wrap(void)
+{
+    const fault_log_t record = {0};
+    for (uint32_t i = 0U; i < 3U; i++)
+    {
+        TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+    }
+
+    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65530U, .unsent_high = 2U, .has_unsent = 1U};
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(65530U, replay_state.unsent_low);
+    TEST_ASSERT_EQUAL_UINT16(2U, replay_state.unsent_high);
+
+    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65530U, .unsent_high = 5U, .has_unsent = 1U};
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(65530U, replay_state.unsent_low);
+    TEST_ASSERT_EQUAL_UINT16(2U, replay_state.unsent_high);
+
+    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 4U, .unsent_high = 5U, .has_unsent = 1U};
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT8(0U, replay_state.has_unsent);
+}
+
+/* Seq uzayi 0..65534'tur (0xFFFF bos slot). 65535 kayitta seq bir tur doner. */
+#define SEQ_SPACE_RECORD_COUNT    65535U
+
+static void add_records(uint32_t count)
+{
+    const fault_log_t record = {0};
+    for (uint32_t i = 0U; i < count; i++)
+    {
+        TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+    }
+}
+
+/* F09: SCADA uzun sure onaylamaz ve 32770 kayit birikir. Gonderilmemis aralik
+ * fiziksel halkadan buyuk olmamali; yeniden baslatmadan once ve sonra ayni sayida
+ * kayit beklemeli ve en yeni kayit gonderilebilmelidir. */
+void test_unsent_range_is_bounded_by_ring_capacity(void)
+{
+    iec104_event_record_t stored;
+    uint16_t last_seq = 0U;
+    uint16_t seq = 0U;
+    const fault_log_t record = {0};
+    add_records(32769U);
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &last_seq));
+
+    const uint16_t count_before = iec104_event_log_get_unsent_count();
+    TEST_ASSERT_TRUE(count_before > 0U);
+    const uint32_t per_sector = LOG_SECTOR_SIZE / (LOG_ENTRY_OVERHEAD + sizeof(iec104_event_record_t));
+    TEST_ASSERT_TRUE(count_before <= (IEC104_EVTLOG_SECTOR_COUNT * per_sector));
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(count_before, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(last_seq, seq);
+}
+
+/* F10: F08 senaryosu, eski aralik seq 32768'de. Bos gunlukte seq 0 ile eklenen
+ * yeni kayit gonderilmelidir (bos gunluk ile sarmis gunluk ayirt edilmeli). */
+void test_new_record_after_failed_clear_with_far_old_range_is_replayed(void)
+{
+    const fault_log_t record = {0};
+    iec104_event_record_t stored;
+    uint16_t new_seq = 0U;
+    uint16_t seq = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+
+    sync_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_clear());
+    sync_fails = false;
+    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 32768U, .unsent_high = 32768U, .has_unsent = 1U};
+    reboot_fixture();
+
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, &new_seq));
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(1U, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(new_seq, seq);
+}
+
+/* F11: 65534 -> 0 araligi iki kayittir (65535 gecerli seq degildir). */
+void test_unsent_count_across_seq_wrap_skips_0xffff(void)
+{
+    add_records(3U);
+    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65534U, .unsent_high = 0U, .has_unsent = 1U};
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(2U, iec104_event_log_get_unsent_count());
+}
+
+/* F11: gunluk seq 65534'te iken ileri kalan ust sinir 65534'e cekilir, 65535'e degil. */
+void test_startup_clamp_at_last_seq_before_wrap(void)
+{
+    add_records(SEQ_SPACE_RECORD_COUNT);
+    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65530U, .unsent_high = 3U, .has_unsent = 1U};
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT8(1U, replay_state.has_unsent);
+    TEST_ASSERT_EQUAL_UINT16(65530U, replay_state.unsent_low);
+    TEST_ASSERT_EQUAL_UINT16(65534U, replay_state.unsent_high);
+    TEST_ASSERT_EQUAL_UINT16(5U, iec104_event_log_get_unsent_count());
+}
+
+/* F10: bos gunlukte "sonraki seq" 0'dir ve sarmis gunlukle ayni gorunur. Aralik
+ * 65534 civarindaysa yalniz seq karsilastirmasi onu gecerli sanir; gunluk bos
+ * oldugu icin aralik bosaltilmalidir. */
+void test_startup_clears_range_near_last_seq_when_log_is_empty(void)
+{
+    const fault_log_t record = {0};
+    TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+    sync_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_clear());
+    sync_fails = false;
+
+    persisted_replay_state = (iec104_evtlog_state_t){.unsent_low = 65533U, .unsent_high = 65534U, .has_unsent = 1U};
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT8(0U, replay_state.has_unsent);
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+}
+
+/* Okuma hatasi bos gunluk sayilmaz: acilista Flash okunamazsa aralik
+ * degistirilmez (log_init basarisiz olur, kontrol calismaz). */
+void test_startup_keeps_range_when_log_cannot_be_read(void)
+{
+    add_records(2U);
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+    read_fails = true;
+    replay_state = persisted_replay_state;
+    (void)iec104_event_log_init();
+    read_fails = false;
+    TEST_ASSERT_EQUAL_MEMORY(&persisted_replay_state, &replay_state, sizeof(replay_state));
+}
+
+/* Halka sinirlari: sektor basina 141 kayit, 8 sektor. 987 = yedi sektor
+ * (garanti edilen en az saklama), 1128 = butun slotlar. */
+#define RING_SECTOR_RECORDS     141U
+#define RING_GUARANTEED_RECORDS 987U
+#define RING_SLOT_RECORDS       1128U
+
+/* fault_duration_ms = first_value, first_value + 1, ... ile kayit ekler. */
+static void add_numbered_records(uint32_t first_value, uint32_t count)
+{
+    fault_log_t record = {0};
+    for (uint32_t i = 0U; i < count; i++)
+    {
+        record.fault_duration_ms = first_value + i;
+        TEST_ASSERT_TRUE(iec104_event_log_add(&record, NULL));
+    }
+}
+
+/* En yeniden eskiye en fazla limit kayit gonderir; her kaydin degeri bir
+ * oncekinden bir eksik olmalidir (kayit atlanmaz). Gonderilen sayiyi dondurur. */
+static uint32_t replay_records(uint32_t newest_value, uint32_t limit)
+{
+    iec104_event_record_t stored;
+    uint16_t seq = 0U;
+    uint32_t replayed = 0U;
+    while ((replayed < limit) && iec104_event_log_read_newest_unsent(&stored, &seq))
+    {
+        TEST_ASSERT_EQUAL_UINT32(newest_value - replayed, stored.payload.fault.fault_duration_ms);
+        iec104_event_log_mark_sent(seq);
+        replayed++;
+    }
+    return replayed;
+}
+
+static void check_count_and_full_replay(uint32_t count)
+{
+    add_numbered_records(0U, count);
+    TEST_ASSERT_EQUAL_UINT16(count, iec104_event_log_get_unsent_count());
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(count, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_EQUAL_UINT32(count, replay_records(count - 1U, 2U * RING_SLOT_RECORDS));
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+}
+
+/* F12: halka sinirlarinda bekleyen kayit sayisi dogru ve replay eksiksiz. */
+void test_count_and_replay_with_987_records(void)
+{
+    check_count_and_full_replay(RING_GUARANTEED_RECORDS);
+}
+
+void test_count_and_replay_with_988_records(void)
+{
+    check_count_and_full_replay(RING_GUARANTEED_RECORDS + 1U);
+}
+
+void test_count_and_replay_with_1127_records(void)
+{
+    check_count_and_full_replay(RING_SLOT_RECORDS - 1U);
+}
+
+void test_count_and_replay_with_1128_records(void)
+{
+    check_count_and_full_replay(RING_SLOT_RECORDS);
+}
+
+/* F12: dolu halkada en yeni 987 kayit gonderilip yeniden baslatilinca kalan 141
+ * kaydin hepsi gelmelidir (tarama, gonderilmis kayitlari gecerken durmamali). */
+static void check_partial_replay_after_reboot(uint32_t first_value)
+{
+    add_numbered_records(first_value, RING_SLOT_RECORDS);
+    const uint32_t newest = first_value + RING_SLOT_RECORDS - 1U;
+    TEST_ASSERT_EQUAL_UINT32(RING_GUARANTEED_RECORDS, replay_records(newest, RING_GUARANTEED_RECORDS));
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(RING_SECTOR_RECORDS, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_EQUAL_UINT32(RING_SECTOR_RECORDS,
+                             replay_records(newest - RING_GUARANTEED_RECORDS, 2U * RING_SLOT_RECORDS));
+}
+
+void test_remaining_141_records_replay_after_reboot(void)
+{
+    check_partial_replay_after_reboot(0U);
+}
+
+/* F13: dolu halkada yeni kayit icin sektor silme basarisiz olur. Yeni kayit
+ * eklenmeden yeniden baslatilinca mevcut 1128 kaydin hepsi gonderilmelidir. */
+static void check_full_ring_erase_failure_replays_all(uint32_t first_value)
+{
+    fault_log_t record = {.fault_duration_ms = 99999U};
+    add_numbered_records(first_value, RING_SLOT_RECORDS);
+    erase_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_add(&record, NULL));
+    erase_fails = false;
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT16(RING_SLOT_RECORDS, iec104_event_log_get_unsent_count());
+    TEST_ASSERT_EQUAL_UINT32(RING_SLOT_RECORDS,
+                             replay_records(first_value + RING_SLOT_RECORDS - 1U, 2U * RING_SLOT_RECORDS));
+}
+
+void test_full_ring_erase_failure_replays_all_1128_records(void)
+{
+    check_full_ring_erase_failure_replays_all(0U);
+}
+
+/* Ayni iki senaryo seq sarmasi uzerinde: 460 tam sektorluk (64860) kayit yazilip
+ * gonderilmis sayilir; sonraki 1128 kayit 65534 -> 0 gecisini kapsar ve halka yine
+ * sektor sinirinda doludur. */
+#define RECORDS_BEFORE_WRAP    (460U * RING_SECTOR_RECORDS)
+
+static void move_seq_near_wrap(void)
+{
+    add_records(RECORDS_BEFORE_WRAP);
+    iec104_evtlog_state_t empty = {0};
+    replay_state = empty;
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+}
+
+void test_remaining_141_records_replay_after_reboot_across_seq_wrap(void)
+{
+    move_seq_near_wrap();
+    check_partial_replay_after_reboot(0U);
+}
+
+void test_full_ring_erase_failure_replays_all_records_across_seq_wrap(void)
+{
+    move_seq_near_wrap();
+    check_full_ring_erase_failure_replays_all(0U);
+}
+
+/* F14: halka sarmis (1410 kayit, en eski sektor 2). Temizleme yalniz ilk
+ * erased_count silmeyi yapabilir; sonrakiler kalici hata ya da enerji kesintisi
+ * nedeniyle olmaz. Yeniden baslatmadan sonra Flash'ta kalan butun kayitlar,
+ * araya bosluk girmeden gonderilmelidir. */
+#define WRAPPED_RECORD_COUNT    (10U * RING_SECTOR_RECORDS)
+
+static void check_wrapped_clear_interrupted(uint32_t erased_count)
+{
+    const uint32_t remaining = (IEC104_EVTLOG_SECTOR_COUNT - erased_count) * RING_SECTOR_RECORDS;
+    add_numbered_records(0U, WRAPPED_RECORD_COUNT);
+    last_good_erase_call = erase_calls + erased_count;
+    TEST_ASSERT_FALSE(iec104_event_log_clear());
+    last_good_erase_call = 0U;
+    reboot_fixture();
+    TEST_ASSERT_EQUAL_UINT32(remaining, replay_records(WRAPPED_RECORD_COUNT - 1U, 2U * RING_SLOT_RECORDS));
+    TEST_ASSERT_EQUAL_UINT16(0U, iec104_event_log_get_unsent_count());
+}
+
+void test_wrapped_clear_with_one_erase_replays_remaining_987_records(void)
+{
+    check_wrapped_clear_interrupted(1U);
+}
+
+void test_wrapped_clear_cut_after_four_erases_replays_remaining_564_records(void)
+{
+    check_wrapped_clear_interrupted(4U);
+}
+
+/* Konum Flash'tan kurulamazsa hangi sektorun en eski oldugu bilinmez: temizleme
+ * hicbir sektoru silmeden basarisiz olur. */
+void test_clear_does_not_erase_when_head_cannot_be_resolved(void)
+{
+    const fault_log_t record = {0};
+    add_records(2U);
+    /* Geri okuma hatasi yazimi belirsiz birakir; konum yeniden taranmalidir. */
+    read_fails = true;
+    TEST_ASSERT_FALSE(iec104_event_log_add(&record, NULL));
+    const uint32_t calls_before = erase_calls;
+    TEST_ASSERT_FALSE(iec104_event_log_clear());
+    read_fails = false;
+    TEST_ASSERT_EQUAL_UINT32(calls_before, erase_calls);
+}
+
 /*** end of file ***/

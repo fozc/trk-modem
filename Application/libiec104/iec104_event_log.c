@@ -44,7 +44,16 @@
  * bu modulun ici icin - bkz. basliktaki NOT). */
 #define IEC104_EVTLOG_ENTRY_SIZE   (LOG_ENTRY_OVERHEAD + sizeof(iec104_event_record_t))
 #define IEC104_EVTLOG_PER_SECTOR   (LOG_SECTOR_SIZE / IEC104_EVTLOG_ENTRY_SIZE)
+/* Uc ayri kavram:
+ * - SLOT_COUNT: halkada ayni anda bulunabilecek en fazla kayit (butun slotlar).
+ *   Gonderilmemis aralik yazilmis kayitlar icin bundan genis olamaz; daha
+ *   eski seq'lerin uzerine yazilmistir. Replay taramasi da bu kadar iner.
+ * - MAX_ENTRIES: garanti edilen en az saklama. Yeni sektore gecerken en eski
+ *   sektor silinir; ondan sonra kalan kayit sayisidir. Yalniz bilgi icindir.
+ * - Ayrilmis seq: add_durable_record() araligi yazimdan once bir seq genisletir.
+ *   Yazim basarisiz olursa bu seq Flash'ta yoktur ama aralikta kalabilir. */
 #define IEC104_EVTLOG_MAX_ENTRIES  ((IEC104_EVTLOG_SECTOR_COUNT - 1U) * IEC104_EVTLOG_PER_SECTOR)
+#define IEC104_EVTLOG_SLOT_COUNT   (IEC104_EVTLOG_SECTOR_COUNT * IEC104_EVTLOG_PER_SECTOR)
 
 /* ---------------------------------------------------------- derleme kontrolleri */
 _Static_assert(sizeof(iec104_event_record_t) == 25U,
@@ -53,6 +62,8 @@ _Static_assert(IEC104_EVTLOG_SECTOR_COUNT >= LOG_MIN_SECTOR_COUNT,
                "evtlog icin en az LOG_MIN_SECTOR_COUNT sektor gerekir");
 _Static_assert(IEC104_EVTLOG_SECTOR_SIZE == LOG_SECTOR_SIZE,
                "evtlog sektor boyutu spi_flash_log ile uyusmuyor");
+_Static_assert((IEC104_EVTLOG_SLOT_COUNT + 1U) <= 32767U,
+               "seq_diff gonderilmemis araligin 32767 seq'i asmamasini varsayar");
 
 /* Seq 16-bit ve 0xFFFF "hic yazilmamis slot" icin ayrilmis. */
 #define EVTLOG_SEQ_INVALID   0xFFFFU
@@ -73,15 +84,30 @@ static uint32_t       s_write_gen;
 
 /* ---------------------------------------------------------- seq yardimcilari */
 
-/* Moduler karsilastirma: a, b'den yeni ise > 0 (halka kapasitesi < 32768). */
+/* spi_flash_log seq'i 0..65534 araliginda sarar; 0xFFFF bos slot icin
+ * ayrilmistir. Butun seq hesaplari bu uzayda yapilir. */
+#define EVTLOG_SEQ_SPACE    (LOG_SEQ_MODULUS - 1U)
+
+/* from'dan to'ya ileri dogru kac adim oldugu (0..65534). */
+static uint16_t seq_distance(uint16_t from, uint16_t to)
+{
+    return (uint16_t)((((uint32_t)to + EVTLOG_SEQ_SPACE) - (uint32_t)from) % EVTLOG_SEQ_SPACE);
+}
+
+/* Moduler karsilastirma: a, b'den yeni ise > 0. Gonderilmemis aralik halka
+ * kapasitesiyle sinirli oldugu icin (unsent_extend) fark 32767'yi asmaz. */
 static int16_t seq_diff(uint16_t a, uint16_t b)
 {
-    return (int16_t)((uint16_t)(a - b));
+    const uint16_t forward = seq_distance(b, a);
+
+    /* Guvenli: forward en fazla 65534; ikinci dalda sonuc -32767..-1. */
+    return (forward <= (uint16_t)INT16_MAX) ? (int16_t)forward
+                                            : (int16_t)((int32_t)forward - (int32_t)EVTLOG_SEQ_SPACE);
 }
 
 static uint16_t seq_prev(uint16_t seq)
 {
-    return (uint16_t)((0U == seq) ? (LOG_SEQ_MODULUS - 2U) : (seq - 1U));
+    return (uint16_t)((0U == seq) ? (EVTLOG_SEQ_SPACE - 1U) : (seq - 1U));
 }
 
 /* ---------------------------------------------------------- kayit CRC'si */
@@ -112,6 +138,18 @@ static void unsent_extend(uint16_t seq)
     s_state->unsent_high = seq;
 }
 
+/* Araligi en yeni seq'ten geriye en fazla max_count seq ile sinirlar; daha
+ * eskileri araliktan duser. */
+static void unsent_limit(uint16_t newest, uint16_t max_count)
+{
+    const uint16_t max_distance = (uint16_t)(max_count - 1U);
+
+    if (seq_distance(s_state->unsent_low, newest) > max_distance)
+    {
+        s_state->unsent_low = (uint16_t)((((uint32_t)newest + EVTLOG_SEQ_SPACE) - max_distance) % EVTLOG_SEQ_SPACE);
+    }
+}
+
 /* ---------------------------------------------------------- public API */
 
 bool iec104_event_log_init(void)
@@ -137,6 +175,58 @@ bool iec104_event_log_init(void)
     s_write_gen   = 0U;
     s_cursor_gen  = 0U;
     (void)memset(&s_cursor, 0, sizeof(s_cursor));
+
+    /* Kalici aralik Flash'taki gunlukten ayri saklanir ve onunla celisebilir:
+     * temizleme Flash'i silip bos araligi kaydedemezse ya da yalniz bazi
+     * sektorleri silebilirse. Aralik son yazilmis kayitla karsilastirilir.
+     * "Sonraki seq" tek basina yetmez: 0 hem bos hem sarmis gunlukte gorulur.
+     * - Okuma hatasi: aralik oldugu gibi kalir (bos gunluk sayilmaz).
+     * - Gunluk bos: aralik var olmayan kayitlari gosterir, bosaltilir.
+     * - Ust sinir son kaydin ilerisinde (yazimdan once ayrilip yazilamamis
+     *   kayit dahil): son kayda cekilir. Alt sinir da ilerideyse bosaltilir. */
+    if (0U != s_state->has_unsent)
+    {
+        iec104_event_record_t newest;
+        bool                  is_found = false;
+        uint16_t              next_seq = 0U;
+
+        if ((LOG_OK == log_read_newest(&s_log, &newest, sizeof(newest), &is_found)) &&
+            (LOG_OK == log_get_next_seq(&s_log, &next_seq)))
+        {
+            const uint16_t low      = s_state->unsent_low;
+            const uint16_t high     = s_state->unsent_high;
+            const uint16_t last_seq = seq_prev(next_seq);
+
+            if (!is_found)
+            {
+                unsent_clear();
+            }
+            else
+            {
+                /* Aralik en fazla SLOT_COUNT + 1 seq genisliginde yazilir; bu yuzden
+                 * son kaydin daha gerisinde kalan ust sinir onun ilerisi demektir. */
+                if (seq_distance(high, last_seq) > (uint16_t)IEC104_EVTLOG_SLOT_COUNT)
+                {
+                    s_state->unsent_high = last_seq;
+                }
+
+                if (seq_diff(low, s_state->unsent_high) > 0)
+                {
+                    unsent_clear();
+                }
+                else
+                {
+                    unsent_limit(s_state->unsent_high, (uint16_t)IEC104_EVTLOG_SLOT_COUNT);
+                }
+            }
+
+            if ((low != s_state->unsent_low) || (high != s_state->unsent_high) || (0U == s_state->has_unsent))
+            {
+                CSLOG_ERR("evtlog: aralik %u..%u gunlukle uyumsuzdu (son seq %u), duzeltildi\r\n",
+                          (unsigned)low, (unsigned)high, (unsigned)last_seq);
+            }
+        }
+    }
 
     CSLOG("evtlog: hazir (kapasite=%u, unsent=%u)\r\n",
           (unsigned)IEC104_EVTLOG_MAX_ENTRIES,
@@ -165,6 +255,9 @@ static bool add_durable_record(iec104_event_record_t *record, uint16_t *seq_out)
     }
     const iec104_evtlog_state_t previous = *s_state;
     unsent_extend(seq);
+    /* Yazim basarisiz olursa halkadaki butun kayitlar durur: ayrilmis seq ile
+     * birlikte SLOT_COUNT + 1 seq kalir. */
+    unsent_limit(seq, (uint16_t)(IEC104_EVTLOG_SLOT_COUNT + 1U));
     if (iec104_event_log_sync() != 0)
     {
         *s_state = previous;
@@ -180,6 +273,8 @@ static bool add_durable_record(iec104_event_record_t *record, uint16_t *seq_out)
         *s_state = previous;
         return false;
     }
+    /* Yazim tamam: halkada en fazla SLOT_COUNT kayit olabilir. */
+    unsent_limit(seq, (uint16_t)IEC104_EVTLOG_SLOT_COUNT);
     if (NULL != seq_out)
     {
         *seq_out = seq;
@@ -218,16 +313,9 @@ uint16_t iec104_event_log_get_unsent_count(void)
         return 0U;
     }
 
-    uint16_t count = (uint16_t)((uint16_t)(s_state->unsent_high - s_state->unsent_low) + 1U);
-
-    /* Bozuk NVRAM araligi 65535 uretebilir; replay dongusunun bosuna
-     * donmesini engellemek icin fiziksel kapasiteyle sinirla. */
-    if (count > IEC104_EVTLOG_MAX_ENTRIES)
-    {
-        count = (uint16_t)IEC104_EVTLOG_MAX_ENTRIES;
-    }
-
-    return count;
+    /* Aralik genisligi acilista ve her kayitta SLOT_COUNT ile sinirlanir.
+     * Halka sardiktan sonra en eski sektorun silinmis seq'lerini de sayar. */
+    return (uint16_t)(seq_distance(s_state->unsent_low, s_state->unsent_high) + 1U);
 }
 
 
@@ -294,7 +382,7 @@ bool iec104_event_log_read_newest_unsent(iec104_event_record_t *out, uint16_t *s
      * yerine fiziksel kapasite kadar taranip aralik temizlenir. */
     uint16_t scanned = 0U;
 
-    while (scanned < (uint16_t)IEC104_EVTLOG_MAX_ENTRIES)
+    while (scanned < (uint16_t)IEC104_EVTLOG_SLOT_COUNT)
     {
         scanned++;
 
@@ -382,25 +470,67 @@ int iec104_event_log_sync(void)
     return app_nvram_sync(false);
 }
 
-void iec104_event_log_clear(void)
+bool iec104_event_log_clear(void)
 {
     if (!s_initialized)
     {
-        return;
+        return false;
     }
 
-    for (uint32_t sector = 0U; sector < IEC104_EVTLOG_SECTOR_COUNT; sector++)
+    /* Silme en eski sektorden en yeniye ilerler ve ilk hatada durur. Yarida
+     * kalirsa (hata veya enerji kesintisi) kalan kayitlar halkanin en yeni
+     * bitisik sektorlerindedir; geriye tarama ilk bos sektorde durdugu icin
+     * araya bosluk girmesi kalan kayitlari gorunmez yapardi. Onceki yazim
+     * belirsiz kaldiysa konum once Flash'tan yeniden kurulur; kurulamazsa en
+     * eski sektor bilinmez ve hicbir sey silinmez. */
+    uint16_t next_seq       = 0U;
+    uint32_t erased_count   = 0U;
+    const bool is_head_known = (LOG_OK == log_get_next_seq(&s_log, &next_seq));
+
+    if (is_head_known)
     {
-        (void)flash_storage_get_log_ops()->erase_sector(IEC104_EVTLOG_ADDR + (sector * LOG_SECTOR_SIZE));
+        const uint32_t oldest_sector = (log_get_write_sector_index(&s_log) + 1U) % IEC104_EVTLOG_SECTOR_COUNT;
+
+        while (erased_count < IEC104_EVTLOG_SECTOR_COUNT)
+        {
+            const uint32_t sector = (oldest_sector + erased_count) % IEC104_EVTLOG_SECTOR_COUNT;
+
+            if (0 != flash_storage_get_log_ops()->erase_sector(IEC104_EVTLOG_ADDR + (sector * LOG_SECTOR_SIZE)))
+            {
+                break;
+            }
+
+            erased_count++;
+        }
     }
 
-    unsent_clear();
-    (void)app_nvram_sync(false);
+    /* Silinmeyen sektorde kayitlar kalir: aralik yalniz butun silme
+     * basariliysa bosaltilir. Aksi halde kalan kayitlar gonderilmeye devam eder,
+     * silinenler tarama sirasinda atlanir. */
+    const bool is_erased = (IEC104_EVTLOG_SECTOR_COUNT == erased_count);
+    bool       is_synced = true;
 
+    if (is_erased)
+    {
+        unsent_clear();
+        is_synced = (0 == iec104_event_log_sync());
+    }
+
+    /* Kismi silmeden sonra yazma konumu Flash'tan yeniden kurulur. */
     s_initialized = false;
-    (void)iec104_event_log_init();
+    const bool is_ready = iec104_event_log_init();
+
+    if (!is_erased || !is_synced || !is_ready)
+    {
+        CSLOG_ERR("evtlog: temizlenemedi (silinen sektor %u/%u, aralik %s, tarama %s)\r\n",
+                  (unsigned int)erased_count, (unsigned int)IEC104_EVTLOG_SECTOR_COUNT,
+                  is_synced ? "tamam" : "yazilamadi", is_ready ? "tamam" : "basarisiz");
+        return false;
+    }
 
     CSLOG("evtlog: temizlendi\r\n");
+
+    return true;
 }
 
 /* ---------------------------------------------------------- shell */
@@ -778,7 +908,7 @@ static int shell_iec104evtlog(int argc, char *argv[])
             SHELL_LOG("Permission denied.\r\n");
             return 0;
         }
-        iec104_event_log_clear();
+        SHELL_LOG("%s\r\n", iec104_event_log_clear() ? "Temizlendi." : "Temizlenemedi; ayrinti icin loga bakin.");
     }
     else
     {

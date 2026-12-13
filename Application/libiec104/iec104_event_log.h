@@ -103,7 +103,12 @@ bool iec104_event_log_add_alarm_ack(const iec104_alarm_ack_record_t *entry, uint
 bool iec104_event_log_add_din(const iec104_din_record_t *entry, uint16_t *seq_out);
 
 /**
- * Gonderilmemis kayit sayisi.
+ * @brief Gonderilmemis seq araliginin genisligini dondurur.
+ *
+ * Sifir olmamasi, gonderilecek kayit olabilecegi anlamina gelir. Kesin kayit
+ * sayisi degildir: halka sardiktan sonra ya da bir sektor silinip yazilamadiginda
+ * Flash'tan silinmis seq'leri de sayar. Replay bu seq'lere geldiginde gunlugun
+ * sonunu gorur ve araligi kapatir. Ust sinir halkanin slot sayisidir.
  */
 uint16_t iec104_event_log_get_unsent_count(void);
 
@@ -131,8 +136,13 @@ int iec104_event_log_sync(void);
 
 /**
  * Tum kayitlari siler ve replay durumunu sifirlar (servis/test).
+ *
+ * Bir sektor silinemezse replay araligi korunur ve gunluk Flash'tan yeniden
+ * taranir; kalan kayitlar gonderilmeye devam eder.
+ *
+ * @return Butun sektorler silinip bos aralik kaydedildiyse true.
  */
-void iec104_event_log_clear(void);
+bool iec104_event_log_clear(void);
 
 /**
  * Deterministik sentetik kayit ekler (shell testi).
