@@ -1301,8 +1301,10 @@ static void handle_relay_command(iec104_package_t *request)
         return;
     }
 
-    /* Execute cikisa uygulandi; komut ACT_TERM ile tamamlanir. ACT_CON
-     * kuyrukta bekliyorsa ACT_TERM onun ardindan ayni kareden uretilir. */
+    /* Execute kabul edildi: role komutu relay_process icin kuyruga alindi;
+     * cikis koruma aciksa once Flash'a kaydedildi. Fiziksel cikis henuz
+     * uygulanmamis olabilir. Komut ACT_TERM ile tamamlanir. ACT_CON kuyrukta
+     * bekliyorsa ACT_TERM onun ardindan ayni kareden uretilir. */
     if (command_reply.length != 0U)
     {
         command_reply.has_termination = true;

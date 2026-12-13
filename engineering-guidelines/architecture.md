@@ -134,6 +134,28 @@ Kurallar:
   yeniden başlatmaya kadar kilitlenmelidir. Açılışta cihaz durumu okunamazsa
   ve koruma açılırken SYSTEM kaydı belirsiz kalırsa da aynı kilit
   uygulanmalıdır.
+- İki röle genel amaçlı kuru kontaktır; ON veya OFF durumunun her
+  uygulamada güvenli olduğu varsayılmaz (kullanıcı kararı 2026-12-13).
+  Çıkış koruması (`retain_output_states`) fabrika ayarında kapalıdır ve
+  yalnız kullanıcı açar. Koruma kapalıyken komut Flash'a yazılmadan
+  uygulanır ve röleler açılışta enerjisiz başlar. Koruma açıkken kayıt
+  doğrulanmadan röle durumu değişmez; kesin hata ve belirsiz yazımda mevcut
+  durum korunur ve komut reddedilir. ON ve OFF aynı kurala tabidir. Kilit,
+  koruma kapalıyken de sürer: günlük bekleyen fabrika ayarını da taşır ve
+  belirsiz SYSTEM kaydında Flash'taki koruma bilinmez. Otomatik reset,
+  retry, rollback veya transaction eklenmez.
+- SYSTEM açılışta güvenilir değilse RAM'deki değer geçicidir. Bozuk
+  (`CORRUPT`), okunamayan (`READ`) veya başka sürümdeki (`VERSION`) SYSTEM
+  ile röleler enerjisiz başlar ve röle günlüğü kendiliğinden değiştirilmez.
+  `READ` durumunda okunamayan kopya daha yeni olabileceği için röle kayıtları
+  ve fabrika ayarı yeniden başlatmaya kadar kilitlenir. `CORRUPT` ve
+  `VERSION` durumunda komut yalnız RAM'de uygulanır ve fabrika ayarı
+  kullanılabilir kalır. SYSTEM kaydı kilitliyse (`nvram_can_save()` false)
+  koruma açma isteği röle günlüğüne yazmadan reddedilir.
+- Röle komutunun olumlu yanıtı (IEC104 ACT_CON/ACT_TERM, Modbus OK) komutun
+  kabul edildiğini, koruma açıksa kalıcılaştırıldığını ve `relay_process`
+  için kuyruğa alındığını gösterir. Fiziksel çıkışın uygulandığını veya
+  kontağın hareket ettiğini göstermez.
 
 [AÇIK] RAM/stack/Flash bütçesi, pool/kuyruk kapasitesi ve taşma
 davranışları tamamlanmalıdır.
@@ -154,8 +176,9 @@ davranışları tamamlanmalıdır.
   olayı yeniden gönderdiğinde geçmişe ikinci kez eklenebilir. Bu risk
   önceki düzende de vardı ve açık kalmaktadır.
 
-[AÇIK] Ürün kararı bekleyen iki kalan risk vardır; ek mekanizma
-eklenmemiştir:
+Kabul edilen kalan riskler (kullanıcı kararı 2026-12-13); ek mekanizma
+eklenmemiştir. Beklenmeyen yeniden enerjilenmenin kabul edilemediği
+uygulamada çıkış koruması açılmamalıdır:
 
 - Röle kaydı Flash'a ulaşmış ama geri okuma da başarısız olmuşsa komut
   SCADA'ya başarısız bildirilir. Koruma açıksa kayıt yeniden başlatmada
@@ -164,6 +187,14 @@ eklenmemiştir:
 - Kilit sürerken ON ve OFF komutlarının ikisi de reddedilir; röle son kabul
   edilen durumda kalır ve yeniden başlatmaya kadar uzaktan
   kumanda edilemez.
+- SYSTEM başka sürümdeyken verilen komutlar kalıcı olmaz. Kayda uyan
+  firmware'e geri dönülürse koruma açık kalmış olabilir ve son geçerli röle
+  kaydı açılışta uygulanır.
+
+[AÇIK] IEC104 ACT_TERM fiziksel uygulamadan önce gönderilir. Kanal başına
+tek bekleyen komut vardır; `relay_process` çalışmadan aynı kanala gelen
+ikinci komut öncekinin yerini alabilir. Gerçek protokol çağrı yolunda bu
+durumun oluşup oluşamayacağı ayrıca incelenmelidir.
 
 ## A07. Zaman, hata ve toparlanma
 

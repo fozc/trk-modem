@@ -603,11 +603,16 @@ nvram_result_t nvram_save(nvram_t *block, const void *new_data)
         return NVRAM_ERR_PARAM;
     }
 
-    if ((block->health == NVRAM_HEALTH_UNKNOWN) || (block->lock != NVRAM_OK)) {
+    if (!nvram_can_save(block)) {
         return NVRAM_ERR_LOCKED;
     }
 
     return save_data(block, new_data);
+}
+
+bool nvram_can_save(const nvram_t *block)
+{
+    return (block != NULL) && (block->health != NVRAM_HEALTH_UNKNOWN) && (block->lock == NVRAM_OK);
 }
 
 nvram_result_t nvram_restore_defaults(nvram_t *block)

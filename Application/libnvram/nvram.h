@@ -109,6 +109,21 @@ nvram_result_t nvram_save(nvram_t *block, const void *new_data);
 nvram_result_t nvram_restore_defaults(nvram_t *block);
 
 /**
+ * @brief nvram_save cagrisinin kilit nedeniyle reddedilip reddedilmeyecegini
+ *        Flash'a erismeden bildirir.
+ *
+ * Baska bir kaliciligi bu blogun kaydina baglayan uygulama, once o kaydi
+ * yazmadan bu sorguyla kilidi denetleyebilir.
+ *
+ * @param[in] block  Blok.
+ *
+ * @return Blok yuklenmisse ve kayit kilitli degilse true. Yuklenmemis blokta,
+ *         READ, UNCERTAIN veya VERSION kilidinde ve NULL icin false. True,
+ *         kaydin basarili olacagini garanti etmez.
+ */
+bool nvram_can_save(const nvram_t *block);
+
+/**
  * @brief Yedek kopyanin durumunu dondurur.
  *
  * @param[in] block  Blok.

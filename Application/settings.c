@@ -130,7 +130,7 @@ static const settings_system_t system_defaults =
         .rf_level           = 1U,   /* LOG_LVL_NORMAL */
         .iec104_level       = 1U,   /* LOG_LVL_NORMAL */
     },
-    .retain_output_states = 1U,
+    .retain_output_states = 0U,
 };
 
 /* 3 baytlik IOA; iec104_make_ioa_3byte() ile ayni bayt sirasi. */
@@ -449,22 +449,44 @@ static void clear_unretained_relay_state(void)
 
 void settings_init(void)
 {
+    nvram_result_t system_result = NVRAM_ERR_PARAM;
+
     for (size_t index = 0U; index < SETTINGS_BLOCK_COUNT; index++)
     {
         const nvram_result_t result = load_block(index);
 
-        if (index == SETTINGS_AUTH_INDEX) {
+        if (index == SETTINGS_SYSTEM_INDEX) {
+            system_result = result;
+        } else if (index == SETTINGS_AUTH_INDEX) {
             is_auth_trusted = (result == NVRAM_OK) || (result == NVRAM_DEFAULTS_LOADED);
+        } else {
+            /* Diger bloklarin sonucu yalniz loglanir. */
         }
     }
 
     load_device_state();
     relay_states = 0U;
 
+    /* Okunamayan kopya daha yeni olabilir; kabul edilen bir komut, kopya
+     * okunur hale gelince eski kayitla geri alinabilir. */
+    if (system_result == NVRAM_ERR_READ)
+    {
+        CSLOG_ERR("settings: SYSTEM okunamadi; role kayitlari kilitlendi\r\n");
+        is_device_log_ready = false;
+    }
+
     if (device_state.is_reset_pending != 0U)
     {
         CSLOG("settings: yarim kalan fabrika ayari tamamlaniyor\r\n");
         (void)complete_factory_reset();
+        return;
+    }
+
+    /* Bozuk, okunamayan veya baska surumdeki SYSTEM'in RAM'deki degeri
+     * gecicidir: roleler enerjisiz baslar ve gunlukteki kayit degismez. */
+    if ((system_result != NVRAM_OK) && (system_result != NVRAM_DEFAULTS_LOADED))
+    {
+        CSLOG_WARN("settings: SYSTEM guvenilir degil; roleler kapali basliyor\r\n");
         return;
     }
 
@@ -487,6 +509,13 @@ nvram_result_t settings_save_system(const settings_system_t *candidate)
     }
 
     const bool is_turning_on  = (system_data.retain_output_states == 0U) && (candidate->retain_output_states != 0U);
+
+    /* Kilitli SYSTEM kaydi reddedilecekse role gunlugu de degismemelidir. */
+    if (is_turning_on && !nvram_can_save(&blocks[SETTINGS_SYSTEM_INDEX]))
+    {
+        CSLOG_ERR("settings: SYSTEM kaydi kilitli, cikis koruma acilmadi\r\n");
+        return NVRAM_ERR_LOCKED;
+    }
 
     /* Koruma acilirken eski bir ON kaydi etkinlesmesin: once guncel durum. */
     if (is_turning_on && !write_device_state(relay_states, device_state.is_reset_pending))

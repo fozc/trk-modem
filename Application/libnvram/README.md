@@ -128,6 +128,11 @@ Sürüm uyuşmazlığında eski veri otomatik silinmez. Eski firmware'e dönül�
 yeni sürümün kaydı geri okunabilir. Uygulama eski veriyi bilinçli olarak
 silmek isterse `nvram_restore_defaults()` çağırır.
 
+`nvram_can_save()` Flash'a erişmeden `nvram_save()` çağrısının kilit
+nedeniyle reddedilip reddedilmeyeceğini söyler. Başka bir kaydı bu bloğun
+kaydına bağlayan uygulama, o kaydı yazmadan önce bu sorguyu kullanır. `true`
+sonucu kaydın başarılı olacağını garanti etmez.
+
 `nvram_get_health()` yedek kopyanın durumunu verir: `REDUNDANT`,
 `SINGLE_COPY`, `NOT_PERSISTED` veya yüklenmemiş blokta `UNKNOWN`.
 `SINGLE_COPY` durumunda sonraki kayıt yedeği onarır.

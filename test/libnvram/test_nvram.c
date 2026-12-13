@@ -184,6 +184,7 @@ void test_load_empty_flash_loads_defaults_without_writing(void)
     TEST_ASSERT_EQUAL_INT(NVRAM_DEFAULTS_LOADED, nvram_load(&block));
     TEST_ASSERT_TRUE(ram_has(DEFAULT_SEED));
     TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_NOT_PERSISTED, nvram_get_health(&block));
+    TEST_ASSERT_TRUE(nvram_can_save(&block));
     assert_no_flash_write();
 }
 
@@ -341,6 +342,7 @@ void test_both_copies_corrupt_returns_corrupt_and_allows_save(void)
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_CORRUPT, reload());
     TEST_ASSERT_TRUE(ram_has(DEFAULT_SEED));
     TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_NOT_PERSISTED, nvram_get_health(&block));
+    TEST_ASSERT_TRUE(nvram_can_save(&block));
     assert_no_flash_write();
 
     TEST_ASSERT_EQUAL_INT(NVRAM_OK, save_pattern(OLD_SEED));
@@ -387,6 +389,8 @@ void test_record_of_other_block_id_is_not_accepted(void)
 void test_block_not_loaded_rejects_save_and_restore(void)
 {
     TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_UNKNOWN, nvram_get_health(&block));
+    TEST_ASSERT_FALSE(nvram_can_save(&block));
+    TEST_ASSERT_FALSE(nvram_can_save(NULL));
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, save_pattern(NEW_SEED));
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, nvram_restore_defaults(&block));
     assert_no_flash_write();
@@ -611,12 +615,14 @@ void test_unreadable_first_commit_returns_uncertain_and_locks(void)
     TEST_ASSERT_TRUE(ram_has(NEW_SEED));
 
     nor_model_clear_faults();
+    TEST_ASSERT_FALSE(nvram_can_save(&block));
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, save_pattern(OLD_SEED));
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, nvram_restore_defaults(&block));
     assert_no_flash_write();
 
     /* Commit gercekte yazildi; acilis bunu kesinlestirir. */
     TEST_ASSERT_EQUAL_INT(NVRAM_OK, reload());
+    TEST_ASSERT_TRUE(nvram_can_save(&block));
     TEST_ASSERT_TRUE(ram_has(OLD_SEED));
     TEST_ASSERT_EQUAL_INT(NVRAM_OK, save_pattern(NEW_SEED));
 }
@@ -650,6 +656,7 @@ void test_unreadable_copy_loads_other_copy_and_locks(void)
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_READ, reload());
     TEST_ASSERT_TRUE(ram_has(NEW_SEED));
     TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_SINGLE_COPY, nvram_get_health(&block));
+    TEST_ASSERT_FALSE(nvram_can_save(&block));
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, save_pattern(OLD_SEED));
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, nvram_restore_defaults(&block));
     assert_no_flash_write();
@@ -716,6 +723,7 @@ void test_newer_record_of_other_version_is_preserved(void)
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_VERSION, nvram_load(&block));
     TEST_ASSERT_TRUE(ram_has(DEFAULT_SEED));
     TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_NOT_PERSISTED, nvram_get_health(&block));
+    TEST_ASSERT_FALSE(nvram_can_save(&block));
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, save_pattern(OLD_SEED));
     assert_no_flash_write();
 
