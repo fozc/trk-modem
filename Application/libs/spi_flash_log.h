@@ -57,7 +57,8 @@ typedef enum {
     LOG_ERR_FLASH_PROGRAM   = -3,   /**< Flash programlama hatası                           */
     LOG_ERR_FLASH_ERASE     = -4,   /**< Flash sektör silme hatası                          */
     LOG_ERR_NOT_INITIALIZED = -5,   /**< Bağlam (context) henüz init edilmedi               */
-    LOG_ERR_SEQ_OVERFLOW    = -6    /**< KULLANILMIYOR: seq 16-bit ve sarmalı; ayrılmıştır  */
+    LOG_ERR_SEQ_OVERFLOW    = -6,   /**< KULLANILMIYOR: seq 16-bit ve sarmalı; ayrılmıştır  */
+    LOG_ERR_VERIFY          = -7    /**< Yazilan kayit geri okumada en yeni kayit degil    */
 } log_status_t;
 
 /* -------------------------------------------------------------------------- */
@@ -148,10 +149,8 @@ typedef struct {
     uint32_t        write_offset;        /**< Sektör içindeki bir sonraki boş yer      */
     uint32_t        next_seq;            /**< Bir sonraki entry'ye atanacak seq        */
     bool            initialized;         /**< log_init başarıyla tamamlandı mı         */
-    bool            slot_state_uncertain; /**< Bir önceki yazma head slotunun EMPTY
-                                           *   olmadığını DOĞRULAYAMADI (zehir yazılamadı
-                                           *   ya da doğrulama okuması hata verdi);
-                                           *   sonraki yazma önce slotu yeniden doğrular */
+    bool            is_head_uncertain;   /**< Onceki yazmanin sonucu belirsiz; konum
+                                          *   bir sonraki erisimde Flash'tan kurulur */
 } log_ctx_t;
 
 /**
@@ -195,6 +194,11 @@ log_status_t log_init(log_ctx_t *ctx, const log_config_t *cfg);
  * @param ctx Başlatılmış log bağlamı.
  * @param payload Yazılacak, bağlamın payload_size boyutundaki veri.
  * @return LOG_OK ise başarılı, aksi halde ilgili hata kodu.
+ *
+ * @note LOG_ERR_FLASH_PROGRAM sonrasinda kayit Flash'ta olabilir de olmayabilir
+ *       de. Yazma konumu ve sonraki seq, bir sonraki okuma veya yazmada
+ *       acilis taramasiyla Flash'tan yeniden kurulur; bu tarama okuma hatasi
+ *       verirse o cagri LOG_ERR_FLASH_READ doner ve hicbir sey yazilmaz.
  *
  * @note Eşzamanlılık: Aynı bağlam birden fazla görev/ISR bağlamından
  *       çağrılıyorsa, çağıran tarafın bu çağrıyı bir mutex/kritik bölge ile
@@ -310,6 +314,39 @@ log_status_t log_read_last(log_ctx_t *ctx, uint32_t count,
 log_status_t log_read_tail(log_ctx_t *ctx, uint32_t count,
                            log_visit_fn visit, void *user_ctx);
 
+/**
+ * @brief Kaydi yazar ve en yeni kayit olarak geri okuyup karsilastirir.
+ *
+ * Son durumu saklayan kullanicilar icindir: basari, bir sonraki acilista
+ * log_read_newest() cagrisinin bu payload'u verecegi anlamina gelir.
+ *
+ * @param ctx      Baslatilmis log baglami.
+ * @param payload  ctx payload boyutunda kaynak.
+ *
+ * @return LOG_OK; log_write() hatalari; geri okuma hatasinda
+ *         LOG_ERR_FLASH_READ; kayit en yeni gecerli kayit degilse veya
+ *         icerik farkliysa LOG_ERR_VERIFY. LOG_OK disindaki sonuclarda
+ *         kaydin Flash'ta kalip kalmadigi bilinmez.
+ */
+log_status_t log_write_verified(log_ctx_t *ctx, const void *payload);
+
+/**
+ * @brief En yeni gecerli kaydin payload'unu okur.
+ *
+ * CRC'si tutmayan (yarim kalmis) son kayit atlanir ve bir onceki gecerli
+ * kayit verilir. Sektor gecisinde yarim kalan kaydin hic gorulmeyebilecegi
+ * bilinen sinirdir.
+ *
+ * @param ctx           Baslatilmis log baglami.
+ * @param payload       En az payload_size baytlik hedef.
+ * @param payload_size  Baglamin payload boyutuna esit olmalidir.
+ * @param is_found      Kayit varsa true; log bossa false.
+ *
+ * @return LOG_OK veya log_read_last() hatalari. LOG_OK disinda payload
+ *         icerigi tanimsizdir.
+ */
+log_status_t log_read_newest(log_ctx_t *ctx, void *payload, size_t payload_size, bool *is_found);
+
 /* -------------------------------------------------------------------------- */
 /* Tanılama ve Durum Sorgulama Yardımcı Fonksiyonları                       */
 /* -------------------------------------------------------------------------- */
@@ -321,18 +358,37 @@ bool log_is_initialized(const log_ctx_t *ctx);
 
 /**
  * @brief Şu an aktif olan yazma sektör indeksini döner (0..sector_count-1).
+ *
+ * @note Tanilama icindir; RAM'deki degeri Flash'a bakmadan doner. Sonucu
+ *       belirsiz bir yazmadan sonra konum bir sonraki okuma, yazma ya da
+ *       log_get_next_seq() cagrisinda Flash'tan kurulana kadar eski kalabilir.
  */
 uint32_t log_get_write_sector_index(const log_ctx_t *ctx);
 
 /**
  * @brief Sektör içindeki bir sonraki yazma offset'ini döner.
+ *
+ * @note log_get_write_sector_index() ile ayni: tanilama icindir, Flash'tan
+ *       yeniden kurmaz.
  */
 uint32_t log_get_write_offset(const log_ctx_t *ctx);
 
 /**
- * @brief Bir sonraki yazılacak log sıra numarasını (seq) döner.
+ * @brief Bir sonraki log_write() cagrisinin kullanacagi sira numarasini verir.
+ *
+ * Onceki yazmanin sonucu belirsizse (program ya da dogrulama hatasi) konum
+ * ve seq once acilis taramasiyla Flash'tan kurulur; boylece donen deger
+ * sonraki kaydin gercekten alacagi seq'tir.
+ *
+ * @param ctx  Baslatilmis log baglami.
+ * @param seq  Cikti: sonraki seq (0..0xFFFE).
+ *
+ * @return LOG_OK; ctx ya da seq NULL ise LOG_ERR_INVALID_PARAM; baslatilmamis
+ *         baglamda LOG_ERR_NOT_INITIALIZED; tarama okuma hatasi verirse
+ *         LOG_ERR_FLASH_READ. LOG_OK disinda *seq degistirilmez ve cagiran
+ *         onu kullanmamalidir.
  */
-uint32_t log_get_next_seq(const log_ctx_t *ctx);
+log_status_t log_get_next_seq(log_ctx_t *ctx, uint16_t *seq);
 
 /**
  * @brief Verilen veri bloğu için CRC-16 (CCITT-FALSE: poli 0x1021, init 0xFFFF,

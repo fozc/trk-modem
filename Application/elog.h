@@ -76,7 +76,9 @@ bool elog_clear(void);
  *   capacity     - maximum records the ring can preserve (erase is
  *                  deferred, so a full ring holds every sector's worth)
  * ------------------------------------------------------------------------ */
-uint16_t elog_get_next_seq(void);
+/* Basarida true; seq alinamazsa (baslatilmamis ya da belirsiz yazmadan
+ * sonra Flash okunamadi) false doner ve *seq kullanilmamalidir. */
+bool elog_get_next_seq(uint16_t *seq);
 uint32_t elog_get_stored_count(void);
 uint16_t elog_get_capacity(void);
 

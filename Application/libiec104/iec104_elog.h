@@ -117,7 +117,8 @@ bool iec104_elog_clear(void);
  * stored_count - records currently readable (exact; O(ring) scan)
  * capacity     - max preservable records (full ring holds every sector)
  * ---------------------------------------------------------------------- */
-uint16_t iec104_elog_get_next_seq(void);
+/* Basarida true; seq alinamazsa false doner ve *seq kullanilmamalidir. */
+bool iec104_elog_get_next_seq(uint16_t *seq);
 uint32_t iec104_elog_get_stored_count(void);
 uint16_t iec104_elog_get_capacity(void);
 

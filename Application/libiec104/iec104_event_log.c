@@ -137,22 +137,6 @@ static void unsent_extend(uint16_t seq)
 
 /* ---------------------------------------------------------- public API */
 
-typedef struct
-{
-    const iec104_event_record_t *record;
-    uint16_t seq;
-    bool matched;
-} write_readback_t;
-
-static void verify_write(const void *payload, uint32_t length,
-                          uint32_t seq, void *context)
-{
-    write_readback_t *readback = context;
-    readback->matched = (sizeof(*readback->record) == length) &&
-        (readback->seq == seq) &&
-        (0 == memcmp(payload, readback->record, length));
-}
-
 bool iec104_event_log_init(void)
 {
     iec104_event_log_shell_init();
@@ -194,17 +178,19 @@ static bool add_record(iec104_event_record_t *record, uint16_t *seq_out)
     {
         return false;
     }
-    record->crc = record_calc_crc(record);
-    if (LOG_OK != log_write(&s_log, record))
+    /* Kaydin alacagi seq yazmadan once alinir; alinamazsa yazilmaz. */
+    uint16_t seq = 0U;
+
+    if (LOG_OK != log_get_next_seq(&s_log, &seq))
     {
         return false;
     }
+    record->crc = record_calc_crc(record);
+    const log_status_t status = log_write_verified(&s_log, record);
+
+    /* Hata donse de kayit Flash'a inmis olabilir: imlec gecersizlesir. */
     s_write_gen++;
-    const uint16_t seq = seq_prev((uint16_t)log_get_next_seq(&s_log));
-    log_page_ctx_t page = {0};
-    write_readback_t readback = {.record = record, .seq = seq};
-    if ((LOG_OK != log_read_last(&s_log, 1U, verify_write, &readback, &page)) ||
-        !readback.matched)
+    if (LOG_OK != status)
     {
         return false;
     }
@@ -267,8 +253,14 @@ static bool add_durable_record(iec104_event_record_t *record, uint16_t *seq_out)
     }
     /* Kayit yazilmadan once replay araligi kalici hale getirilir.
      * Guc kesintisinde eksik kayit tarama sirasinda atlanir. */
+    uint16_t seq = 0U;
+
+    if (LOG_OK != log_get_next_seq(&s_log, &seq))
+    {
+        return false;
+    }
     const iec104_evtlog_state_t previous = *s_state;
-    unsent_extend((uint16_t)log_get_next_seq(&s_log));
+    unsent_extend(seq);
     if (iec104_event_log_sync() != 0)
     {
         *s_state = previous;
@@ -545,6 +537,20 @@ static void visit_dump(const void *payload, uint32_t payload_size, uint32_t seq,
               (unsigned)e.tm.minute,
               (unsigned)cp56time2a_get_second(&e.tm));
 }
+static void print_next_seq(void)
+{
+    uint16_t next_seq = 0U;
+
+    if (LOG_OK == log_get_next_seq(&s_log, &next_seq))
+    {
+        SHELL_LOG("  next_seq     : %u\r\n", (unsigned)next_seq);
+    }
+    else
+    {
+        SHELL_LOG("  next_seq     : okunamadi\r\n");
+    }
+}
+
 static void evtlog_dump(uint16_t first_seq, uint16_t last_seq)
 {
     if (!s_initialized)
@@ -561,7 +567,7 @@ static void evtlog_dump(uint16_t first_seq, uint16_t last_seq)
               (unsigned)IEC104_EVTLOG_MAX_ENTRIES,
               (unsigned)IEC104_EVTLOG_SECTOR_COUNT,
               (unsigned)IEC104_EVTLOG_PER_SECTOR);
-    SHELL_LOG("  next_seq     : %lu\r\n", (unsigned long)log_get_next_seq(&s_log));
+    print_next_seq();
     SHELL_LOG("  unsent       : %u", (unsigned)iec104_event_log_get_unsent_count());
 
     if (0U != s_state->has_unsent)
@@ -634,7 +640,10 @@ void iec104_event_log_test(uint16_t count)
 
     for (uint16_t i = 0U; i < count; i++)
     {
-        const uint32_t idx = log_get_next_seq(&s_log);
+        /* Test verisini cesitlendirmek icin; seq okunamazsa dongu sayaci. */
+        uint16_t idx = i;
+
+        (void)log_get_next_seq(&s_log, &idx);
 
         fault_log_t e;
         (void)memset(&e, 0, sizeof(e));
@@ -700,7 +709,7 @@ static void evtlog_status(void)
               (unsigned)IEC104_EVTLOG_MAX_ENTRIES,
               (unsigned)IEC104_EVTLOG_SECTOR_COUNT,
               (unsigned)IEC104_EVTLOG_PER_SECTOR);
-    SHELL_LOG("  next_seq     : %lu\r\n", (unsigned long)log_get_next_seq(&s_log));
+    print_next_seq();
     SHELL_LOG("  kayitli      : %lu\r\n", (unsigned long)stored);
     SHELL_LOG("  unsent       : %u",
               (unsigned)iec104_event_log_get_unsent_count());

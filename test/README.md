@@ -19,7 +19,7 @@ C testlerinin tamamını çalıştırmaz.
 |---|---|---|
 | NVRAM | `application/test_nvram_sync.c` | 31 senaryo; aynı çift slot ve hata modeli |
 | Fault log | `application/test_fault_log.c` | 11 eski senaryo ve mevcut ek regresyonlar |
-| SPI log | `libs/test_spi_flash_log.c` | 18 senaryo; sıra sarması dahil |
+| SPI log | `libs/test_spi_flash_log.c` | 39 senaryo; sıra sarması, hata yolları ve doğrulamalı yazma dahil |
 | GSM cold boot | `gsm/test_gsm_coldboot.c` | 5 karar senaryosu |
 | GSM restart | `gsm/test_gsm_restart_loop.c` | Gerçek Contiki ile dört aşamalı yaşam döngüsü |
 | Web auth | `web_server/test_http_auth_scenario.c` | Giriş, token değişimi, timeout ve lockout |
@@ -1633,7 +1633,7 @@ profile-0 i07 turu ve gerçek MH m3/m7 kabulü ayrıca yapılmalıdır.
 | `iec104/test_iec104_event_log.c` | Yarım payload/CRC yazımı, sessiz CRC kaybı, iç/dış CRC, bilinmeyen kayıt türü, dolu halkada erase hatası, sıra numarası taşması, araya kayıt eklenmesi, başarısız/eksik NVRAM sync ve `mark_sent` gelmeden tekrar okuma. |
 | `iec104/test_iec104_durable_replay_scenario.c` | Gerçek Contiki replay süreci + gerçek `iec104_event_log` + gerçek `spi_flash_log`; yalnız taşıma ve donanım/NVRAM sınırları taklit edilir. Gönderim reddi, 150 ardışık başarısızlık ve bağlantı kesilip yeniden kurulmasında kayıtların korunması ve en yeniden eskiye sıra doğrulanır. |
 | `rf/test_rf_event_log.c` | Onaylı 60 bayt ham RF kayıtları; yarım yazımdan sonra yeniden açılış ve retry, bozuk en yeni kayıttan sonra eski kaydın okunabilmesi, sektör dönüşümü ve sınırlar. |
-| `libs/test_spi_flash_log.c` | Ortak NOR kütüphanesinin sıra numarası taşması ve açılış taraması. Ayrıntılı Flash hata yolları `integration/libs` paketindedir. |
+| `libs/test_spi_flash_log.c` | Ortak NOR kütüphanesinin (`spi-flash-logger` `35ebf20`) hata yolu testleri: sıra numarası taşması, açılış taraması, sonucu belirsiz yazmadan sonra Flash'tan yeniden kurma, `log_write_verified()`, `log_read_newest()` ve `log_get_next_seq()`. Kütüphanenin algoritma testleri ana depodadır; ayrıntılı Flash hata yolları ayrıca `integration/libs` paketindedir. |
 
 `support/iec104_event_log_fixture.h`, sayfa sınırlarını ve NOR 1→0
 yazımını denetler. Belirli program çağrısında kısmi hata veya sessiz
@@ -1750,7 +1750,7 @@ yapılır.
 | [libs/test_sha256_edges.c](libs/test_sha256_edges.c) | 5 | Geçti |
 | [libs/test_shell_color_output.c](libs/test_shell_color_output.c) | 5 | Geçti |
 | [libs/test_shell_command_registration.c](libs/test_shell_command_registration.c) | 4 | Geçti |
-| [libs/test_spi_flash_log.c](libs/test_spi_flash_log.c) | 2 | Geçti |
+| [libs/test_spi_flash_log.c](libs/test_spi_flash_log.c) | 39 | Geçti |
 | [libs/test_w25qxx_address_encoding.c](libs/test_w25qxx_address_encoding.c) | 23 | Geçti |
 | [libs/test_xscanf_edges.c](libs/test_xscanf_edges.c) | 7 | Geçti |
 | [libs/test_xscanf_format_scenario.c](libs/test_xscanf_format_scenario.c) | 8 | Geçti |

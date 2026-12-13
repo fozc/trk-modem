@@ -126,42 +126,18 @@ static uint16_t entry_get_crc(const uint8_t *buf, uint32_t payload_size) {
  */
 static entry_state_t entry_check(const log_ctx_t *ctx, const uint8_t *buf) {
     if (entry_get_seq(buf) == ENTRY_SEQ_EMPTY) {
+        /* Seq yazilmamis ama baska bayti programlanmis slot bos degildir:
+         * surucu bir programlamayi sessizce atlamis olabilir. Bos sayilirsa
+         * tarama burada durur ve sonraki gecerli kayitlari gizler. */
+        for (uint32_t index = LOG_SEQ_SIZE; index < ctx->entry_size; index++) {
+            if (buf[index] != 0xFFu) {
+                return ENTRY_CORRUPT;
+            }
+        }
         return ENTRY_EMPTY;
     }
     uint16_t calc = crc16_calc(buf, LOG_SEQ_SIZE + ctx->payload_size);
     return (calc == entry_get_crc(buf, ctx->payload_size)) ? ENTRY_VALID : ENTRY_CORRUPT;
-}
-
-/**
- * @brief Birinci fazı (seq+payload) basarisiz bir yazmanin ardindan slota
- *        "yazilmis" statusu kazandir.
- *
- * Program komutu hic bayt yazamadan hata verirse slot EMPTY (seq=0xFFFF)
- * kalir. Head boyle bir deligi asarak ilerlerse, acilis taramasinin "ilk
- * EMPTY slotta dur" kurali delikten sonraki tum kayitlari gizler ve
- * next_seq geriye sarar. Bu yuzden delik yaratilmadan once slot kontrol
- * edilir:
- *   - Slot zaten EMPTY degilse (torn: kismen yazilmis) bir sey yapmaya
- *     gerek yok; slot CORRUPT olarak atlanabilir.
- *   - Slot hala EMPTY ise ilk bayta 0x00 "zehir" yazilir (0xFF & 0x00
- *     AND-guvenli). Slot CORRUPT'a doner, tarama delik olarak atlar.
- *
- * @return true  slot EMPTY olamaz (torn ya da zehir yazildi) -> ilerle.
- *         false slot EMPTY kalabilir (zehir/okuma basarisiz) -> ayni
- *         slotta kal; EMPTY oldugu surece ayni adrese yeniden yazmak
- *         AND bozulmasi riski tasimaz.
- */
-static bool slot_poison_if_empty(const log_ctx_t *ctx, uint32_t addr) {
-    uint8_t seq_buf[LOG_SEQ_SIZE];
-    uint8_t poison = 0x00u;
-
-    if (ctx->ops.read(addr, seq_buf, LOG_SEQ_SIZE) != 0) {
-        return false;                    /* slot durumu bilinemiyor */
-    }
-    if (entry_get_seq(seq_buf) != ENTRY_SEQ_EMPTY) {
-        return true;                     /* torn: zaten EMPTY degil */
-    }
-    return ctx->ops.program(addr, &poison, 1u) == 0;
 }
 
 /**
@@ -216,50 +192,10 @@ static log_status_t scan_sector(const log_ctx_t *ctx,
 }
 
 
-/* -------------------------------------------------------------------------- */
-/* Genel Arayüz Fonksiyonları                                                */
-/* -------------------------------------------------------------------------- */
-
-log_status_t log_init(log_ctx_t *ctx, const log_config_t *cfg) {
-    if (ctx == NULL || cfg == NULL) {
-        return LOG_ERR_INVALID_PARAM;
-    }
-    if (cfg->ops.read == NULL || cfg->ops.program == NULL || cfg->ops.erase_sector == NULL) {
-        return LOG_ERR_INVALID_PARAM;
-    }
-    /* Dairesel yapı için en az LOG_MIN_SECTOR_COUNT sektör gerekir: yazma head'i
-     * her zaman bir sektörü boş bırakır, geri kalanlar sağlam veriyi tutar. */
-    if (cfg->sector_count < LOG_MIN_SECTOR_COUNT) {
-        return LOG_ERR_INVALID_PARAM;
-    }
-    if (cfg->payload_size == 0u || cfg->payload_size > LOG_MAX_PAYLOAD_SIZE) {
-        return LOG_ERR_INVALID_PARAM;
-    }
-    /* base_addr sektöre hizalı olmalı (erase granülaritesi). */
-    if ((cfg->base_addr % LOG_SECTOR_SIZE) != 0u) {
-        return LOG_ERR_INVALID_PARAM;
-    }
-
-    uint32_t entry_size = LOG_ENTRY_OVERHEAD + cfg->payload_size;
-    /* R1 kuralı: entry hiçbir zaman iki flash sayfası arasında bölünmemeli.
-     * LOG_FLASH_PAGE_SIZE, LOG_SECTOR_SIZE'ın böleni olduğundan entry_size sayfaya
-     * tam sığıyorsa sektöre de tam sığar. */
-    /* Modüler seq karşılaştırmalarının geçerliliği: ring'in toplam kapasitesi
-     * yarım uzaydan (LOG_SEQ_HALFSPACE) küçük olmalı — aksi halde açılıştaki
-     * "en yeni sektör" seçimi sarma bölgelerinde yanlış olabilir. */
-    if (cfg->sector_count * (LOG_SECTOR_SIZE / entry_size) >= LOG_SEQ_HALFSPACE) {
-        return LOG_ERR_INVALID_PARAM;
-    }
-
-    ctx->base_addr          = cfg->base_addr;
-    ctx->sector_count       = cfg->sector_count;
-    ctx->payload_size       = cfg->payload_size;
-    ctx->entry_size         = entry_size;
-    ctx->entries_per_sector = LOG_SECTOR_SIZE / entry_size;
-    ctx->ops                = cfg->ops;
-    ctx->initialized        = false;
-    ctx->slot_state_uncertain = false;
-
+/* Yazma konumunu ve sonraki seq'i Flash'tan kurar: acilista ve sonucu
+ * belirsiz kalan bir yazmadan sonra ayni tarama kullanilir. Okuma hatasinda
+ * ctx degistirilmez. */
+static log_status_t locate_head(log_ctx_t *ctx) {
     bool     found_any       = false;
     uint32_t best_sector     = 0;
     uint32_t best_first_empty = 0;
@@ -309,8 +245,7 @@ log_status_t log_init(log_ctx_t *ctx, const log_config_t *cfg) {
             ctx->write_sector_index = 0u;
             ctx->write_offset       = sec0_first_empty;
         }
-        ctx->next_seq    = 0u;
-        ctx->initialized = true;
+        ctx->next_seq = 0u;
         return LOG_OK;
     }
 
@@ -334,6 +269,74 @@ log_status_t log_init(log_ctx_t *ctx, const log_config_t *cfg) {
         ctx->write_sector_index = best_sector;
         ctx->write_offset       = best_first_empty;
         ctx->next_seq           = seq_next(best_seq);
+    }
+
+    return LOG_OK;
+}
+
+
+/* Onceki yazmanin sonucu belirsizse (program hatasi ya da dogrulanamayan
+ * kayit) RAM'deki konum Flash'la uyusmayabilir: kayit inmis, yarim kalmis
+ * ya da hic yazilmamis olabilir. Konum Flash'tan yeniden kurulmadan ne
+ * okunur ne yazilir; tarama basarisizsa bayrak kalir ve hata doner. */
+static log_status_t resolve_head(log_ctx_t *ctx) {
+    if (!ctx->is_head_uncertain) {
+        return LOG_OK;
+    }
+    log_status_t st = locate_head(ctx);
+    if (st == LOG_OK) {
+        ctx->is_head_uncertain = false;
+    }
+    return st;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Genel Arayüz Fonksiyonları                                                */
+/* -------------------------------------------------------------------------- */
+
+log_status_t log_init(log_ctx_t *ctx, const log_config_t *cfg) {
+    if (ctx == NULL || cfg == NULL) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+    if (cfg->ops.read == NULL || cfg->ops.program == NULL || cfg->ops.erase_sector == NULL) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+    /* Dairesel yapı için en az LOG_MIN_SECTOR_COUNT sektör gerekir: yazma head'i
+     * her zaman bir sektörü boş bırakır, geri kalanlar sağlam veriyi tutar. */
+    if (cfg->sector_count < LOG_MIN_SECTOR_COUNT) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+    if (cfg->payload_size == 0u || cfg->payload_size > LOG_MAX_PAYLOAD_SIZE) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+    /* base_addr sektöre hizalı olmalı (erase granülaritesi). */
+    if ((cfg->base_addr % LOG_SECTOR_SIZE) != 0u) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+
+    uint32_t entry_size = LOG_ENTRY_OVERHEAD + cfg->payload_size;
+    /* R1 kuralı: entry hiçbir zaman iki flash sayfası arasında bölünmemeli.
+     * LOG_FLASH_PAGE_SIZE, LOG_SECTOR_SIZE'ın böleni olduğundan entry_size sayfaya
+     * tam sığıyorsa sektöre de tam sığar. */
+    /* Modüler seq karşılaştırmalarının geçerliliği: ring'in toplam kapasitesi
+     * yarım uzaydan (LOG_SEQ_HALFSPACE) küçük olmalı — aksi halde açılıştaki
+     * "en yeni sektör" seçimi sarma bölgelerinde yanlış olabilir. */
+    if (cfg->sector_count * (LOG_SECTOR_SIZE / entry_size) >= LOG_SEQ_HALFSPACE) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+
+    ctx->base_addr          = cfg->base_addr;
+    ctx->sector_count       = cfg->sector_count;
+    ctx->payload_size       = cfg->payload_size;
+    ctx->entry_size         = entry_size;
+    ctx->entries_per_sector = LOG_SECTOR_SIZE / entry_size;
+    ctx->ops                = cfg->ops;
+    ctx->initialized        = false;
+    ctx->is_head_uncertain  = false;
+
+    log_status_t st = locate_head(ctx);
+    if (st != LOG_OK) {
+        return st;
     }
 
     ctx->initialized = true;
@@ -371,26 +374,9 @@ log_status_t log_write(log_ctx_t *ctx, const void *payload) {
     }
     /* Seq taşma sınırı yoktur: seq_next(), ENTRY_SEQ_EMPTY'yi atlayarak sarar. */
 
-    /* Belirsiz slot cozumlemesi: bir onceki yazma head slotunun EMPTY
-     * olmadigini DOGRULAYAMADIysa (zehir yazılamadı ya da doğrulama okuması
-     * hata verdi) slotu yeniden doğrulamadan ASLA yazma. Hata döndüren bir
-     * program komutu veriyi yazmış olabilir (ör. timeout); EMPTY olmayan
-     * slota yeniden yazmak NOR'un AND kısıtıyla kalıcı bozulma üretir. */
-    if (ctx->slot_state_uncertain) {
-        uint8_t seq_buf[LOG_SEQ_SIZE];
-        uint32_t slot_addr = ctx->base_addr
-                           + ctx->write_sector_index * LOG_SECTOR_SIZE
-                           + ctx->write_offset;
-
-        if (ctx->ops.read(slot_addr, seq_buf, LOG_SEQ_SIZE) != 0) {
-            return LOG_ERR_FLASH_READ;   /* bayrak kalır, yeniden denenir */
-        }
-        if (entry_get_seq(seq_buf) != ENTRY_SEQ_EMPTY) {
-            /* Zehir/torn verisi gercekten landi: slota dokunma, torn
-             * delik olarak tuket. */
-            ctx->write_offset += ctx->entry_size;
-        }
-        ctx->slot_state_uncertain = false;
+    log_status_t head_st = resolve_head(ctx);
+    if (head_st != LOG_OK) {
+        return head_st;
     }
 
     /* Ön normalizasyon: önceki bir hata yolu head'i sektör sonunda
@@ -418,26 +404,14 @@ log_status_t log_write(log_ctx_t *ctx, const void *payload) {
                   + ctx->write_offset;
 
     /* 1. program komutu: seq + payload (sayfa sinirinda bolunebilir) */
-    if (program_split(ctx, addr, buf, crc_off) != 0) {
-        /* Torn slot: offset ilerlet ki ayni adrese yeniden yazilmasin.
-         * NOR 1->0 AND kisiratmasi: farkli payload ayni slota yazilirsa
-         * iki degerin AND'i kalir, CRC sonsuza dek tutmaz (O9.6).
-         * Once slot'un gercekten EMPTY olmadigindan emin ol: hic yazilmadan
-         * kalan bir delik, acilis taramasinin sonraki kayitlari gizlemesine
-         * ve next_seq'nin geriye sarmasina yol acar. */
-        if (slot_poison_if_empty(ctx, addr)) {
-            ctx->write_offset += ctx->entry_size;
-        } else {
-            /* Slotun EMPTY kaldigi DOGRULANAMADI (zehir yazılamadı ya da
-             * okuma hata verdi): head bu slotta kalsin; bir sonraki yazma
-             * giriste slotu yeniden dogrular ve ancak EMPTY ise yazar. */
-            ctx->slot_state_uncertain = true;
-        }
-        return LOG_ERR_FLASH_PROGRAM;
-    }
-    /* 2. program komutu: crc (en son) */
-    if (program_split(ctx, addr + crc_off, buf + crc_off, LOG_CRC_SIZE) != 0) {
-        ctx->write_offset += ctx->entry_size;
+    /* Program hatasi: kayit hic yazilmamis, yarim kalmis ya da tamamen
+     * inmis olabilir (or. yazdiktan sonra timeout). Konum ve seq burada
+     * tahmin edilmez; sonraki erisimde Flash'tan kurulur. Boylece tamamen
+     * silinmis slot yeniden kullanilir, yarim slot atlanir (NOR 1->0 AND
+     * bozulmasi, O9.6) ve inmis kaydin seq'i tekrar verilmez. */
+    if ((program_split(ctx, addr, buf, crc_off) != 0) ||
+        (program_split(ctx, addr + crc_off, buf + crc_off, LOG_CRC_SIZE) != 0)) {
+        ctx->is_head_uncertain = true;
         return LOG_ERR_FLASH_PROGRAM;
     }
 
@@ -458,6 +432,10 @@ log_status_t log_read_all(log_ctx_t *ctx, log_visit_fn visit, void *user_ctx) {
     }
     if (!ctx->initialized) {
         return LOG_ERR_NOT_INITIALIZED;
+    }
+    log_status_t head_st = resolve_head(ctx);
+    if (head_st != LOG_OK) {
+        return head_st;
     }
     if (visit == NULL) {
         return LOG_ERR_INVALID_PARAM;
@@ -508,6 +486,10 @@ log_status_t log_read_last(log_ctx_t *ctx, uint32_t count,
     }
     if (!ctx->initialized) {
         return LOG_ERR_NOT_INITIALIZED;
+    }
+    log_status_t head_st = resolve_head(ctx);
+    if (head_st != LOG_OK) {
+        return head_st;
     }
     if (visit == NULL || count == 0u) {
         return LOG_ERR_INVALID_PARAM;
@@ -679,6 +661,100 @@ log_status_t log_read_tail(log_ctx_t *ctx, uint32_t count,
 }
 
 /* -------------------------------------------------------------------------- */
+/* Son durum okuma ve dogrulamali yazma                                       */
+/* -------------------------------------------------------------------------- */
+
+typedef struct {
+    uint8_t  *payload;
+    uint32_t seq;
+    bool     is_found;
+} newest_reader_t;
+
+static void newest_visit(const void *payload, uint32_t payload_size, uint32_t seq, void *user_ctx) {
+    newest_reader_t *reader = (newest_reader_t *)user_ctx;
+
+    (void)memcpy(reader->payload, payload, payload_size);
+    reader->seq      = seq;
+    reader->is_found = true;
+}
+
+static log_status_t read_newest(log_ctx_t *ctx, uint8_t *payload, uint32_t *seq, bool *is_found) {
+    newest_reader_t reader = {.payload = payload, .seq = 0u, .is_found = false};
+    log_page_ctx_t  page   = {0};
+    const log_status_t status = log_read_last(ctx, 1u, newest_visit, &reader, &page);
+
+    *seq      = reader.seq;
+    *is_found = reader.is_found;
+
+    return status;
+}
+
+log_status_t log_read_newest(log_ctx_t *ctx, void *payload, size_t payload_size, bool *is_found) {
+    uint32_t seq = 0u;
+
+    if ((ctx == NULL) || (payload == NULL) || (is_found == NULL)) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+
+    *is_found = false;
+
+    if (!ctx->initialized) {
+        return LOG_ERR_NOT_INITIALIZED;
+    }
+
+    if (payload_size != ctx->payload_size) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+
+    return read_newest(ctx, (uint8_t *)payload, &seq, is_found);
+}
+
+log_status_t log_write_verified(log_ctx_t *ctx, const void *payload) {
+    uint8_t  readback[LOG_MAX_PAYLOAD_SIZE];
+    uint32_t seq      = 0u;
+    bool     is_found = false;
+
+    if ((ctx == NULL) || (payload == NULL)) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+
+    if (!ctx->initialized) {
+        return LOG_ERR_NOT_INITIALIZED;
+    }
+
+    /* Yazilacak kaydin seq'i: geri okunan en yeni kayit bu olmalidir. Konum
+     * belirsizse seq de Flash'tan kurulduktan sonra alinir. */
+    log_status_t   head_st      = resolve_head(ctx);
+    if (head_st != LOG_OK) {
+        return head_st;
+    }
+    const uint32_t expected_seq = ctx->next_seq;
+    log_status_t   status       = log_write(ctx, payload);
+
+    if (status != LOG_OK) {
+        return status;
+    }
+
+    status = read_newest(ctx, readback, &seq, &is_found);
+
+    if ((status == LOG_OK) &&
+        (!is_found || (seq != expected_seq) ||
+         (memcmp(readback, payload, ctx->payload_size) != 0))) {
+        status = LOG_ERR_VERIFY;
+    }
+
+    if (status != LOG_OK) {
+        /* Kayit dogrulanamadi: hic yazilmamis, yarim kalmis ya da inmis
+         * olabilir (yalniz geri okuma hata vermis olabilir). Konum ve seq
+         * sonraki okuma veya yazmada Flash'tan kurulur; boylece ne bos slotun
+         * ilerisine yazilir ne de inmis kayit gizlenir. */
+        ctx->is_head_uncertain = true;
+    }
+
+    return status;
+}
+
+/* -------------------------------------------------------------------------- */
 /* Tanılama ve Yardımcı Fonksiyonlar                                          */
 /* -------------------------------------------------------------------------- */
 
@@ -694,8 +770,21 @@ uint32_t log_get_write_offset(const log_ctx_t *ctx) {
     return (ctx != NULL) ? ctx->write_offset : 0u;
 }
 
-uint32_t log_get_next_seq(const log_ctx_t *ctx) {
-    return (ctx != NULL) ? ctx->next_seq : 0u;
+log_status_t log_get_next_seq(log_ctx_t *ctx, uint16_t *seq) {
+    if (ctx == NULL || seq == NULL) {
+        return LOG_ERR_INVALID_PARAM;
+    }
+    if (!ctx->initialized) {
+        return LOG_ERR_NOT_INITIALIZED;
+    }
+    /* Belirsiz yazmadan sonra RAM'deki deger eski olabilir: log_write ile
+     * ayni seq'i vermek icin once ayni yeniden kurma yapilir. */
+    log_status_t st = resolve_head(ctx);
+    if (st != LOG_OK) {
+        return st;
+    }
+    *seq = (uint16_t)ctx->next_seq;
+    return LOG_OK;
 }
 
 uint16_t log_calculate_crc16(const void *data, size_t len) {

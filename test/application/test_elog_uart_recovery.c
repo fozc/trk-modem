@@ -50,10 +50,15 @@ bool log_is_initialized(const log_ctx_t *ctx)
     return storage_ready;
 }
 
-uint32_t log_get_next_seq(const log_ctx_t *ctx)
+log_status_t log_get_next_seq(log_ctx_t *ctx, uint16_t *seq)
 {
     TEST_ASSERT_EQUAL_PTR(&elog_ctx, ctx);
-    return writes;
+    if (!storage_ready)
+    {
+        return LOG_ERR_NOT_INITIALIZED;
+    }
+    *seq = (uint16_t)writes;
+    return LOG_OK;
 }
 
 log_status_t log_write(log_ctx_t *ctx, const void *payload)

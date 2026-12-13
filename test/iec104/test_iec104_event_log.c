@@ -286,6 +286,36 @@ void test_silent_crc_loss_cannot_acknowledge_an_identical_older_record(void)
     TEST_ASSERT_EQUAL_UINT16(first, seq);
 }
 
+/* F04: Kaydin CRC'si Flash'a iner ama surucu hata doner. Sonraki kalici
+ * (DIN) kayit icin yazmadan once kalicilastirilan replay araligi, kaydin
+ * gercekte aldigi seq'i kapsamali; yoksa kayit yeniden acilista gonderilmez. */
+void test_durable_record_after_landed_crc_error_stays_in_replay_range(void)
+{
+    const fault_log_t fault = {.fault_duration_ms = 100U};
+    uint16_t first;
+    TEST_ASSERT_TRUE(iec104_event_log_add(&fault, &first));
+    TEST_ASSERT_EQUAL_INT(0, iec104_event_log_sync());
+
+    /* Ikinci kaydin CRC programi (2. cagri) tamamen iner, hata doner. */
+    failed_program_call = program_calls + 2U;
+    torn_program_bytes = LOG_CRC_SIZE;
+    TEST_ASSERT_FALSE(iec104_event_log_add(&fault, NULL));
+    failed_program_call = 0U;
+    torn_program_bytes = 0U;
+
+    const iec104_din_record_t din = {.channel = 2U, .active = 1U};
+    uint16_t din_seq = 0U;
+    TEST_ASSERT_TRUE(iec104_event_log_add_din(&din, &din_seq));
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)(first + 2U), din_seq);
+
+    reboot_fixture();
+    iec104_event_record_t stored;
+    uint16_t seq;
+    TEST_ASSERT_TRUE(iec104_event_log_read_newest_unsent(&stored, &seq));
+    TEST_ASSERT_EQUAL_UINT16(din_seq, seq);
+    TEST_ASSERT_EQUAL_UINT8(IEC104_EVENT_DIN_CHANGE, stored.kind);
+}
+
 void test_inner_crc_and_unknown_kind_are_skipped_even_with_valid_outer_crc(void)
 {
     for (uint8_t fault = 0U; 2U > fault; fault++)

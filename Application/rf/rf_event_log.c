@@ -72,42 +72,13 @@ bool rf_event_log_init(void)
     return LOG_OK == log_init(&event_log, &config);
 }
 
-typedef struct
-{
-    const uint8_t *data;
-    uint32_t seq;
-    bool matched;
-} readback_t;
-
-static void verify_record(const void *payload, uint32_t length,
-                          uint32_t seq, void *context)
-{
-    readback_t *readback = context;
-
-    readback->matched = (RF_SCP_EVENT_SIZE == length) &&
-                        (readback->seq == seq) &&
-                        (0 == memcmp(payload, readback->data, length));
-}
-
 bool rf_event_log_append(const uint8_t *data, size_t length)
 {
     rf_scp_event_t event;
-    log_page_ctx_t page = {0};
-    readback_t readback =
-    {
-        .data = data,
-        .seq = log_get_next_seq(&event_log),
-        .matched = false
-    };
 
-    if ((RF_CMD_OK != rf_scp_decode_event(data, length, &event)) ||
-        (LOG_OK != log_write(&event_log, data)))
-    {
-        return false;
-    }
-    return (LOG_OK == log_read_last(&event_log, 1U, verify_record,
-                                    &readback, &page)) &&
-           (1U == page.page_count) && readback.matched;
+    /* Kayit en yeni kayit olarak geri okunup bayt bayt karsilastirilir. */
+    return (RF_CMD_OK == rf_scp_decode_event(data, length, &event)) &&
+           (LOG_OK == log_write_verified(&event_log, data));
 }
 
 typedef struct

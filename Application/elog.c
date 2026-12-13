@@ -121,17 +121,28 @@ void elog_init(void)
         return;
     }
 
+    uint16_t next_seq = 0U;
+
+    (void)elog_get_next_seq(&next_seq);
     CSLOG("Error log system initialized.\r\n");
     CSLOG("Capacity: %u entries, next seq: %u\r\n",
-          elog_get_capacity(), elog_get_next_seq());
+          elog_get_capacity(), next_seq);
 }
 
 void elog_add(elog_code_t _code, elog_level_t level, const void *data, size_t data_len)
 {
     elog_entry_t entry = {0};
 
+    uint16_t entry_id = 0U;
+
+    /* Seq alinamazsa (belirsiz yazmadan sonra Flash okunamadi) kayit
+     * yanlis kimlikle yazilmaz. */
+    if (!elog_get_next_seq(&entry_id))
+    {
+        return;
+    }
     entry.timestamp = elog_timestamp_now();
-    entry.entry_id = (uint16_t)(log_get_next_seq(&elog_ctx) & 0xFFFFU);
+    entry.entry_id = entry_id;
     entry.level = (uint8_t)level;
     entry.code = (uint8_t)_code;
     if ((data != NULL) && (data_len > 0U))
@@ -152,7 +163,13 @@ void elog_add_entry(const elog_entry_t *entry)
 
     /* entry_id is auto-assigned from the ring sequence number. */
     elog_entry_t copy = *entry;
-    copy.entry_id = (uint16_t)(log_get_next_seq(&elog_ctx) & 0xFFFFU);
+    uint16_t     entry_id = 0U;
+
+    if (!elog_get_next_seq(&entry_id))
+    {
+        return;
+    }
+    copy.entry_id = entry_id;
     elog_write_entry(&copy);
 }
 
@@ -163,9 +180,15 @@ bool elog_log_rf_commit(uint8_t line, uint8_t feeder, uint8_t group_id, uint16_t
     {
         return false;
     }
+    uint16_t entry_id = 0U;
+
+    if (!elog_get_next_seq(&entry_id))
+    {
+        return false;
+    }
     const bool has_time = rtc_hw_is_valid();
     elog_entry_t entry = {.timestamp = has_time ? elog_timestamp_now() : 0U,
-        .entry_id = (uint16_t)log_get_next_seq(&elog_ctx), .level = ELOG_LEVEL_INFO, .code = ELOG_RF_CFG_COMMIT};
+        .entry_id = entry_id, .level = ELOG_LEVEL_INFO, .code = ELOG_RF_CFG_COMMIT};
     entry.info[0] = line;
     entry.info[1] = feeder;
     entry.info[2] = group_id;
@@ -343,13 +366,19 @@ bool elog_clear(void)
     return true;
 }
 
-uint16_t elog_get_next_seq(void)
+bool elog_get_next_seq(uint16_t *seq)
 {
-    if (!log_is_initialized(&elog_ctx))
+    if (seq == NULL)
     {
-        return 0U;
+        return false;
     }
-    return (uint16_t)log_get_next_seq(&elog_ctx);
+    const log_status_t st = log_get_next_seq(&elog_ctx, seq);
+
+    if ((st != LOG_OK) && (st != LOG_ERR_NOT_INITIALIZED))
+    {
+        CSLOG_ERR("[ELOG] next seq failed (%d)\r\n", (int)st);
+    }
+    return st == LOG_OK;
 }
 
 uint32_t elog_get_stored_count(void)
@@ -742,8 +771,16 @@ static void elog_shell_info(int argc, char **argv)
     SHELL_LOG("       ERROR LOG SYSTEM STATUS\r\n");
     SHELL_LOG("========================================\r\n");
     SHELL_LOG("Status           : INITIALIZED (append-only ring)\r\n");
-    SHELL_LOG("Next Seq         : %u (wraps at 65535)\r\n",
-              elog_get_next_seq());
+    uint16_t next_seq = 0U;
+
+    if (elog_get_next_seq(&next_seq))
+    {
+        SHELL_LOG("Next Seq         : %u (wraps at 65535)\r\n", next_seq);
+    }
+    else
+    {
+        SHELL_LOG("Next Seq         : unknown (flash read failed)\r\n");
+    }
     SHELL_LOG("Stored Entries   : %lu / %u\r\n",
               elog_get_stored_count(), elog_get_capacity());
 
@@ -874,8 +911,9 @@ static void elog_shell_clear(int argc, char **argv)
         return;
     }
 
-    uint16_t count = elog_get_next_seq();
+    uint16_t count = 0U;
 
+    (void)elog_get_next_seq(&count);
     if (elog_clear())
     {
         SHELL_LOG("\r\nCleared log (seq was at %u).\r\n", count);

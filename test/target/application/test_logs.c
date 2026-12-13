@@ -155,7 +155,8 @@ void test_populate_logs(uint16_t count)
         return;
     }
     
-    uint16_t initial_count = elog_get_next_seq();
+    uint16_t initial_count = 0U;
+    (void)elog_get_next_seq(&initial_count);
     SHELL_LOG("Initial next seq: %u\r\n", initial_count);
     SHELL_LOG("Capacity: %u\r\n", elog_get_capacity());
     SHELL_LOG("\r\nGenerating %u fault records...\r\n\r\n", count);
@@ -188,7 +189,8 @@ void test_populate_logs(uint16_t count)
         }
     }
     
-    uint16_t final_count = elog_get_next_seq();
+    uint16_t final_count = 0U;
+    (void)elog_get_next_seq(&final_count);
     SHELL_LOG("\r\n========================================\r\n");
     SHELL_LOG("Final next seq: %u\r\n", final_count);
     SHELL_LOG("Entries added: %u\r\n", final_count - initial_count);
@@ -237,7 +239,8 @@ void test_populate_syslogs(uint16_t count)
     };
     const uint8_t msg_count = sizeof(system_messages) / sizeof(system_messages[0]);
     
-    uint16_t initial_count = elog_get_next_seq();
+    uint16_t initial_count = 0U;
+    (void)elog_get_next_seq(&initial_count);
     SHELL_LOG("Initial next seq: %u\r\n", initial_count);
     SHELL_LOG("\r\nGenerating %u system logs...\r\n\r\n", count);
     
@@ -273,7 +276,8 @@ void test_populate_syslogs(uint16_t count)
         }
     }
     
-    uint16_t final_count = elog_get_next_seq();
+    uint16_t final_count = 0U;
+    (void)elog_get_next_seq(&final_count);
     SHELL_LOG("\r\n========================================\r\n");
     SHELL_LOG("Final next seq: %u\r\n", final_count);
     SHELL_LOG("========================================\r\n\r\n");

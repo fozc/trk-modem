@@ -102,7 +102,6 @@ typedef struct
     uint32_t skip;
     runtime_stats_t *out;
     bool valid;
-    uint32_t sequence;
 } read_context_t;
 
 static void read_record(const void *payload, uint32_t length,
@@ -110,6 +109,7 @@ static void read_record(const void *payload, uint32_t length,
 {
     read_context_t *reader = context;
     const uint8_t *data = payload;
+    (void)seq;
     if (reader->skip != 0U)
     {
         reader->skip--;
@@ -131,7 +131,6 @@ static void read_record(const void *payload, uint32_t length,
     {
         reader->out->counters[index] = get_u32(data + 8U + (index * 4U));
     }
-    reader->sequence = seq;
     reader->valid = true;
 }
 
@@ -170,7 +169,6 @@ bool runtime_stats_save(void)
 {
     uint8_t payload[STATS_PAYLOAD_SIZE];
     runtime_stats_t record;
-    runtime_stats_t verified;
     if (!storage_ready)
     {
         return false;
@@ -182,19 +180,8 @@ bool runtime_stats_save(void)
         return false;
     }
     encode(&record, payload);
-    const uint32_t sequence = log_get_next_seq(&stats_log);
-    log_page_ctx_t page = {0};
-    read_context_t reader = {.skip = 0U, .out = &verified, .valid = false};
-    if ((log_write(&stats_log, payload) != LOG_OK) ||
-        (log_read_last(&stats_log, 1U, read_record, &reader,
-                       &page) != LOG_OK) ||
-        !reader.valid || (reader.sequence != sequence))
-    {
-        return false;
-    }
-    uint8_t readback[STATS_PAYLOAD_SIZE];
-    encode(&verified, readback);
-    return memcmp(payload, readback, sizeof(payload)) == 0;
+    /* Kayit en yeni kayit olarak geri okunup bayt bayt karsilastirilir. */
+    return log_write_verified(&stats_log, payload) == LOG_OK;
 }
 
 bool runtime_stats_init(void)

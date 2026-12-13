@@ -106,9 +106,15 @@ static bool iec104_elog_add(iec104_elog_code_t code, iec104_elog_level_t level,
                             const void *data, size_t data_len)
 {
     iec104_elog_entry_t entry = {0};
+    uint16_t            entry_id = 0U;
 
+    /* Seq alinamazsa kayit yanlis kimlikle yazilmaz. */
+    if (!iec104_elog_get_next_seq(&entry_id))
+    {
+        return false;
+    }
     entry.timestamp = iec104_elog_timestamp_now();
-    entry.entry_id = (uint16_t)(log_get_next_seq(&iec104_elog_ctx) & 0xFFFFU);
+    entry.entry_id = entry_id;
     entry.level = (uint8_t)level;
     entry.code = (uint8_t)code;
     if ((data != NULL) && (data_len > 0U))
@@ -291,13 +297,19 @@ bool iec104_elog_clear(void)
     return true;
 }
 
-uint16_t iec104_elog_get_next_seq(void)
+bool iec104_elog_get_next_seq(uint16_t *seq)
 {
-    if (!log_is_initialized(&iec104_elog_ctx))
+    if (seq == NULL)
     {
-        return 0U;
+        return false;
     }
-    return (uint16_t)log_get_next_seq(&iec104_elog_ctx);
+    const log_status_t st = log_get_next_seq(&iec104_elog_ctx, seq);
+
+    if ((st != LOG_OK) && (st != LOG_ERR_NOT_INITIALIZED))
+    {
+        CSLOG_ERR("[IEC104ELOG] next seq failed (%d)\r\n", (int)st);
+    }
+    return st == LOG_OK;
 }
 
 static void iec104_elog_count_visitor(const void *payload, uint32_t payload_size,
@@ -636,8 +648,16 @@ static int iec104_elog_shell_handler(int argc, char *argv[])
         SHELL_LOG("        IEC104 ELOG STATUS\r\n");
         SHELL_LOG("========================================\r\n");
         SHELL_LOG("Status           : INITIALIZED (append-only ring)\r\n");
-        SHELL_LOG("Next Seq         : %u (wraps at 65535)\r\n",
-                  iec104_elog_get_next_seq());
+        uint16_t next_seq = 0U;
+
+        if (iec104_elog_get_next_seq(&next_seq))
+        {
+            SHELL_LOG("Next Seq         : %u (wraps at 65535)\r\n", next_seq);
+        }
+        else
+        {
+            SHELL_LOG("Next Seq         : unknown (flash read failed)\r\n");
+        }
         SHELL_LOG("Stored Entries   : %lu / %u\r\n",
                   iec104_elog_get_stored_count(), iec104_elog_get_capacity());
         SHELL_LOG("========================================\r\n\r\n");
@@ -682,9 +702,12 @@ void iec104_elog_init(void)
         return;
     }
 
+    uint16_t next_seq = 0U;
+
+    (void)iec104_elog_get_next_seq(&next_seq);
     CSLOG("IEC104 elog system initialized.\r\n");
     CSLOG("Capacity: %u entries, next seq: %u\r\n",
-          iec104_elog_get_capacity(), iec104_elog_get_next_seq());
+          iec104_elog_get_capacity(), next_seq);
 }
 
 void iec104_elog_shell_init(void)

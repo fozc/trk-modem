@@ -61,6 +61,11 @@ projeye özel kurallar zorunludur.
   | — | `STM32U375VETX_RAM.ld` | RAM | Yalnız RAM'de debug |
 - Vendor HAL, CMSIS ve kullanılan kütüphanelerin sürümleri: `Drivers/`
   altındaki STM32U3 HAL/LL ve CMSIS. Sürüm: TODO.
+- `Application/libs/spi_flash_log.c/.h`: `github.com/fozc/spi-flash-logger`
+  deposunun `35ebf20` commit'indeki `src/` dosyalarının birebir kopyasıdır.
+  Modemde değiştirilmemeli; düzeltme ana depoda yapılıp yeni sürüm
+  buraya kopyalanmalıdır. `test/libs/test_spi_flash_log.c` aynı commit'teki
+  `test/test_spi_flash_log_faults.c` dosyasından alınmıştır.
 
 Mevcut derleme sistemi korunmalıdır.
 
