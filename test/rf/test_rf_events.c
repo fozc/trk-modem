@@ -1199,23 +1199,22 @@ void test_failed_online_send_remains_in_replay_without_blocking_consumption(void
     verify_head_then_expect_consume(36U);
 }
 
-void test_replay_sync_failure_retries_without_appending_or_sending_again(void)
+void test_fault_store_writes_no_extra_replay_sync(void)
 {
+    /* Replay araligi olay kaydinin icinde yazimdan once kalici olur; STORE
+     * ek bir iec104_event_log_sync() cagrisi yapmamalidir. */
     start_read(36U, 37U);
     scp_packet_t packet = capture(RF_SCP_CMD_LOG_READ_RANGE, SCP_TYPE_ACK);
 
+    link_active = true;
     iec104_event_log_sync_StopIgnore();
-    iec104_event_log_sync_ExpectAndReturn(-1);
-    iec104_event_log_sync_ExpectAndReturn(0);
     respond(&packet);
-    rf_events_process(tick);
-    TEST_ASSERT_EQUAL_UINT32(2U, requests);
-    tick = 60000U;
     rf_events_process(tick);
     TEST_ASSERT_EQUAL_UINT32(1U, raw_writes);
     TEST_ASSERT_EQUAL_UINT32(1U, fault_writes);
     TEST_ASSERT_EQUAL_UINT32(1U, replay_writes);
-    confirm_consumption();
+    TEST_ASSERT_EQUAL_UINT32(1U, emit_calls);
+    verify_head_then_expect_consume(36U);
 }
 
 void test_replay_write_failure_holds_tail_and_keeps_both_previous_writes(void)
@@ -1484,25 +1483,43 @@ void test_failed_alarm_queue_holds_tail_and_does_not_acknowledge_receipt(void)
     confirm_consumption();
 }
 
-void test_alarm_sync_failure_retries_without_adding_or_sending_twice(void)
+void test_alarm_delivery_writes_no_extra_replay_sync(void)
 {
     scp_packet_t packet = alarm_packet();
     link_active = true;
     iec104_event_log_sync_StopIgnore();
-    iec104_event_log_sync_ExpectAndReturn(-1);
-    iec104_event_log_sync_ExpectAndReturn(0);
     start_read(36U, 37U);
     respond(&packet);
     rf_events_process(tick);
-    rf_phase_data_t data;
-    TEST_ASSERT_TRUE(rf_get_source_data(5U, tick, &data));
-    TEST_ASSERT_TRUE(data.trip_failure_latched);
-    tick = 60000U;
-    rf_events_process(tick);
     TEST_ASSERT_EQUAL_size_t(1U, alarm_writes);
     TEST_ASSERT_EQUAL_size_t(1U, alarm_emit_calls);
-    TEST_ASSERT_TRUE(rf_get_source_data(5U, tick, &data));
-    TEST_ASSERT_TRUE(data.trip_failure_latched);
+    TEST_ASSERT_TRUE(rf_alarm_is_idle());
+    verify_head_then_expect_consume(36U);
+}
+
+void test_alarm_failure_after_fault_retry_does_not_readd_fault_event(void)
+{
+    /* Ayni kayit hem ariza hem alarm uretir. Alarm asamasi basarisiz olunca
+     * yeniden deneme ariza ve olay kaydini ikinci kez eklememelidir. */
+    scp_packet_t packet = alarm_packet();
+    packet.data[7] = 101U;
+    update_crc(&packet);
+    start_read(36U, 37U);
+    respond(&packet);
+    alarm_success = false;
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_size_t(1U, fault_writes);
+    TEST_ASSERT_EQUAL_size_t(1U, replay_writes);
+    TEST_ASSERT_EQUAL_size_t(1U, alarm_writes);
+    TEST_ASSERT_EQUAL_size_t(0U, consume_requests);
+    alarm_success = true;
+    tick = 60000U;
+    rf_events_process(tick);
+    TEST_ASSERT_EQUAL_size_t(1U, raw_writes);
+    TEST_ASSERT_EQUAL_size_t(1U, fault_writes);
+    TEST_ASSERT_EQUAL_size_t(1U, replay_writes);
+    TEST_ASSERT_EQUAL_size_t(2U, alarm_writes);
+    verify_head_then_expect_consume(36U);
 }
 
 void test_acknowledged_duplicate_alarm_does_not_reopen_or_enqueue_again(void)
@@ -3008,39 +3025,6 @@ void test_batch_second_alarm_add_failure_holds_tail_and_keeps_first(void)
     TEST_ASSERT_EQUAL_size_t(3U, alarm_writes);
     assert_alarm_record(&written_alarms[0], 0U, 10000U);
     assert_alarm_record(&written_alarms[2], 1U, 10001U);
-    verify_head_then_expect_consume(36U);
-    TEST_ASSERT_EQUAL_UINT32(138U, read_u32(request.data));
-}
-
-void test_batch_second_alarm_sync_failure_recovers_without_readding_first(void)
-{
-    /* iec104_event_log_sync call order is deterministic: record 1 fault
-     * path, record 1 alarm delivery, record 2 fault path, record 2 alarm
-     * delivery (FAILS), then the retry re-enters save_fault first and the
-     * alarm delivery second — the already-added record is reused. */
-    enable_phase2_binding();
-    rf_init();
-    scp_packet_t packet = alarm_batch(101U, 1U, 101U, 2U, 1001U);
-    iec104_event_log_sync_StopIgnore();
-    iec104_event_log_sync_ExpectAndReturn(0);
-    iec104_event_log_sync_ExpectAndReturn(0);
-    iec104_event_log_sync_ExpectAndReturn(0);
-    iec104_event_log_sync_ExpectAndReturn(-1);
-    iec104_event_log_sync_ExpectAndReturn(0);   /* retry: save_fault */
-    iec104_event_log_sync_ExpectAndReturn(0);   /* retry: alarm delivery */
-
-    start_read(36U, 38U);
-    respond(&packet);
-    rf_events_process(tick);      /* Record 1 fully delivered. */
-    rf_events_process(tick);      /* Record 2 sync fails; tail held. */
-    TEST_ASSERT_EQUAL_size_t(2U, alarm_writes);
-    TEST_ASSERT_FALSE(rf_alarm_is_idle());   /* Record 2 still pending. */
-    TEST_ASSERT_EQUAL_size_t(0U, consume_requests);
-    tick += 60000U;
-    rf_events_process(tick);      /* Retry syncs the already-added record. */
-    TEST_ASSERT_EQUAL_size_t(2U, alarm_writes);
-    assert_alarm_record(&written_alarms[0], 0U, 10000U);
-    assert_alarm_record(&written_alarms[1], 1U, 10001U);
     verify_head_then_expect_consume(36U);
     TEST_ASSERT_EQUAL_UINT32(138U, read_u32(request.data));
 }

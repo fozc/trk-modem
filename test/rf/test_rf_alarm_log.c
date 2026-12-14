@@ -6,7 +6,7 @@
  *              fatihozcan@gmail.com
  *
  * Observe the real rf_alarm deliver() announcement through CSLOG macros
- * compiled IN (per-file -UNO_CONSOLE_LOG): text, color, silence on sync
+ * compiled IN (per-file -UNO_CONSOLE_LOG): text, color, silence on storage
  * failure and on log level OFF, and no duplication on retry.
  */
 
@@ -230,18 +230,19 @@ void test_deliver_announces_active_once_in_red(void)
     TEST_ASSERT_EQUAL_size_t(1U, ack_calls);
 }
 
-void test_sync_failure_stays_silent_until_retry_succeeds_once(void)
+void test_storage_failure_stays_silent_until_retry_succeeds_once(void)
 {
     rf_scp_event_t event = alarm_event();
 
+    /* Teslim ek sync yapmaz; tek kalici adim olay kaydinin eklenmesidir. */
     elog_log_rf_trip_failure_StopIgnore();
     iec104_event_log_sync_StopIgnore();
-    iec104_event_log_sync_ExpectAndReturn(-1);
-    iec104_event_log_sync_ExpectAndReturn(0);
     elog_log_rf_trip_failure_Expect(1U, 1U, true);
+    add_alarm_ok = false;
     TEST_ASSERT_FALSE(rf_alarm_record(&event));
     TEST_ASSERT_EQUAL_size_t(0U, log_count);
     TEST_ASSERT_FALSE(rf_alarm_is_idle());
+    add_alarm_ok = true;
     tick = 60000U;
     rf_alarm_process(tick);
     TEST_ASSERT_EQUAL_size_t(1U, log_count);

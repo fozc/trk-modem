@@ -517,6 +517,10 @@ static bool build_fault(const rf_scp_event_t *event, rf_fault_class_t type,
     return false;
 }
 
+/* iec104_event_log_add() replay araligini yazimdan once zaten kalici
+ * yapar; ACK yolu da kendi senkronizasyonunu yapar. Burada ek sync gerekmez.
+ * replay_added, ayni kaydin alarm asamasi basarisiz olup yeniden
+ * denendiginde olay kaydinin ikinci kez eklenmesini onler. */
 static bool save_fault(void)
 {
     if (!fault_added)
@@ -543,7 +547,7 @@ static bool save_fault(void)
             (void)iec104_replay_send_record(&event, seq);
         }
     }
-    return 0 == iec104_event_log_sync();
+    return true;
 }
 
 #ifndef NO_CONSOLE_LOG
