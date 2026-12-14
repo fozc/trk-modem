@@ -114,6 +114,8 @@ class Device:
         self.lib.iec104_legacy_relay_state.restype = ctypes.c_uint32
         self.lib.iec104_legacy_emit_din.argtypes = [ctypes.c_uint8, ctypes.c_bool]
         self.lib.iec104_legacy_emit_din.restype = ctypes.c_bool
+        self.lib.iec104_legacy_set_sbo.argtypes = [ctypes.c_bool]
+        self.lib.iec104_legacy_set_sbo.restype = ctypes.c_bool
         for name in ("state", "close_reason", "reboot_count", "clock_count",
                      "acked_events"):
             function = getattr(self.lib, "iec104_legacy_" + name)
@@ -382,14 +384,42 @@ class LegacyIntegration(unittest.TestCase):
         self.assertEqual(self.device.invoke("clock_count"), 1, "Test command changed RTC")
         self.assertEqual(self.device.invoke("reboot_count"), 0)
 
-    def select_and_execute_relay(self):
+    def transmit_relay(self, is_sbo_active, select_and_execute):
+        """Cihaz modunu oturumdan once secer, c104 ile role 2'yi ON yapar."""
         import c104
+        self.assertTrue(self.device.invoke("set_sbo", is_sbo_active))
         self.connect_c104()
         station = self.connection.get_station(COMMON_ADDRESS)
+        mode = (c104.CommandMode.SELECT_AND_EXECUTE if select_and_execute
+                else c104.CommandMode.DIRECT)
         point = station.add_point(io_address=RELAY_IOAS[1], type=c104.Type.C_SC_NA_1,
-                                  command_mode=c104.CommandMode.SELECT_AND_EXECUTE)
+                                  command_mode=mode)
         point.value = True
         return point.transmit(cause=c104.Cot.ACTIVATION)
+
+    def select_and_execute_relay(self):
+        return self.transmit_relay(is_sbo_active=True, select_and_execute=True)
+
+    def relay_replies(self):
+        return [(f[8], f[15]) for f in asdu_frames(self.device.sent) if f[6] == C_SC_NA_1]
+
+    def test_c104_relay_direct_execute_completes_in_master(self):
+        # SBO kapali: tek EXECUTE ACT_CON ve ACT_TERM ile tamamlanir.
+        self.assertTrue(self.transmit_relay(is_sbo_active=False, select_and_execute=False))
+        wait_until(lambda: self.device.invoke("relay_state", 1) == 1)
+        self.assertEqual(self.device.invoke("relay_state", 0), 0, "Wrong relay changed")
+        self.assertEqual(self.relay_replies(), [(COT_ACTCON, 0x01), (COT_ACTTERM, 0x01)])
+
+    def test_c104_relay_select_rejected_when_sbo_disabled(self):
+        # SBO kapali cihaz SELECT'e olumsuz ACT_CON verir; master execute gondermez.
+        self.assertFalse(self.transmit_relay(is_sbo_active=False, select_and_execute=True))
+        self.assertEqual(self.relay_replies(), [(COT_ACTCON | PN_BIT, 0x81)])
+        self.assertEqual(self.device.invoke("relay_state", 1), 0)
+
+    def test_c104_relay_direct_execute_rejected_when_sbo_enabled(self):
+        self.assertFalse(self.transmit_relay(is_sbo_active=True, select_and_execute=False))
+        self.assertEqual(self.relay_replies(), [(COT_ACTCON | PN_BIT, 0x01)])
+        self.assertEqual(self.device.invoke("relay_state", 1), 0)
 
     def test_c104_relay_select_and_execute_switches_only_target(self):
         self.select_and_execute_relay()

@@ -45,6 +45,7 @@ typedef struct
 } legacy_fixture_t;
 
 static legacy_fixture_t fixture;
+static iec104_config_t   legacy_config;
 
 static int capture_frame(const uint8_t *data, uint16_t length)
 {
@@ -154,7 +155,7 @@ bool iec104_legacy_start(uint8_t k_max, uint8_t w_max, uint16_t t1_s,
         .set_relay                = set_relay,
         .get_din_states           = read_din_states,
     };
-    const iec104_config_t config = {
+    legacy_config = (iec104_config_t){
         .common_address      = 1U,
         .originator_address  = 0U,
         .k_max               = k_max,
@@ -166,9 +167,16 @@ bool iec104_legacy_start(uint8_t k_max, uint8_t w_max, uint16_t t1_s,
         .sbo_execute_timeout = 10U,
     };
 
-    iec104_init(&io, &config);
+    iec104_init(&io, &legacy_config);
 
     return configure_lines() && iec104_apply_local_io(&local_io);
+}
+
+bool iec104_legacy_set_sbo(bool is_active)
+{
+    legacy_config.is_sbo_active = is_active ? 1U : 0U;
+
+    return iec104_apply_config(&legacy_config);
 }
 
 size_t iec104_legacy_feed(const uint8_t *data, size_t length, uint32_t now_ms)

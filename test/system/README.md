@@ -66,15 +66,21 @@ Röle koşusu RTU konsolu için ayrıca `pyserial` kullanır.
    ```
 
 3. Röle kumandasını denemek için `--relay-test` ve RTU konsolunu ekleyin.
-   Betik her iki röleyi sırayla değiştirir. Test bitince ilk durumların
-   geri geldiğini konsoldan kontrol edin.
+   `--relay-mode` cihazın IEC104 SBO ayarıyla aynı olmalıdır: SBO kapalıysa
+   `direct` (fabrika varsayılanı, parametre verilmezse bu kullanılır), SBO
+   açıksa `sbo`. Betik önce çıkışı değiştirmeyen bir komutla modu doğrular;
+   mod uyuşmazsa röleye dokunmadan `Relay mode mismatch` hatası verir.
+   Ardından her iki röleyi sırayla değiştirir ve her röleden sonra, hata
+   olsa da, ilk durumları geri yükleyip konsoldan doğrular. Geri yükleme
+   başarısızsa `Initial relay states could not be restored` yazılır; bu
+   durumda röleleri elle ilk durumlarına alın.
 
    ```powershell
-   python test/system/run_device.py relay-din --host 192.0.2.1 --ca 1 --console COM18 --relay-test
+   python test/system/run_device.py relay-din --host 192.0.2.1 --ca 1 --console COM18 --relay-test --relay-mode direct
    ```
 
    ```sh
-   sh test/system/run_device.sh relay-din --host 192.0.2.1 --ca 1 --console COM18 --relay-test
+   sh test/system/run_device.sh relay-din --host 192.0.2.1 --ca 1 --console COM18 --relay-test --relay-mode sbo
    ```
 
 4. Bağlantı açıkken DIN bildirimi için `--din-changes` kullanın. Betiğin
@@ -91,7 +97,8 @@ Röle koşusu RTU konsolu için ayrıca `pyserial` kullanır.
 | Koşu | Başarı ölçütü |
 |---|---|
 | GI20 | Olumlu ACT_CON ve ACT_TERM arasındaki yanıtta dört DIN IOA'sı birer kez, geçerli kaliteyle ve Type 1 olarak gelir. Röle IOA'ları komut adresidir. |
-| Röle | Type 45 SBO (Select Before Operate) akışında seçimsiz Execute reddedilir. Select röle durumunu değiştirmez. Geçerli Execute yalnız hedef röleyi değiştirir ve başlangıç durumu geri okunur. |
+| Röle, `direct` | Select reddedilir ve röle durumunu değiştirmez. Tek Execute yalnız hedef röleyi değiştirir, ACT_TERM ile tamamlanır ve başlangıç durumu geri okunur. |
+| Röle, `sbo` | Type 45 SBO (Select Before Operate) akışında seçimsiz Execute reddedilir. Select röle durumunu değiştirmez. Geçerli Execute yalnız hedef röleyi değiştirir ve başlangıç durumu geri okunur. |
 | DIN bildirimi | Her hareket doğru IOA ve değerle, Type 30/COT 3 olarak ve geçerli CP56Time2a damgasıyla gelir. Son GI20, başlangıç değerlerine döner. |
 
 Başarılı kontroller `PASS`, hata `FAIL` olarak yazılır. Betik başarıda

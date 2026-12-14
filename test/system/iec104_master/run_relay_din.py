@@ -1,4 +1,4 @@
-"""Bench acceptance for IEC104 relay SBO and timestamped digital inputs."""
+"""Bench acceptance for IEC104 relay commands (direct or SBO) and timestamped digital inputs."""
 
 import argparse
 import datetime
@@ -101,51 +101,117 @@ def relay_states(console):
     return states
 
 
-def relay_command(wire, ioa, state, *, select, negative=False):
+RELAY_MODES = ("direct", "sbo")
+
+
+def send_single_command(wire, ioa, state, *, select):
+    """Type 45 gonderir; olumlu ACT_CON ise True doner.
+
+    Kabul edilen Execute ayni nesneyi tasiyan ACT_TERM ile tamamlanmalidir.
+    """
     sco = int(state) | (0x80 if select else 0)
     started = time.monotonic()
     wire.command(SINGLE_COMMAND, ioa.to_bytes(3, "little") + bytes((sco,)))
     _, reply = receive_asdu(wire, lambda asdu: asdu["type"] == SINGLE_COMMAND,
                             started)
     expected_object = {"ioa": ioa, "raw_rest_hex": f"{sco:02x}"}
-    if (reply["cot"] != 7 or reply.get("objects") != [expected_object]
-            or reply["pn"] != int(negative)):
+    if reply["cot"] != 7 or reply.get("objects") != [expected_object]:
         raise RuntimeError(f"Unexpected Type 45 confirmation: {reply}")
-    if select or negative:
-        return
-    # Kabul edilen Execute ayni nesneyi tasiyan ACT_TERM ile tamamlanir.
-    _, termination = receive_asdu(
-        wire, lambda asdu: asdu["type"] == SINGLE_COMMAND and asdu["cot"] == 10,
-        started)
-    if termination["pn"] or termination.get("objects") != [expected_object]:
-        raise RuntimeError(f"Unexpected Type 45 termination: {termination}")
+    accepted = not reply["pn"]
+    if accepted and not select:
+        _, termination = receive_asdu(
+            wire, lambda asdu: asdu["type"] == SINGLE_COMMAND and asdu["cot"] == 10,
+            started)
+        if termination["pn"] or termination.get("objects") != [expected_object]:
+            raise RuntimeError(f"Unexpected Type 45 termination: {termination}")
+    return accepted
 
 
-def check_relays(wire, console, ioas=RELAY_IOAS):
+def relay_command(wire, ioa, state, *, select, negative=False):
+    if send_single_command(wire, ioa, state, select=select) == negative:
+        kind = "Select" if select else "Execute"
+        raise RuntimeError(f"{kind} at IOA {ioa} was "
+                           f"{'accepted' if negative else 'rejected'}")
+
+
+def check_relay_mode(wire, ioa, current, mode):
+    """Cikisi degistirmeden cihazin komut modunu dogrular.
+
+    SBO beklenirken mevcut durumu tasiyan secimsiz Execute gonderilir:
+    DIRECT cihaz kabul eder ama cikis zaten bu durumdadir. DIRECT beklenirken
+    mevcut durum icin Select gonderilir: SBO cihaz secer, cikisa dokunmaz.
+    """
+    if mode == "sbo":
+        if send_single_command(wire, ioa, current, select=False):
+            raise RuntimeError("Relay mode mismatch: device accepts direct "
+                               "Execute (SBO disabled); rerun with --relay-mode direct")
+    elif send_single_command(wire, ioa, current, select=True):
+        raise RuntimeError("Relay mode mismatch: device accepts Select "
+                           "(SBO enabled); rerun with --relay-mode sbo")
+
+
+def set_relay(wire, ioa, state, mode):
+    if mode == "sbo":
+        relay_command(wire, ioa, state, select=True)
+    relay_command(wire, ioa, state, select=False)
+
+
+def restore_relays(wire, console, initial, ioas, mode):
+    try:
+        current = relay_states(console)
+        for channel, ioa in enumerate(ioas, start=1):
+            if current[channel] != initial[channel]:
+                set_relay(wire, ioa, initial[channel], mode)
+        restored = relay_states(console)
+    except (OSError, RuntimeError, ValueError) as error:
+        raise RuntimeError(f"Initial relay states could not be restored: {error}") from error
+    if restored != initial:
+        raise RuntimeError("Initial relay states could not be restored: "
+                           f"initial {initial}, now {restored}")
+
+
+def exercise_relay(wire, console, initial, channel, ioa, mode):
+    desired = not initial[channel]
+    if mode == "sbo":
+        relay_command(wire, ioa, desired, select=False, negative=True)
+        if relay_states(console) != initial:
+            raise RuntimeError("Unselected Execute changed a relay")
+        relay_command(wire, ioa, desired, select=True)
+        if relay_states(console) != initial:
+            raise RuntimeError("Select changed a relay")
+    else:
+        relay_command(wire, ioa, desired, select=True, negative=True)
+        if relay_states(console) != initial:
+            raise RuntimeError("Rejected Select changed a relay")
+    relay_command(wire, ioa, desired, select=False)
+    if relay_states(console) != {**initial, channel: desired}:
+        raise RuntimeError(f"Execute did not change only relay {channel}")
+    if mode == "sbo":
+        relay_command(wire, ioa, desired, select=False, negative=True)
+
+
+def check_relays(wire, console, ioas=RELAY_IOAS, mode="sbo"):
+    if mode not in RELAY_MODES:
+        raise ValueError(f"Unknown relay mode: {mode}")
     initial = relay_states(console)
+    check_relay_mode(wire, ioas[0], initial[1], mode)
+    if relay_states(console) != initial:
+        raise RuntimeError("Relay mode probe changed a relay")
     for channel, ioa in enumerate(ioas, start=1):
-        desired = not initial[channel]
+        error = None
         try:
-            relay_command(wire, ioa, desired, select=False, negative=True)
-            if relay_states(console) != initial:
-                raise RuntimeError("Unselected Execute changed a relay")
-            relay_command(wire, ioa, desired, select=True)
-            if relay_states(console) != initial:
-                raise RuntimeError("Select changed a relay")
-            relay_command(wire, ioa, desired, select=False)
-            if relay_states(console) != {**initial, channel: desired}:
-                raise RuntimeError(f"Execute did not change only relay {channel}")
-            relay_command(wire, ioa, desired, select=False, negative=True)
-        finally:
-            current = relay_states(console)
-            for changed_channel, changed_ioa in enumerate(ioas, start=1):
-                previous = initial[changed_channel]
-                if current[changed_channel] != previous:
-                    relay_command(wire, changed_ioa, previous, select=True)
-                    relay_command(wire, changed_ioa, previous, select=False)
-            if relay_states(console) != initial:
-                raise RuntimeError("Initial relay states could not be restored")
-        print(f"PASS relay {channel} SBO, initial commanded state restored")
+            exercise_relay(wire, console, initial, channel, ioa, mode)
+        except (OSError, RuntimeError, ValueError) as exc:
+            error = exc
+        try:
+            restore_relays(wire, console, initial, ioas, mode)
+        except RuntimeError as restore_error:
+            if error is None:
+                raise
+            raise RuntimeError(f"{error}; {restore_error}") from error
+        if error is not None:
+            raise error
+        print(f"PASS relay {channel} {mode.upper()}, initial commanded state restored")
 
 
 def main():
@@ -158,6 +224,9 @@ def main():
     parser.add_argument("--din-ioas", nargs=4, type=int, default=DIN_IOAS)
     parser.add_argument("--relay-test", action="store_true",
                         help="Change relay outputs on an isolated test bench")
+    parser.add_argument("--relay-mode", choices=RELAY_MODES, default="direct",
+                        help="Device IEC104 SBO setting: direct (SBO off, factory "
+                             "default) or sbo (SBO on)")
     parser.add_argument("--din-changes", action="store_true",
                         help="Observe manually toggled inputs on the test bench")
     parser.add_argument("--din-timeout", type=float, default=30)
@@ -186,7 +255,7 @@ def main():
             check_din_changes(wire, states, args.din_timeout)
         if args.relay_test:
             console = console_io.open_console(args.console, run_dir / "console.log")
-            check_relays(wire, console, args.relay_ioas)
+            check_relays(wire, console, args.relay_ioas, args.relay_mode)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL: {error}")
         return 1

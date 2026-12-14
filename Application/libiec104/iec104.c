@@ -1273,7 +1273,12 @@ static void handle_relay_command(iec104_package_t *request)
     const bool on = sco.scs != 0U;
     const uint32_t now = millis();
     bool accepted = true;
-    if (sco.se_bit == SE_SELECT)
+    if (config.is_sbo_active == 0U)
+    {
+        /* SBO kapali: dogrudan komut. Secim istegi olumlu yanit almaz. */
+        accepted = (sco.se_bit != SE_SELECT) && iec_io.set_relay(channel, on);
+    }
+    else if (sco.se_bit == SE_SELECT)
     {
         *selection = (relay_selection_t){.selected = true, .on = on,
                                          .originator = originator, .selected_at = now};

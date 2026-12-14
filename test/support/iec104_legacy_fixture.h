@@ -39,6 +39,17 @@ extern "C"
 bool iec104_legacy_start(uint8_t k_max, uint8_t w_max, uint16_t t1_s,
                          uint16_t t2_s, uint16_t t3_s);
 
+/**
+ * @brief Role komut modunu secer (SBO veya dogrudan komut).
+ *
+ * Uretimdeki gibi yalniz aktif oturum yokken uygulanir.
+ *
+ * @param[in] is_active  true ise SELECT + EXECUTE, false ise dogrudan EXECUTE.
+ *
+ * @return Ayar uygulandiysa true.
+ */
+bool iec104_legacy_set_sbo(bool is_active);
+
 /** @brief TCP'den gelen baytlari uretimdeki RX girisine verir. */
 size_t iec104_legacy_feed(const uint8_t *data, size_t length, uint32_t now_ms);
 

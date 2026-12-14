@@ -3180,9 +3180,23 @@ static void setup_local_io(uint8_t window, uint32_t battery_ioa)
     io.get_din_states = fake_get_din;
     const iec104_config_t cfg = {.common_address = TEST_COMMON_ADDRESS,
         .k_max = window, .w_max = 32U, .t1_max = 15U, .t2_max = 10U,
-        .t3_max = 60U, .sbo_execute_timeout = 2U,
+        .t3_max = 60U, .sbo_execute_timeout = 2U, .is_sbo_active = 1U,
         .ioa_aku_uyarisi = iec104_make_ioa_3byte(battery_ioa)};
     iec104_init(&io, &cfg);
+    start_link();
+}
+
+/* Yerel IO oturumunu SBO kapali ayarla yeniden kurar. Ayar yalniz oturum
+ * disinda uygulanir; aktif oturumda reddedilmesi de burada dogrulanir. */
+static void setup_direct_relay(void)
+{
+    setup_local_io(64U, 0U);
+    const iec104_config_t cfg = {.common_address = TEST_COMMON_ADDRESS,
+        .k_max = 64U, .w_max = 32U, .t1_max = 15U, .t2_max = 10U,
+        .t3_max = 60U, .sbo_execute_timeout = 2U, .is_sbo_active = 0U};
+    TEST_ASSERT_FALSE(iec104_apply_config(&cfg));
+    iec104_reset();
+    TEST_ASSERT_TRUE(iec104_apply_config(&cfg));
     start_link();
 }
 
@@ -3313,6 +3327,83 @@ void test_relay_termination_follows_a_queued_confirmation(void)
     TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[term]));
     TEST_CHECK(IEC104_EVT_REQUEST_SOCKET_CLOSE != last_event,
                "the queued pair does not close the session");
+}
+
+void test_relay_direct_execute_switches_without_selection(void)
+{
+    setup_direct_relay();
+    const uint32_t relay = IEC104_RELAY_IOA_FIRST + 1U;
+
+    send_relay_request(relay, 5U, 0x01U, COT_ACTIVATION_CON, false);
+    const int con  = find_asdu(C_SC_NA_1, COT_ACTIVATION_CON);
+    const int term = find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM);
+    TEST_ASSERT_EQUAL_INT(con + 1, term);
+    TEST_ASSERT_EQUAL_UINT8(0U, frame_asdu_pn(tx_log[term]));
+    TEST_ASSERT_EQUAL_HEX8(0x02U, relay_mask);
+
+    /* Farkli originator ve ters yon secim gerektirmeden uygulanir. */
+    send_relay_request(relay, 6U, 0x00U, COT_ACTIVATION_CON, false);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM));
+    TEST_ASSERT_EQUAL_HEX8(0x00U, relay_mask);
+    TEST_ASSERT_EQUAL_UINT8(2U, relay_calls);
+}
+
+void test_relay_direct_mode_rejects_select_without_touching_relay(void)
+{
+    setup_direct_relay();
+    const uint32_t relay = IEC104_RELAY_IOA_FIRST;
+
+    send_relay_request(relay, 5U, 0x81U, COT_ACTIVATION_CON, true);
+    TEST_ASSERT_EQUAL_INT(-1, find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM));
+    TEST_ASSERT_EQUAL_UINT8(0U, relay_calls);
+
+    /* Reddedilen secim sonraki EXECUTE'u etkilemez. */
+    send_relay_request(relay, 5U, 0x01U, COT_ACTIVATION_CON, false);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, relay_mask);
+}
+
+void test_relay_direct_execute_rejected_by_relay_has_no_termination(void)
+{
+    setup_direct_relay();
+    relay_accepts = false;
+
+    send_relay_request(IEC104_RELAY_IOA_FIRST, 5U, 0x01U, COT_ACTIVATION_CON, true);
+    TEST_ASSERT_EQUAL_INT(-1, find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM));
+    TEST_ASSERT_EQUAL_UINT8(1U, relay_calls);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, relay_mask);
+}
+
+/* SCO: bit0 SCS, bit2-6 QU, bit7 S/E. QU 0 ve 3 kabul, 1 ve 2 (darbe) red. */
+void test_relay_direct_execute_accepts_only_steady_output_qualifiers(void)
+{
+    setup_direct_relay();
+    const uint32_t relay = IEC104_RELAY_IOA_FIRST;
+
+    send_relay_request(relay, 5U, 0x05U, COT_ACTIVATION_CON, true);
+    send_relay_request(relay, 5U, 0x09U, COT_ACTIVATION_CON, true);
+    TEST_ASSERT_EQUAL_UINT8(0U, relay_calls);
+
+    send_relay_request(relay, 5U, 0x0DU, COT_ACTIVATION_CON, false);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, relay_mask);
+    send_relay_request(relay, 5U, 0x00U, COT_ACTIVATION_CON, false);
+    TEST_ASSERT_EQUAL_HEX8(0x00U, relay_mask);
+    TEST_ASSERT_EQUAL_UINT8(2U, relay_calls);
+}
+
+void test_relay_sbo_select_rejects_pulse_qualifiers(void)
+{
+    setup_local_io(64U, 0U);
+    const uint32_t relay = IEC104_RELAY_IOA_FIRST;
+
+    send_relay_request(relay, 5U, 0x85U, COT_ACTIVATION_CON, true);
+    send_relay_request(relay, 5U, 0x89U, COT_ACTIVATION_CON, true);
+    /* Reddedilen secim EXECUTE'a izin vermez. */
+    send_relay_request(relay, 5U, 0x01U, COT_ACTIVATION_CON, true);
+    TEST_ASSERT_EQUAL_UINT8(0U, relay_calls);
+
+    send_relay_request(relay, 5U, 0x8DU, COT_ACTIVATION_CON, false);
+    send_relay_request(relay, 5U, 0x0DU, COT_ACTIVATION_CON, false);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, relay_mask);
 }
 
 void test_relay_sbo_selection_does_not_survive_session_reset(void)

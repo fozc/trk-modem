@@ -205,8 +205,22 @@ tamponuna girer. Gönderim engellenirse yanıt kuyrukta bekler ve sonraki
 çevrimlerde yeniden denenir; engel sürerse zaman aşımında oturum kapanabilir.
 Kontak geri beslemesi olmadığından ACT_TERM fiziksel hareketi göstermez.
 
-[AÇIK] `is_sbo_active` ayarı komut yolunda okunmaz. SBO her zaman zorunludur
-ve doğrudan EXECUTE reddedilir. Ayarın anlamı ayrı bir ürün kararıdır.
+- Röle komut modu oturumun `is_sbo_active` ayarına göre seçilir (ürün
+  kararı 2026-12-14). Ayar yalnız oturum dışında uygulanır; komut sırasında
+  Flash okunmaz. Fabrika varsayılanı SBO kapalı, SBO süresi 60 s'dir.
+  - SBO kapalı: tek EXECUTE röleyi çalıştırır. SELECT olumsuz ACT_CON alır
+    (ürün tercihi; yanlış yapılandırılmış SCADA olumlu seçim yanıtı almaz).
+  - SBO açık: SELECT röleye ve Flash'a dokunmaz. EXECUTE, süre içinde aynı
+    kanal, yön ve originator ile gelmelidir; seçim tek kullanımlıktır ve
+    oturum kapanınca silinir. Seçimsiz EXECUTE olumsuz ACT_CON alır.
+  - İki modda da komut `relay_set()` üzerinden gider; K12 kalıcılık kuralı ve
+    bekleyen ters komut koruması geçerlidir. Reddedilen komut olumsuz
+    ACT_CON alır, ACT_TERM üretilmez.
+  - QU: yalnız 0 (ek tanım yok) ve 3 (kalıcı çıkış) kabul edilir; ikisi bu
+    çıkışta aynı sabit çıkışı üretir. 1 (kısa darbe) ve 2 (uzun darbe)
+    olumsuz ACT_CON alır. SELECT ile EXECUTE arasında QU eşleşmesi aranmaz.
+    Standart metni (IEC 60870-5-5/-101) elde olmadığından bu eşleşmenin
+    zorunlu olup olmadığı doğrulanmadı [AÇIK].
 
 ## A07. Zaman, hata ve toparlanma
 
