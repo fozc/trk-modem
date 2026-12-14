@@ -339,6 +339,36 @@ Bloklama süresi (teorik, datasheet'ten; cihazda ölçülmemiştir):
    mevcut röle/DIN, IEC104 ve Modbus kabul betikleri STORE yüküyle birlikte
    çalıştırılarak.
 
+Cihaz kabul sonuçları (2026-12-14, `4b58d5a`, tezgâh kartı, güç kartı
+beslemesiz):
+
+- Ölçüldü:
+  - Açılış: bootloader atlamasından shell yanıtına 959–968 ms (boş
+    günlükler).
+  - Yedi fider kaydı (14 silme): 453–903 ms, fider başına 65–130 ms.
+  - Fabrika ayarı: 206 ms. Aynı veriyi atlayan kayıtlar nedeniyle en
+    kötü durum değildir.
+  - Kalıcılık: SYSTEM, IEC104, RF ve log ayarları ile 42 arıza listesi
+    yazılım resetinden sonra korundu. 15 kayıt sınırı ve sıra doğrulandı.
+  - ELOG kod 45: ilk açılışta yeni bölgedeki eski içerik AUTH ve fider 1
+    için `CORRUPT` olarak kaydedildi. AUTH kilidi fabrika ayarıyla, fider
+    kilidi `fltlog clear` ile açıldı.
+  - Kayıt sırasında ST-Link NRST: fider kaydında 30 ms adımla 32 tur, 23
+    tur kayıt ortasında kesildi. SYSTEM kaydında 40 rastgele tur (7 eski,
+    33 yeni değer). Bütün turlarda veri eski ya da yeni değerde kaldı; liste
+    bozulması ve `NVRAM_BLOCK` kaydı görülmedi. NRST yalnız MCU'yu durdurur;
+    SPI Flash beslemede kalır ve yürüyen silme/programlamayı tamamlar.
+- Kısmi: watchdog. 0,9 s'lik Flash kayıtlarında watchdog reseti olmadı.
+  Çekirdek ST-Link ile durdurulunca görülen reset ST-Link bağlantısından
+  ayırt edilemedi; meşgulde takılan Flash denenmedi.
+- Tezgâh bekliyor: gerçek enerji kesintisi, STORE altında haberleşme,
+  ACT_TERM/PWM sırası, röle kalıcılığı, belirsiz yazım sonrası tarama, dolu
+  günlüklerle açılış süresi ve AUTH parola değişikliği.
+- Tekrar kontrol edilecek: her açılışta görülen `PWR_PANIC startup_low` ve
+  `PWR_SCP_ALARM 0x00089001` (akü çok düşük, ölçüm bayat, şarj denetleyici
+  okunamadı, kart yuvası kapalı). Güç kartı ölçümleri 70–124 mV'tur; normal
+  beslemeyle yeniden bakılmalıdır.
+
 ## A07. Zaman, hata ve toparlanma
 
 [AÇIK] Modül periyotları, deadline/jitter, toplam retry süresi, watchdog
@@ -573,3 +603,4 @@ Bu paketin oluşturulması bu kararların kabulü sayılmaz.
 | 2026-12-14 | 1.16.0 | A06.1: AT25SF321B datasheet değerleri, Flash ömür bütçesi, kullanım varsayımları, bilinen riskler ve cihaz ölçüm planı |
 | 2026-12-14 | 1.17.0 | A06: AUTH sürümünün PBKDF2 tur sayısına bağlılığı, kalıcı log ayarlarının yükleme ve kayıt sözleşmesi; A06.1 fabrika ayarı ve SPI hatası düzeltmeleri |
 | 2026-12-14 | 1.18.0 | A06: NVRAM blok teşhis kaydı (ELOG kod 45) ve kayıt politikası |
+| 2026-12-14 | 1.19.0 | A06.1: `4b58d5a` cihaz kabul sonuçları (açılış, kayıt süreleri, kalıcılık, NRST kesinti taraması) ve tezgâh bekleyen maddeler |
