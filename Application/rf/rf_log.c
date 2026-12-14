@@ -2,7 +2,8 @@
  * rf_log.c
  *
  *  Created on: Sep 05, 2026
- *      Author: fatih
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
  *
  * RF log seviyesi - ince delegasyon katmani: durum ve NVRAM eslemesi
  * console_logger'in merkez tablosunda yasrar. Fonksiyon API'si korunur
@@ -12,9 +13,9 @@
 #include "rf_log.h"
 #include "console_logger.h"
 
-void rf_log_set_level(rf_log_level_t level)
+bool rf_log_set_level(rf_log_level_t level)
 {
-    console_logger_set_level(LOG_MOD_RF, (log_lvl_t)level);
+    return console_logger_set_level(LOG_MOD_RF, (log_lvl_t)level);
 }
 
 rf_log_level_t rf_log_get_level(void)

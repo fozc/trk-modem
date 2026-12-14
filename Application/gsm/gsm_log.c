@@ -2,7 +2,8 @@
  * gsm_log.c
  *
  *  Created on: Jan 10, 2026
- *      Author: fatih
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
  *
  * GSM log seviyesi - ince delegasyon katmani: durum ve NVRAM eslemesi
  * console_logger'in merkez tablosunda yasrar. Fonksiyon API'si
@@ -13,9 +14,9 @@
 #include "gsm_log.h"
 #include "console_logger.h"
 
-void gsm_log_set_level(gsm_log_level_t level)
+bool gsm_log_set_level(gsm_log_level_t level)
 {
-    console_logger_set_level(LOG_MOD_GSM, (log_lvl_t)level);
+    return console_logger_set_level(LOG_MOD_GSM, (log_lvl_t)level);
 }
 
 gsm_log_level_t gsm_log_get_level(void)

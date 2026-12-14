@@ -87,9 +87,10 @@ const char *at_engine_get_state_str(void)
     return "IDLE";
 }
 
-void gsm_log_set_level(gsm_log_level_t level)
+bool gsm_log_set_level(gsm_log_level_t level)
 {
     (void)level;
+    return true;
 }
 
 gsm_log_level_t gsm_log_get_level(void)

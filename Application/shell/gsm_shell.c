@@ -573,21 +573,33 @@ static void cmd_log(const char *arg)
 
     if (strcmp(arg, "off") == 0)
     {
-        gsm_log_set_level(GSM_LOG_OFF);
+        if (!gsm_log_set_level(GSM_LOG_OFF)) {
+            SHELL_LOG("GSM log level could not be saved; current level kept.\r\n");
+            return;
+        }
+
         SHELL_LOG("GSM log: OFF\r\n");
         return;
     }
 
     if (strcmp(arg, "on") == 0)
     {
-        gsm_log_set_level(GSM_LOG_NORMAL);
+        if (!gsm_log_set_level(GSM_LOG_NORMAL)) {
+            SHELL_LOG("GSM log level could not be saved; current level kept.\r\n");
+            return;
+        }
+
         SHELL_LOG("GSM log: NORMAL (warnings/errors)\r\n");
         return;
     }
 
     if (strcmp(arg, "verbose") == 0)
     {
-        gsm_log_set_level(GSM_LOG_VERBOSE);
+        if (!gsm_log_set_level(GSM_LOG_VERBOSE)) {
+            SHELL_LOG("GSM log level could not be saved; current level kept.\r\n");
+            return;
+        }
+
         SHELL_LOG("GSM log: VERBOSE (all)\r\n");
         return;
     }

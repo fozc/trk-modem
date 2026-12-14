@@ -305,21 +305,33 @@ static int rf_shell_log(int argc, char **argv)
 
     if (0 == strcmp(argv[1], "off"))
     {
-        rf_log_set_level(RF_LOG_OFF);
+        if (!rf_log_set_level(RF_LOG_OFF)) {
+            SHELL_LOG("RF log seviyesi kaydedilemedi; gecerli seviye korunuyor\r\n");
+            return -1;
+        }
+
         SHELL_LOG("RF log: OFF\r\n");
         return 0;
     }
 
     if (0 == strcmp(argv[1], "on"))
     {
-        rf_log_set_level(RF_LOG_NORMAL);
+        if (!rf_log_set_level(RF_LOG_NORMAL)) {
+            SHELL_LOG("RF log seviyesi kaydedilemedi; gecerli seviye korunuyor\r\n");
+            return -1;
+        }
+
         SHELL_LOG("RF log: NORMAL (akis/hata/uyari)\r\n");
         return 0;
     }
 
     if (0 == strcmp(argv[1], "verbose"))
     {
-        rf_log_set_level(RF_LOG_VERBOSE);
+        if (!rf_log_set_level(RF_LOG_VERBOSE)) {
+            SHELL_LOG("RF log seviyesi kaydedilemedi; gecerli seviye korunuyor\r\n");
+            return -1;
+        }
+
         SHELL_LOG("RF log: VERBOSE (tum iz + ham paket dokumu)\r\n");
         return 0;
     }

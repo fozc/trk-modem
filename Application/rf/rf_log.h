@@ -32,8 +32,8 @@ typedef enum
     RF_LOG_VERBOSE = 2    /**< Tam iz + ham paket dokumu (hex)       */
 } rf_log_level_t;
 
-/** @brief RF log seviyesini ayarla (merkez tablo uzerinden NVRAM'e yazilir). */
-void rf_log_set_level(rf_log_level_t level);
+/** @brief RF log seviyesini kaydeder; kayit basarisizsa false doner ve seviye degismez. */
+bool rf_log_set_level(rf_log_level_t level);
 
 /** @brief Gecerli RF log seviyesini dondur. */
 rf_log_level_t rf_log_get_level(void);

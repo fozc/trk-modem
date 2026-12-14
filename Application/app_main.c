@@ -17,6 +17,7 @@
 #include "breaker.h"
 #include "bsp.h"
 #include "config_shell.h"
+#include "console_logger.h"
 #include "contiki.h"
 #include "contiki_process.h"
 #include "digital_input.h"
@@ -267,6 +268,9 @@ __attribute__((noreturn)) void app_main(void)
     }
     // rf_dummy_init();
     shell_init("Troika >\r\n", NULL, bsp_putchr);
+    /* Kayitli konsol ve modul log seviyelerini yukler, cslog/log komutlarini
+     * kaydeder: SYSTEM ayarlari ve shell hazir olmalidir. */
+    console_logger_init();
     auth_shell_init();
     runtime_stats_shell_init();
     config_shell_init();

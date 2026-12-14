@@ -2,7 +2,8 @@
  * gsm_log.h
  *
  *  Created on: Jan 10, 2026
- *      Author: fatih
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
  */
 
 #ifndef GSM_GSM_LOG_H_
@@ -20,8 +21,8 @@ typedef enum
     GSM_LOG_VERBOSE = 2    /**< Full trace: AT traffic, state, info */
 } gsm_log_level_t;
 
-/** @brief Set console log level (persisted via the central console_logger table). */
-void gsm_log_set_level(gsm_log_level_t level);
+/** @brief GSM log seviyesini kaydeder; kayit basarisizsa false doner ve seviye degismez. */
+bool gsm_log_set_level(gsm_log_level_t level);
 
 /** @brief Get current console log level. */
 gsm_log_level_t gsm_log_get_level(void);

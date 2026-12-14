@@ -2,7 +2,8 @@
  * console_logger.h
  *
  *  Created on: Dec 22, 2025
- *      Author: fatih
+ *      Author: Fatih Ozcan
+ *              fatihozcan@gmail.com
  */
 
 #ifndef LIBS_CONSOLE_LOGGER_H_
@@ -19,13 +20,26 @@ static inline bool console_logger_is_enabled(void)
 	return console_logger_is_enabled_flag;
 }
 
+/**
+ * @brief Konsol cikisini acar veya kapatir.
+ *
+ * @param[in] enabled  Istenen durum.
+ * @param[in] persist  true ise durum once SYSTEM blogunda kaydedilir ve RAM
+ *                     yalniz basarili kayittan sonra degisir; false ise
+ *                     degisiklik gecicidir (XMODEM, RF bridge, HardFault).
+ */
 void console_logger_set_enabled(bool enabled, bool persist);
 void console_logger_init(void);
 
 /* -- Modul seviye API'si (tablo console_logger.c'de) --------------- */
 
-/** @brief Modul seviyesini ayarla (NVRAM'e yazilir + sync). */
-void console_logger_set_level(log_mod_t module, log_lvl_t level);
+/**
+ * @brief Modul seviyesini SYSTEM blogunda kaydeder, basarida uygular.
+ *
+ * @return Kayit dogrulandiysa true. Gecersiz arguman veya kayit hatasinda
+ *         false; bu durumda gecerli seviye degismez.
+ */
+bool console_logger_set_level(log_mod_t module, log_lvl_t level);
 
 /** @brief Gecerli modul seviyesi. */
 log_lvl_t console_logger_get_level(log_mod_t module);

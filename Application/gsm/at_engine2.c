@@ -114,11 +114,11 @@ void at_engine_set_log(bool is_enabled)
 {
 	if (is_enabled)
 	{
-		gsm_log_set_level(GSM_LOG_VERBOSE);
+		(void)gsm_log_set_level(GSM_LOG_VERBOSE);
 	}
 	else
 	{
-		gsm_log_set_level(GSM_LOG_OFF);
+		(void)gsm_log_set_level(GSM_LOG_OFF);
 	}
 }
 

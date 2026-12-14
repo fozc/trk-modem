@@ -3462,7 +3462,7 @@ void test_rf_log_shell_routes_all_levels_only_to_rf_module(void)
     for (size_t index = 0U; 3U > index; index++)
     {
         char *args[] = {log, levels[index]};
-        console_logger_set_level_Expect(LOG_MOD_RF, expected[index]);
+        console_logger_set_level_ExpectAndReturn(LOG_MOD_RF, expected[index], true);
         TEST_ASSERT_EQUAL_INT(0, rf_shell_log(2, args));
         console_logger_get_level_ExpectAndReturn(LOG_MOD_RF, expected[index]);
         TEST_ASSERT_EQUAL_INT(expected[index], rf_log_get_level());

@@ -114,6 +114,23 @@ Kurallar:
 - Bir bloğun yapısı değişirse yalnız o bloğun sürümü artırılmalıdır.
   Sürüm uyuşmazlığında kütüphane normal kaydı reddeder ve Flash'taki eski
   veriyi korur; varsayılana dönüş yalnız açık fabrika ayarıyla yapılmalıdır.
+- AUTH bloğunun sürümü PBKDF2 tur sayısıdır (`AUTH_DEFAULT_ITERATIONS`).
+  Tur sayısı değişirse kayıtlı parola özetleri doğrulanamaz; AUTH bloğu
+  `VERSION` sonucuyla yüklenir ve web ile shell girişi kapanır. Giriş
+  yalnız fabrika ayarıyla açılır: USER_RESET düğmesi 10 s veya daha uzun,
+  15 s'den kısa basılı tutulmalıdır (15 s ve üstü yalnız log yazar). Eski
+  NVRAM bu durumda varsayılan parolaları sessizce yüklüyordu.
+  Tur sayısını değiştiren sürüm bu sonucu kabul etmeli veya migration
+  yazmalıdır.
+- Kayıtlı konsol durumu ve modül log seviyeleri açılışta `settings_init()`
+  ve `shell_init()` sonrasında `console_logger_init()` ile yüklenir.
+  `cslog`, `log`, `gsm log` ve `rf log` önce SYSTEM kaydını yapar; RAM'deki
+  durum yalnız doğrulanmış kayıttan sonra değişir. Kesin hata ve belirsiz
+  kayıtta çalışan durum korunur ve shell başarı bildirmez; belirsiz kayıtta
+  Flash'a yeni değer yazılmış olabilir. `log all` üç modülü tek
+  kayıtla değiştirir. `persist=false` çağrıları (XMODEM, RF bridge,
+  HardFault) yalnız RAM'i değiştirir. Başlangıç sırası
+  `test/scripts/test_boot_sequence.py` ile denetlenir.
 - Blok yapıları packed değildir. Her blok için `sizeof` ve kritik alanların
   `offsetof` değeri `_Static_assert` ile denetlenmelidir. Örtük dolgu
   bırakılmamalıdır; gerekirse açık `reserved` alanı eklenmelidir.
@@ -278,7 +295,10 @@ Bilinen riskler (ek mekanizma yoktur):
   başarısız) `libnvram` bloğunu kilitlemez. STORE 60 s'de bir yeniden
   dener ve her denemede aynı slotu bir kez daha siler (günde 1 440 silme;
   bozulan sektörün bütçesi yaklaşık 69 günde biter). Geçerli diğer kopya
-  silinmez. SPI hatasında silme komutu da başarısız olduğundan aşınma olmaz.
+  silinmez. Önceden oluşmuş SPI hatası kalıcıdır ve `spi_send_byte()`
+  sonraki silme komutlarını göndermez; bu durumda aşınma olmaz. Hata silme
+  komutu gönderildikten sonra, örneğin durum okumasında oluşursa o silme
+  gerçekleşmiş olabilir.
   Davranış `test_nvram` içindeki regresyon testiyle sabitlenmiştir.
 
 Bloklama süresi (teorik, datasheet'ten; cihazda ölçülmemiştir):
@@ -290,9 +310,10 @@ Bloklama süresi (teorik, datasheet'ten; cihazda ölçülmemiştir):
   sınırına aynı anda gelirse en çok 6 silme olur: ham RF 1, arıza bloğu 2,
   replay 1, olay günlüğü 1, ELOG 1 (alarmda). Yalnız silmeler en fazla
   1,5 s tutar; programlama ve doğrulama hariçtir.
-- Fabrika ayarı yalnız dört ayar bloğunu geri yükler (en çok 8 silme,
-  silmeler en fazla 2 s); fider geçmişleri `fltlog clear` ile ayrıca
-  silinir.
+- Fabrika ayarı yalnız dört ayar bloğunu geri yükler (8 silme) ve cihaz
+  durum günlüğüne başlangıç ve bitiş kaydı yazar; günlük sektör sınırındaysa
+  bir silme daha olur. En çok 9 silme, yalnız silmeler en fazla 2,25 s.
+  Fider geçmişleri `fltlog clear` ile ayrıca silinir.
 - Dış watchdog her silme ve sayfa yazımından önce beslenir. Durum bekleme
   döngüsü 300 000 sorgu sayar; SPI2 3 MHz'te (96 MHz / 32) yalnız veri
   aktarımı en az 1,6 s sürer. Flash meşgul durumda takılırsa bu sürede
@@ -515,7 +536,7 @@ Host test geçişi hedef warning-free veya fiziksel kabul kanıtı değildir.
 | A-02 | Güvenli çıkışlar/tepki süresi | Emniyet davranışı; H-02 gerekli |
 | A-03 | ISR/DMA sahipliği ve kaynak bütçeleri | İlgili concurrency değişikliği |
 | A-04 | Contiki ARM port dalı | Platform değiştirme; ayrı inceleme |
-| A-05 | Saha/NVRAM migration ve update politikası | Kalıcı ABI/update değişikliği |
+| A-05 | Saha/NVRAM migration ve update politikası | Bu sürüm için kapandı (2026-12-14): sahada cihaz yok; blok sürümü, AUTH ve `FAULT_LOG_VERSION` kuralları A06'dadır. Saha cihazı olunca yeniden açılır |
 
 İlk soru, yürütülecek işe göre en kritik açık için seçilir.
 Bu paketin oluşturulması bu kararların kabulü sayılmaz.
@@ -541,3 +562,4 @@ Bu paketin oluşturulması bu kararların kabulü sayılmaz.
 | 2026-12-14 | 1.14.0 | A08: protokol kapsamı ve sadelik ilkesi; A08.1: IEC104 röle komutları, ACT_TERM, DEACT ve standart uyum tablosu |
 | 2026-12-14 | 1.15.0 | A06: RF STORE kayıt sırası, EventStoreWaiting, MH kapasite sınırı, çift kayıt ve FAULT_LOG_VERSION kuralı |
 | 2026-12-14 | 1.16.0 | A06.1: AT25SF321B datasheet değerleri, Flash ömür bütçesi, kullanım varsayımları, bilinen riskler ve cihaz ölçüm planı |
+| 2026-12-14 | 1.17.0 | A06: AUTH sürümünün PBKDF2 tur sayısına bağlılığı, kalıcı log ayarlarının yükleme ve kayıt sözleşmesi; A06.1 fabrika ayarı ve SPI hatası düzeltmeleri |

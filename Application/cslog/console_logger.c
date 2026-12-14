@@ -6,8 +6,9 @@
  *              fatihozcan@gmail.com
  *
  * Konsol loglarinin tek merkezi: on/off durumu, modul seviye tablosu,
- * "cslog" ve "log" shell komutlari. Seviyeler NVRAM'de kalici;
- * http, gsm ile ayni alani paylasir.
+ * "cslog" ve "log" shell komutlari. Ayarlar SYSTEM blogunda kalicidir:
+ * once kaydedilir, RAM yalniz basarili kayittan sonra degisir. http, gsm ile
+ * ayni alani paylasir.
  */
 #include "console_logger.h"
 #include "shell.h"
@@ -17,15 +18,29 @@
 
 bool console_logger_is_enabled_flag = false;
 
+/* Konsol durumunu once kaydeder; RAM yalniz basarili kayittan sonra degisir. */
+static bool save_console_enabled(bool enabled)
+{
+    settings_system_t candidate = *settings_get_system();
+
+    candidate.log.is_console_enabled = enabled ? 1U : 0U;
+
+    if (settings_save_system(&candidate) != NVRAM_OK) {
+        return false;
+    }
+
+    console_logger_is_enabled_flag = enabled;
+
+    return true;
+}
+
 void console_logger_set_enabled(bool enabled, bool persist)
 {
-	console_logger_is_enabled_flag = enabled;
-    if (persist)
-    {
-        settings_system_t candidate = *settings_get_system();
-        candidate.log.is_console_enabled = enabled ? 1U : 0U;
-        (void)settings_save_system(&candidate);
-	}
+    if (persist) {
+        (void)save_console_enabled(enabled);
+    } else {
+        console_logger_is_enabled_flag = enabled;
+    }
 }
 
 /* ================================================================== */
@@ -49,41 +64,68 @@ static uint8_t clamped(uint8_t stored)
 	return stored;
 }
 
-void console_logger_set_level(log_mod_t module, log_lvl_t level)
+/* Kayitli seviyeleri RAM tablosuna yukler; http, gsm alanini paylasir. */
+static void load_levels(const console_log_config_t *log_config)
 {
-	if (((uint8_t)module >= (uint8_t)LOG_MOD_COUNT)
-	    || ((uint8_t)level > (uint8_t)LOG_LVL_VERBOSE))
-	{
-		return;
-	}
+    levels[LOG_MOD_GSM]    = clamped(log_config->gsm_level);
+    levels[LOG_MOD_RF]     = clamped(log_config->rf_level);
+    levels[LOG_MOD_IEC104] = clamped(log_config->iec104_level);
+    levels[LOG_MOD_HTTP]   = levels[LOG_MOD_GSM];
+}
 
-	levels[module] = (uint8_t)level;
+/* Aday kopyayi tek SYSTEM kaydiyla yazar; RAM yalniz basarida degisir. */
+static bool save_log_config(const settings_system_t *candidate)
+{
+    if (settings_save_system(candidate) != NVRAM_OK) {
+        return false;
+    }
+
+    load_levels(&settings_get_system()->log);
+
+    return true;
+}
+
+bool console_logger_set_level(log_mod_t module, log_lvl_t level)
+{
+    if (((uint8_t)module >= (uint8_t)LOG_MOD_COUNT) || ((uint8_t)level > (uint8_t)LOG_LVL_VERBOSE)) {
+        return false;
+    }
 
     settings_system_t candidate = *settings_get_system();
 
-	switch (module)
-	{
-		case LOG_MOD_GSM:
-		case LOG_MOD_HTTP:
+    switch (module)
+    {
+        case LOG_MOD_GSM:
+        case LOG_MOD_HTTP:
             /* Ayni kalici alani paylasirlar: birlikte guncellenirler. */
-			levels[LOG_MOD_GSM]  = (uint8_t)level;
-			levels[LOG_MOD_HTTP] = (uint8_t)level;
             candidate.log.gsm_level = (uint8_t)level;
         break;
 
-		case LOG_MOD_RF:
+        case LOG_MOD_RF:
             candidate.log.rf_level = (uint8_t)level;
         break;
 
-		case LOG_MOD_IEC104:
+        case LOG_MOD_IEC104:
             candidate.log.iec104_level = (uint8_t)level;
         break;
 
-		default:             /* MISRA 16.4 */
-        break;
-	}
+        default:
+            return false;
+    }
 
-    (void)settings_save_system(&candidate);
+    return save_log_config(&candidate);
+}
+
+/* Butun modulleri tek kayitla ayarlar; kismi guncelleme olusmaz. */
+static bool set_all_levels(log_lvl_t level)
+{
+    settings_system_t candidate = *settings_get_system();
+
+    candidate.log.gsm_level    = (uint8_t)level;
+    candidate.log.rf_level     = (uint8_t)level;
+    candidate.log.iec104_level = (uint8_t)level;
+
+    return save_log_config(&candidate);
 }
 
 log_lvl_t console_logger_get_level(log_mod_t module)
@@ -137,15 +179,23 @@ static int console_logger_shell_cmd_handler(int argc, char *argv[])
 
 	if (strcmp(argv[1], "on") == 0 || strcmp(argv[1], "1") == 0)
 	{
-		console_logger_set_enabled(true, true);
+        if (!save_console_enabled(true)) {
+            SHELL_LOG("Console logger setting could not be saved; current state kept.\r\n");
+            return -1;
+        }
+
 		SHELL_LOG("Console logger started!\r\n");
 	    return 0;
 	}
 
 	if (strcmp(argv[1], "off") == 0 || strcmp(argv[1], "0") == 0)
 	{
+        if (!save_console_enabled(false)) {
+            SHELL_LOG("Console logger setting could not be saved; current state kept.\r\n");
+            return -1;
+        }
+
 		SHELL_LOG("Console logger stopped!\r\n");
-		console_logger_set_enabled(false, true);
 	    return 0;
 	}
 
@@ -231,9 +281,9 @@ static int console_log_shell_handler(int argc, char *argv[])
 	/* log all <seviye> */
 	if (0 == strcmp(argv[1], "all"))
 	{
-		for (int module = 0; module < (int)LOG_MOD_COUNT; module++)
-		{
-			console_logger_set_level((log_mod_t)module, (log_lvl_t)level);
+        if (!set_all_levels((log_lvl_t)level)) {
+            SHELL_LOG("Log seviyeleri kaydedilemedi; gecerli seviyeler korunuyor\r\n");
+            return -1;
 		}
 
 		SHELL_LOG("Tum moduller: %s\r\n", log_level_name((log_lvl_t)level));
@@ -255,7 +305,11 @@ static int console_log_shell_handler(int argc, char *argv[])
 		SHELL_LOG("http, gsm seviyesini takip eder - gsm ayarlaniyor\r\n");
 	}
 
-	console_logger_set_level((log_mod_t)module, (log_lvl_t)level);
+    if (!console_logger_set_level((log_mod_t)module, (log_lvl_t)level)) {
+        SHELL_LOG("Log seviyesi kaydedilemedi; gecerli seviye korunuyor\r\n");
+        return -1;
+    }
+
 	SHELL_LOG("%s: %s\r\n", module_names[module],
 	          log_level_name((log_lvl_t)level));
 	return 0;
@@ -266,11 +320,7 @@ void console_logger_init(void)
     const console_log_config_t *log_config = &settings_get_system()->log;
 
     console_logger_is_enabled_flag = (log_config->is_console_enabled != 0U);
-
-    levels[LOG_MOD_GSM]    = clamped(log_config->gsm_level);
-    levels[LOG_MOD_RF]     = clamped(log_config->rf_level);
-    levels[LOG_MOD_IEC104] = clamped(log_config->iec104_level);
-	levels[LOG_MOD_HTTP]   = levels[LOG_MOD_GSM];
+    load_levels(log_config);
 
 	shell_register_command(&(shell_cmd_t){.cmd = "cslog",
 		.desc = "Console logger control\r\n"
