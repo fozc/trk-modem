@@ -286,6 +286,8 @@ def main():
         if args.relay_test:
             web = oracle.WebDevice(args.host)
             web.login(args.user, args.password or oracle.derive_admin_password(args.host))
+            # Ilk kontrol baglantidan once: ayar bu oturuma uygulanmis olmalidir.
+            verify_relay_ioas(web, args.relay_ioas)
         if not wire.connect(timeout_s=15):
             raise RuntimeError("STARTDT_CON did not arrive")
         states = read_din(wire, args.din_ioas)

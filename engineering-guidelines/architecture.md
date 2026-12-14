@@ -285,7 +285,7 @@ Kaynaklar: IEC 60870-5-5:1995 §6.8.1 (s. 69-71), IEC 60870-5-101:2003
 | Return information (control operation complete) | 101 §7.4.7: varsa kullanılır | Yok; kontak geri beslemesi donanımda yok |
 | QU 0 ve 3 | 101 §7.2.6.26 QOC | Desteklenir |
 | QU 1 ve 2 (darbe) | Sistem parametresine bağlı seçenek | Desteklenmez, olumsuz ACT_CON |
-| C_DC_NA_1, zaman etiketli komutlar | Seçenek (104 birlikte çalışabilirlik listesi) | Desteklenmez, COT 44 |
+| C_DC_NA_1, zaman etiketli proses kumandaları (Type 58-64) | Seçenek (104 birlikte çalışabilirlik listesi) | Desteklenmez, COT 44 (C_TS_TA_1, Type 107 test komutu desteklenir) |
 | Yedekli bağlantıda yanıtların yeniden gönderimi | 104 §10: yedekli bağlantı seçeneği | Desteklenmez; tek bağlantı |
 
 ## A09. Kaynak ve değişiklik sınırı

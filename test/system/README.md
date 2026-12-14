@@ -74,6 +74,10 @@ Röle koşusu RTU konsolu için ayrıca `pyserial` kullanır.
    röle testine başlamaz. Web kullanıcısı `--user` (varsayılan `admin`),
    parola `--password` ile verilir; verilmezse IP'den türetilen yönetici
    parolası kullanılır. Web arayüzü 80 numaralı portta olmalıdır.
+   Kontrol IEC104 bağlantısından önce ve röle komutlarından hemen önce
+   tekrarlanır. IEC104 ayarı oturum açıkken kaydedilirse ancak sonraki
+   bağlantıda uygulanır; bu yüzden test sürerken IEC104 yapılandırması
+   değiştirilmemelidir.
    Ardından modu yalnız SELECT göndererek doğrular; SELECT
    hiçbir modda çıkışı değiştirmez. Mod uyuşmazsa röleye dokunmadan
    `Relay mode mismatch` hatası verir. Sonra her iki röleyi sırayla
