@@ -142,6 +142,13 @@ kayıtlardaki IP, seri numarası ve diğer kuruma özel bilgiler kontrol edilmel
   koşuda etkin denetimlerin kritik hata bulmadığını gösterir; uyarılar ve
   atlanan denetimler ayrıca okunmalıdır. Beklenmeyen durumun cihazdan mı
   yoksa test istemcisinden mi kaynaklandığı kayıtlarla incelenmelidir.
+- `/syslogs` en yeni kayıtları `offset=0`'dan döndürür; satır numarası ve
+  `t` kalıcı kimlik değildir, halka dönünce `t` düşer. Web probu her turda
+  en yeni 100 kaydı okur ve önceki turun en yeni sekiz satırını çapa olarak
+  arar; çapadan önce gelen satırlar yeni kayıttır. İlk okuma taban sayılır
+  ve alarm üretmez. Çapa bulunamazsa (günlük temizlendi veya bir turda
+  100'den fazla kayıt geldi) sayfanın tamamı taranır ve `web.jsonl`
+  kaydında `gap` alanı yazılır.
 - Host self-test geçişi, gerçek cihazın uzun süreli kabulü veya fiziksel
   açma/gerilim ölçümü olarak sunulmamalıdır.
 
@@ -156,6 +163,7 @@ bunları ortak zamanlama, kayıt ve anomali toplama altında çalıştırır.
 
 | Tarih | Sürüm | Değişiklik |
 |---|---|---|
+| 2026-12-14 | 1.4 | `/syslogs` artımlı okuması en yeni sayfa ve çapa satırlarıyla düzeltildi; NVRAM_BLOCK kuralları eklendi |
 | 2026-10-30 | 1.3 | Rutin TCP kesmeleri tam HTTP yanıtından sonraya alındı; erken FIN/RST senaryosu ayrı açıklandı |
 | 2026-10-30 | 1.2 | Modbus işlemleri ve ortak web oturumu sıraya alındı; eşzamanlı erişim regresyonları eklendi |
 | 2026-10-30 | 1.1 | `soak` adı `device_monitor` olarak değiştirildi; elle çalıştırma ve kayıt paylaşımı açıklandı |

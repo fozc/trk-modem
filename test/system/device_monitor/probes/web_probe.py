@@ -8,9 +8,11 @@ ayri baglanti acar; sonraki poll toparlanmayi dogrular.
 
 Faz 1 dogrulamasi: HTTP 200 + JSON cozumlemesi + gurultu olcumu.
 Endpoint basina tam alan-kumesi/aralik semasi Faz 2'de modbus_map_check
-ile birlikte gelir. /syslogs 'offset' parametresinin "ilk N kaydi atla"
-yorumu kullanilir; ilk okuma taban sayilir, sonrasi artimla anomali
-tarayicisina verilir (canli kabule dek dogrulanacak varsayim - README).
+ile birlikte gelir. /syslogs en yeni kayitlari offset=0'dan dondurur
+(http_handlers.c handle_get_syslogs_json, elog_read_recent); satir no ve
+"t" kalici kimlik degildir, halka donunce t duser. Bu yuzden her turda en
+yeni sayfa okunur ve onceki turun en yeni satirlari (no'suz) capa olarak
+aranir; capadan once gelenler yeni kayittir. Ilk okuma taban sayilir.
 """
 
 import hashlib
@@ -58,6 +60,36 @@ def schema_missing(path, parsed):
     return [field for field in fields if field not in parsed]
 
 
+SYSLOGS_PAGE = 100       # firmware limit ust siniri
+SYSLOGS_ANCHOR = 8       # tekrar eden ayni metinli kayitlara karsi capa uzunlugu
+
+
+def syslog_bodies(recs):
+    """recs satirlarini en yeniden eskiye, '#N ' sira no'su atilmis verir."""
+    bodies = []
+    for line in recs.splitlines():
+        line = line.strip()
+        if line:
+            bodies.append(line.split(" ", 1)[1] if line.startswith("#") and " " in line else line)
+    return bodies
+
+
+def new_syslog_lines(lines, anchor):
+    """Capadan (onceki turun en yeni satirlari) once gelen satirlari dondurur.
+
+    Capa sayfada bulunamazsa (temizleme, sayfadan fazla yeni kayit) butun
+    sayfa yeni sayilir ve bosluk (gap) bildirilir. Bos capa: tabanda kayit
+    yoktu, butun satirlar yenidir.
+    """
+    if not anchor:
+        return list(lines), False
+    for start in range(len(lines)):
+        length = min(len(anchor), len(lines) - start)
+        if lines[start:start + length] == anchor[:length]:
+            return list(lines[:start]), False
+    return list(lines), True
+
+
 class WebProbe:
     """Tek web istemcisi: login, periyodik GET seti, syslogs takibi, drop kaosu."""
 
@@ -72,6 +104,7 @@ class WebProbe:
         self.token_ok = False
         self.consecutive_failures = 0
         self.syslogs_total = None
+        self.syslogs_anchor = None
         # Login is also called within _request; both own the same session.
         self.lock = threading.RLock()
 
@@ -134,24 +167,27 @@ class WebProbe:
                 self.consecutive_failures = 0
 
     def syslogs_tail(self):
-        """/syslogs artimli okuma: yeni recs metnini anomali tarayicisina verir."""
-        offset = self.syslogs_total if self.syslogs_total is not None else 0
-        record = {"ep": "/syslogs", "offset": offset}
+        """/syslogs artimli okuma: yeni recs satirlarini anomali tarayicisina verir."""
+        record = {"ep": "/syslogs", "offset": 0}
         try:
             status, body, elapsed_ms = self._request(
-                "/syslogs?offset=%d&limit=100" % offset)
+                "/syslogs?offset=0&limit=%d" % SYSLOGS_PAGE)
             record.update({"status": status, "ms": elapsed_ms})
             if status == 200:
                 data = json.loads(body)
-                total = int(data.get("t", offset))
-                recs = data.get("recs", "")
-                record.update({"t": total, "recs_len": len(recs)})
-                if self.syslogs_total is None:
-                    self.syslogs_total = total      # ilk okuma: taban
+                lines = syslog_bodies(data.get("recs", ""))
+                record.update({"t": int(data.get("t", 0)), "recs_len": len(lines)})
+                if self.syslogs_anchor is None:
                     record["baseline"] = True
-                elif total != self.syslogs_total:
-                    self.detector.scan_elog(recs)
-                    self.syslogs_total = total
+                else:
+                    fresh, is_gap = new_syslog_lines(lines, self.syslogs_anchor)
+                    if is_gap:
+                        record["gap"] = True
+                    if fresh:
+                        record["new"] = len(fresh)
+                        self.detector.scan_elog("\n".join(reversed(fresh)))
+                self.syslogs_total = record["t"]
+                self.syslogs_anchor = lines[:SYSLOGS_ANCHOR]
         except Exception as error:      # noqa: BLE001
             record.update({"status": None, "error": repr(error)[:200]})
         self.writer.write(record)

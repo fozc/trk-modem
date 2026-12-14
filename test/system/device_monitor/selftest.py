@@ -218,6 +218,102 @@ def test_modbus_classify():
     check("modbus_timeout", not verdict["ok"] and verdict["kind"] == "timeout")
 
 
+class FakeSyslogs:
+    """Firmware /syslogs sozlesmesi (http_handlers.c handle_get_syslogs_json):
+    offset=0 en yeni kayittir, satir no offset+1'dir, t saklanan sayidir.
+    Halka dolunca en eski sektor silinir ve t duser (elog sektor duzeni)."""
+
+    def __init__(self, capacity, sector):
+        self.capacity = capacity
+        self.sector = sector
+        self.records = []           # eskiden yeniye
+
+    def add(self, level, code, info, second):
+        if len(self.records) >= self.capacity:
+            del self.records[:self.sector]
+        self.records.append("TS:2026-12-14 10:%02d:%02d LVL:%d CODE:%s INFO:%s"
+                            % (second // 60, second % 60, level, code, info))
+
+    def request(self, path):
+        query = dict(item.split("=") for item in path.split("?", 1)[1].split("&"))
+        offset = min(int(query.get("offset", "0")), len(self.records))
+        limit = min(int(query.get("limit", "30")), 100)
+        newest = list(reversed(self.records))[offset:offset + limit]
+        recs = "\n".join("#%d %s" % (offset + index + 1, text)
+                         for index, text in enumerate(newest))
+        return 200, json.dumps({"recs": recs, "t": len(self.records)}), 1.0
+
+
+def test_web_probe_syslogs_tail():
+    """Gercek WebProbe.syslogs_tail(): yeni kayit, tekrar okuma, halka donusu."""
+    from anomaly import AnomalyDetector
+    from probes.web_probe import WebProbe
+    from recorder import JsonlWriter
+    with tempfile.TemporaryDirectory() as tmp:
+        writer = JsonlWriter(Path(tmp) / "web.jsonl")
+        findings = []
+        detector = AnomalyDetector(writer, on_finding=findings.append,
+                                   cooldown_s=0.0)
+        device = FakeSyslogs(capacity=12, sector=4)
+        probe = WebProbe("127.0.0.1", writer, detector, random.Random(1))
+        probe._request = device.request
+        second = 0
+
+        def add(level, code, info):
+            nonlocal second
+            second += 1
+            device.add(level, code, info, second)
+
+        add(1, "RESET_CAUSE", "POR normal")
+        add(1, "DIN_CHANGE", "DIN1=1")
+        probe.syslogs_tail()                    # taban: eski kayitlar alarm uretmez
+        check("syslogs_baseline_silent", not findings,
+              "findings=%s" % findings)
+
+        add(3, "NVRAM_BLOCK", "block=1 result=UNCERTAIN health=SINGLE_COPY")
+        probe.syslogs_tail()
+        classes = [item["class"] for item in findings]
+        check("syslogs_new_record_detected",
+              classes == ["elog_nvram_block_error"], "classes=%s" % classes)
+
+        probe.syslogs_tail()                    # degisiklik yok: tekrar alarm yok
+        check("syslogs_repeat_read_silent", len(findings) == 1,
+              "findings=%d" % len(findings))
+
+        for index in range(9):                  # halka dolar: t = 12
+            add(1, "DIN_CHANGE", "DIN2=%d" % (index % 2))
+        probe.syslogs_tail()
+        full_total = len(device.records)
+        add(2, "NVRAM_BLOCK", "block=17 result=OK health=SINGLE_COPY")
+        probe.syslogs_tail()                    # en eski sektor silindi: t 12 -> 9
+        classes = [item["class"] for item in findings]
+        check("syslogs_wrap_new_record_detected",
+              (full_total == 12) and (len(device.records) == 9) and
+              classes == ["elog_nvram_block_error", "elog_nvram_single_copy"],
+              "classes=%s t=%d->%d" % (classes, full_total, len(device.records)))
+
+        probe.syslogs_tail()
+        check("syslogs_wrap_old_record_not_repeated", len(findings) == 2,
+              "findings=%d" % len(findings))
+
+        device.records.clear()                  # elog clear: capa kaybolur
+        add(3, "NVRAM_BLOCK", "block=2 result=READ health=UNKNOWN")
+        probe.syslogs_tail()
+        check("syslogs_cleared_log_new_record_detected", len(findings) == 3,
+              "findings=%d" % len(findings))
+        writer.close()
+
+    # Sayfa siniri: tek turda sayfadan fazla yeni kayit capayi disarida birakir.
+    from probes.web_probe import new_syslog_lines
+    anchor = ["A", "B"]
+    fresh, is_gap = new_syslog_lines(["N3", "N2", "N1", "A", "B", "C"], anchor)
+    check("syslogs_anchor_split", fresh == ["N3", "N2", "N1"] and not is_gap)
+    fresh, is_gap = new_syslog_lines(["N%d" % n for n in range(100)], anchor)
+    check("syslogs_page_overflow_is_gap", len(fresh) == 100 and is_gap)
+    fresh, is_gap = new_syslog_lines(["A", "A", "B"], ["A", "B"])
+    check("syslogs_identical_text_kept", fresh == ["A"] and not is_gap)
+
+
 def test_module_imports():
     try:
         import console_worker  # noqa: F401
@@ -982,6 +1078,7 @@ def main():
         test_evidence,
         test_modbus_classify,
         test_module_imports,
+        test_web_probe_syslogs_tail,
         test_map_constants,
         test_map_decode_and_checks,
         test_web_schema,
