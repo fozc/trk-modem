@@ -565,6 +565,35 @@ void test_first_copy_program_and_erase_errors_return_write_error(void)
     TEST_ASSERT_TRUE(ram_has(OLD_SEED));
 }
 
+void test_repeated_write_failure_erases_same_slot_once_per_attempt_and_keeps_other_copy(void)
+{
+    /* Kesin yazma hatasi blogu kilitlemez: her yeni deneme ayni slotu bir kez
+     * daha siler. Bozulan sektor boylece her denemede asinir; gecerli diger
+     * kopya hic silinmez. Bu davranis bilinerek kabul edilmistir (A06). */
+    (void)nvram_load(&block);
+    (void)save_pattern(OLD_SEED);
+
+    for (uint32_t attempt = 0U; attempt < 3U; attempt++)
+    {
+        nor_model_clear_faults();
+        const nor_model_counters_t before = nor_model_get_counters();
+
+        nor_model_drop_program_at(1U);
+        TEST_ASSERT_EQUAL_INT(NVRAM_ERR_WRITE, save_pattern(NEW_SEED));
+
+        const nor_model_counters_t after = nor_model_get_counters();
+
+        TEST_ASSERT_EQUAL_UINT32(1U, after.erase_calls - before.erase_calls);
+        TEST_ASSERT_TRUE(nvram_can_save(&block));
+        TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_SINGLE_COPY, nvram_get_health(&block));
+        TEST_ASSERT_TRUE(ram_has(OLD_SEED));
+    }
+
+    nor_model_clear_faults();
+    TEST_ASSERT_EQUAL_INT(NVRAM_OK, reload());
+    TEST_ASSERT_TRUE(ram_has(OLD_SEED));
+}
+
 void test_second_copy_failure_reports_single_copy_and_next_save_repairs(void)
 {
     (void)nvram_load(&block);

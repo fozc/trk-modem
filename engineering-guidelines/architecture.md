@@ -91,7 +91,8 @@ Headless CI/Docker işi kullanıcı kararıyla ertelidir.
 
 ## A06. Bellek ve kalıcı veri
 
-Kalıcı veri, harici W25Qxx SPI NOR Flash'ta iki ayrı altyapıyla tutulur.
+Kalıcı veri, harici SPI NOR Flash'ta (AT25SF321B, 4 MB; sürücü adı `w25qxx`)
+iki ayrı altyapıyla tutulur.
 Flash erişimi her iki altyapıda da
 [flash_storage.c](../Application/libs/flash_storage.c) üzerinden yapılır;
 bölge adresleri
@@ -167,10 +168,8 @@ davranışları tamamlanmalıdır.
 - Arıza kaydı kayıt içi CRC taşımamalıdır. Kayıt içi CRC dış CRC'yi geçerli
   kayıtların yer değiştirmesine kör yapıyordu (F24). Okuma sırasında kaydın
   fider, faz ve tür alanı listeyle uyuşmalıdır.
-- Arıza eklenince fider bloğu hemen kaydedilmeli; kayıt başına iki sektör
-  silinir. 100 000 silme döngüsü varsayımıyla fider başına günde 10 arıza
-  yaklaşık 27 yıl, 100 arıza yaklaşık 2,7 yıl eder. Ürün ömrü ve en kötü
-  arıza sıklığı doğrulanmamıştır.
+- Arıza eklenince fider bloğu hemen kaydedilmeli; kayıt A ve B slotlarını
+  birer kez siler. Ömür hesabı A06.1'dedir.
 - `FAULT_LOG_VERSION` değiştirilen değişiklik, eski kayıtlar için migration
   veya bilinçli sıfırlama kararını aynı değişiklikte vermelidir. Sürüm
   uyuşmazlığında geçmiş kendiliğinden silinmez (2026-12-14 kullanıcı
@@ -232,6 +231,83 @@ uygulamada çıkış koruması açılmamalıdır:
   ezilebiliyordu.
 
 IEC104 röle komut kuralları ve standart uyumu A08.1'dedir.
+
+### A06.1. Flash ömrü ve bloklama süresi
+
+Kaynak: Renesas AT25SF321B datasheet, DS-AT25SF321B-179 Rev. I (2025-12-02):
+endurance 100 000 program/erase döngüsü ve 20 yıl veri saklama (s. 1);
+4 KB silme tipik 55 ms, en fazla 250 ms; 256 baytlık sayfa programlama
+tipik 0,4 ms, en fazla 3,4 ms; ilk bayt 30/50 µs, sonraki bayt 1,5/7,6 µs
+(s. 54; en fazla değerler 100 000 döngüden sonra ölçülmüştür).
+
+Ömür kuralı: `spi_flash_log` halkasında bir sektör, halka o sektöre her
+döndüğünde bir kez silinir; izin verilen toplam kayıt 100 000 × sektör ×
+sektör başına kayıttır. `libnvram` her kayıtta iki slotu birer kez siler;
+blok başına toplam 100 000 kayıttır. İki kütüphane de oku-sil-yaz yapmayan
+`w25qxx_page_write` kullanır.
+
+20 yıl için günlük teorik bütçe ve kullanım varsayımı (2026-12-14 kullanıcı
+kararı: aşağıdaki olaylar seyrek beklenir; mevcut mimari ve kayıt kapsamı
+korunur, wear-leveling, kayıt sınırlaması, tampon veya kuyruk eklenmez):
+
+| Alan | Bütçe (20 yıl) | Yazan olaylar | Beklenen kullanım |
+|---|---:|---|---|
+| Fider arıza bloğu | 13,7 kayıt/gün, fider başına | Fiderin üç fazındaki geçici ve kalıcı arızaların toplamı | Seyrek |
+| Ayar blokları (SYSTEM, IEC104, RF, AUTH) | 13,7 kayıt/gün, blok başına | Operatör ayar değişikliği; RF bloğunda envanter ve uygulama | Çok seyrek |
+| ELOG | 3 997 kayıt/gün | Her DIN değişimi, her röle enerji değişimi (koruma kapalı da), RF alarmı, güç ve sistem olayları | Seyrek; röle ve DIN için asıl sınır budur |
+| IEC104 bağlantı günlüğü | 3 997 kayıt/gün | Bağlantı kurulması ve kopması (döngü başına 2) | Seyrek |
+| Ham RF olay günlüğü | 1 752 kayıt/gün | Bütün MH olayları | Seyrek |
+| IEC104 replay günlüğü | 11 198 kayıt/gün | Olay başına rezervasyon ve onay (2) | Seyrek |
+| IEC104 olay günlüğü | 15 441 kayıt/gün | Arıza, alarm, onay, DIN | Seyrek |
+| Röle durum günlüğü | 16 016 kayıt/gün | Koruma açıkken durum değişimi | Seyrek |
+| Çalışma sayaçları | 3 285 kayıt/gün | 15 dakikada bir ve periyodik reset öncesi (yaklaşık 97/gün) | Sabit |
+
+Fider bloğu için günde 1, 10 ve 100 arıza sırasıyla yaklaşık 274, 27 ve
+2,7 yıl eder. Bu değerler yalnız silme bütçesidir; veri saklama ve diğer
+donanım ömrü sınırları ayrıca geçerlidir.
+
+Bilinen riskler (ek mekanizma yoktur):
+
+- Anormal olay yoğunluğu bütçeyi aşar. Örnek: saniyede bir değişen,
+  titreşen DIN girişi (debounce 5 × 30 ms, hız sınırı yok) ELOG'u yaklaşık
+  338 günde, replay günlüğünü yaklaşık 474 günde aşındırır ve 292 kayıtlık
+  ELOG'daki diğer teşhis kayıtlarını dakikalar içinde siler. DIN değişimleri
+  IEC104 olay günlüğünde de tutulur; röle değişimlerinin geçmişi yalnız
+  ELOG'dadır.
+- Kesin yazma hatası (silme başarılı, programlama veya doğrulama
+  başarısız) `libnvram` bloğunu kilitlemez. STORE 60 s'de bir yeniden
+  dener ve her denemede aynı slotu bir kez daha siler (günde 1 440 silme;
+  bozulan sektörün bütçesi yaklaşık 69 günde biter). Geçerli diğer kopya
+  silinmez. SPI hatasında silme komutu da başarısız olduğundan aşınma olmaz.
+  Davranış `test_nvram` içindeki regresyon testiyle sabitlenmiştir.
+
+Bloklama süresi (teorik, datasheet'ten; cihazda ölçülmemiştir):
+
+- `libnvram` 32 baytlık parçalarla yazar. Arıza bloğu (1 484 bayt kayıt)
+  kopya başına 47 parça ve bir commit, iki kopya için 96 programlama ve 2
+  silme yapar. Her programlama yazma izni, durum okuma ve bekleme içerir.
+- Bir STORE adımı tek Contiki süreç turunda çalışır. Halkalar sektör
+  sınırına aynı anda gelirse en çok 6 silme olur: ham RF 1, arıza bloğu 2,
+  replay 1, olay günlüğü 1, ELOG 1 (alarmda). Yalnız silmeler en fazla
+  1,5 s tutar; programlama ve doğrulama hariçtir.
+- Fabrika ayarı yalnız dört ayar bloğunu geri yükler (en çok 8 silme,
+  silmeler en fazla 2 s); fider geçmişleri `fltlog clear` ile ayrıca
+  silinir.
+- Dış watchdog her silme ve sayfa yazımından önce beslenir. Durum bekleme
+  döngüsü 300 000 sorgu sayar; SPI2 3 MHz'te (96 MHz / 32) yalnız veri
+  aktarımı en az 1,6 s sürer. Flash meşgul durumda takılırsa bu sürede
+  watchdog beslenmez.
+
+[AÇIK] Cihaz kabulünde ölçülecekler:
+
+1. GPIO işaretiyle 4 KB silme, 32 baytlık programlama ve durum bekleme
+   süreleri.
+2. Dış watchdog zaman aşımı (donanım belgesi) ve meşgul durumda takılan
+   Flash'ta cihazın davranışı.
+3. En kötü STORE adımının ve fabrika ayarının süresi.
+4. STORE sırasında RF UART kaybı, IEC104 t1/t2 ve Modbus yanıt süresi;
+   mevcut röle/DIN, IEC104 ve Modbus kabul betikleri STORE yüküyle birlikte
+   çalıştırılarak.
 
 ## A07. Zaman, hata ve toparlanma
 
@@ -464,3 +540,4 @@ Bu paketin oluşturulması bu kararların kabulü sayılmaz.
 | 2026-10-31 | 1.13.0 | A09.1: stats dört sektör/68 bayt sürüm 2; RTC ve stack geçmişi, eski sayaçlar taşınmaz. |
 | 2026-12-14 | 1.14.0 | A08: protokol kapsamı ve sadelik ilkesi; A08.1: IEC104 röle komutları, ACT_TERM, DEACT ve standart uyum tablosu |
 | 2026-12-14 | 1.15.0 | A06: RF STORE kayıt sırası, EventStoreWaiting, MH kapasite sınırı, çift kayıt ve FAULT_LOG_VERSION kuralı |
+| 2026-12-14 | 1.16.0 | A06.1: AT25SF321B datasheet değerleri, Flash ömür bütçesi, kullanım varsayımları, bilinen riskler ve cihaz ölçüm planı |
