@@ -442,4 +442,119 @@ void test_power_e3_event_fields_keep_their_original_meaning(void)
                              elog_info_to_text(&stored_entry));
 }
 
+/* ------------------------------------------- NVRAM blok teshis kaydi */
+
+typedef struct
+{
+    nvram_result_t  result;
+    nvram_health_t  previous_health;
+    nvram_health_t  health;
+} nvram_case_t;
+
+static void assert_nvram_record(uint16_t block_id, const nvram_case_t *item, elog_level_t level)
+{
+    TEST_ASSERT_EQUAL_UINT8(ELOG_SYSTEM_NVRAM_BLOCK, stored_entry.code);
+    TEST_ASSERT_EQUAL_UINT8(level, stored_entry.level);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(block_id >> 8U), stored_entry.info[0]);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)block_id, stored_entry.info[1]);
+    TEST_ASSERT_EQUAL_UINT8(item->result, stored_entry.info[2]);
+    TEST_ASSERT_EQUAL_UINT8(item->health, stored_entry.info[3]);
+}
+
+/* Bos Flash, saglam kopyalar, basarili onarim, tekrarlanan tek kopya ve
+ * kilitli bloga yeni deneme kayit uretmez. */
+void test_nvram_block_normal_repaired_repeated_and_locked_states_are_silent(void)
+{
+    const nvram_case_t silent[] =
+    {
+        {NVRAM_DEFAULTS_LOADED, NVRAM_HEALTH_UNKNOWN, NVRAM_HEALTH_NOT_PERSISTED},
+        {NVRAM_OK, NVRAM_HEALTH_UNKNOWN, NVRAM_HEALTH_REDUNDANT},
+        {NVRAM_OK, NVRAM_HEALTH_NOT_PERSISTED, NVRAM_HEALTH_REDUNDANT},
+        {NVRAM_OK, NVRAM_HEALTH_SINGLE_COPY, NVRAM_HEALTH_REDUNDANT},
+        {NVRAM_OK, NVRAM_HEALTH_SINGLE_COPY, NVRAM_HEALTH_SINGLE_COPY},
+        {NVRAM_ERR_WRITE, NVRAM_HEALTH_SINGLE_COPY, NVRAM_HEALTH_SINGLE_COPY},
+        {NVRAM_ERR_WRITE, NVRAM_HEALTH_NOT_PERSISTED, NVRAM_HEALTH_NOT_PERSISTED},
+        {NVRAM_ERR_LOCKED, NVRAM_HEALTH_NOT_PERSISTED, NVRAM_HEALTH_NOT_PERSISTED},
+        {NVRAM_ERR_LOCKED, NVRAM_HEALTH_SINGLE_COPY, NVRAM_HEALTH_SINGLE_COPY},
+        {NVRAM_ERR_LOCKED, NVRAM_HEALTH_REDUNDANT, NVRAM_HEALTH_REDUNDANT},
+    };
+
+    for (size_t i = 0U; i < (sizeof(silent) / sizeof(silent[0])); i++) {
+        elog_log_nvram_block(1U, silent[i].result, silent[i].previous_health, silent[i].health);
+    }
+
+    TEST_ASSERT_EQUAL_UINT32(0U, writes);
+}
+
+/* Ilk kayit (NOT_PERSISTED), acilis ve iki kopyali durumdan tek kopyaya
+ * her ilk gecis tek WARN kaydidir. */
+void test_nvram_block_first_single_copy_transition_writes_one_warning(void)
+{
+    const nvram_case_t warnings[] =
+    {
+        {NVRAM_OK, NVRAM_HEALTH_UNKNOWN, NVRAM_HEALTH_SINGLE_COPY},
+        {NVRAM_OK, NVRAM_HEALTH_NOT_PERSISTED, NVRAM_HEALTH_SINGLE_COPY},
+        {NVRAM_OK, NVRAM_HEALTH_REDUNDANT, NVRAM_HEALTH_SINGLE_COPY},
+        {NVRAM_ERR_WRITE, NVRAM_HEALTH_REDUNDANT, NVRAM_HEALTH_SINGLE_COPY},
+    };
+
+    for (size_t i = 0U; i < (sizeof(warnings) / sizeof(warnings[0])); i++)
+    {
+        elog_log_nvram_block(18U, warnings[i].result, warnings[i].previous_health, warnings[i].health);
+        TEST_ASSERT_EQUAL_UINT32(i + 1U, writes);
+        assert_nvram_record(18U, &warnings[i], ELOG_LEVEL_WARN);
+    }
+}
+
+/* Yukleme hatalari ve her UNCERTAIN, saglik degismese de tek ERROR'dir;
+ * ERROR, ayni islemdeki tek kopya uyarisinin onune gecer. */
+void test_nvram_block_load_failures_and_every_uncertain_write_one_error(void)
+{
+    const nvram_case_t errors[] =
+    {
+        {NVRAM_ERR_CORRUPT, NVRAM_HEALTH_UNKNOWN, NVRAM_HEALTH_NOT_PERSISTED},
+        {NVRAM_ERR_READ, NVRAM_HEALTH_UNKNOWN, NVRAM_HEALTH_SINGLE_COPY},
+        {NVRAM_ERR_VERSION, NVRAM_HEALTH_UNKNOWN, NVRAM_HEALTH_NOT_PERSISTED},
+        {NVRAM_ERR_PARAM, NVRAM_HEALTH_UNKNOWN, NVRAM_HEALTH_UNKNOWN},
+        {NVRAM_ERR_UNCERTAIN, NVRAM_HEALTH_NOT_PERSISTED, NVRAM_HEALTH_NOT_PERSISTED},
+        {NVRAM_ERR_UNCERTAIN, NVRAM_HEALTH_SINGLE_COPY, NVRAM_HEALTH_SINGLE_COPY},
+        {NVRAM_ERR_UNCERTAIN, NVRAM_HEALTH_REDUNDANT, NVRAM_HEALTH_SINGLE_COPY},
+    };
+
+    for (size_t i = 0U; i < (sizeof(errors) / sizeof(errors[0])); i++)
+    {
+        elog_log_nvram_block(2U, errors[i].result, errors[i].previous_health, errors[i].health);
+        TEST_ASSERT_EQUAL_UINT32(i + 1U, writes);
+        assert_nvram_record(2U, &errors[i], ELOG_LEVEL_ERROR);
+    }
+}
+
+void test_nvram_block_record_decodes_and_legacy_recovery_text_is_kept(void)
+{
+    elog_log_nvram_block(17U, NVRAM_ERR_UNCERTAIN, NVRAM_HEALTH_SINGLE_COPY, NVRAM_HEALTH_SINGLE_COPY);
+
+    TEST_ASSERT_EQUAL_STRING("NVRAM_BLOCK", elog_code_to_string((elog_code_t)stored_entry.code));
+    TEST_ASSERT_EQUAL_STRING("block=17 result=UNCERTAIN health=SINGLE_COPY", elog_info_to_text(&stored_entry));
+
+    /* Eski NVRAM'in Flash'ta kalan kaydi ayni metinle cozulur. */
+    elog_entry_t legacy = {.level = ELOG_LEVEL_ERROR, .code = ELOG_SYSTEM_NVRAM_RECOVERED};
+
+    legacy.info[0] = ELOG_NVRAM_RESTORED_FROM_BACKUP;
+    legacy.info[1] = 0x12U;
+    legacy.info[2] = 0x34U;
+    legacy.info[3] = 0x56U;
+    legacy.info[4] = 0x78U;
+    TEST_ASSERT_EQUAL_STRING("NVRAM_RECOVERED", elog_code_to_string(ELOG_SYSTEM_NVRAM_RECOVERED));
+    TEST_ASSERT_EQUAL_STRING("backup stored=0x12345678 calc=0x00000000", elog_info_to_text(&legacy));
+}
+
+void test_nvram_block_unavailable_log_storage_writes_nothing(void)
+{
+    storage_ready = false;
+
+    elog_log_nvram_block(1U, NVRAM_ERR_CORRUPT, NVRAM_HEALTH_UNKNOWN, NVRAM_HEALTH_NOT_PERSISTED);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, writes);
+}
+
 /*** end of file ***/

@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include "elog_codes.h"
+#include "libnvram/nvram.h"
 
 typedef enum
 {
@@ -145,12 +146,34 @@ void elog_log_hardfault(uint32_t pc, uint32_t lr, uint32_t cfsr, uint32_t hfsr);
 
 /* ---- ELOG_SYSTEM_NVRAM_RECOVERED ------------------------------------- */
 
-/* NVRAM recovery actions for elog_log_nvram_recovery(). */
+/* Eski tek parca NVRAM'in kurtarma kaydi. Artik yazilmaz; Flash'ta kalan
+ * eski kayitlar ayni anlamla cozulur.
+ * info: action(1) stored_crc(4) calc_crc(4), CRC'ler big-endian. */
 #define ELOG_NVRAM_RESTORED_FROM_BACKUP 1U
 #define ELOG_NVRAM_DEFAULTS_REWRITTEN   2U
 
-/* info: action(1) stored_crc(4) calc_crc(4), CRCs big-endian */
-void elog_log_nvram_recovery(uint8_t action, uint32_t stored_crc, uint32_t calc_crc);
+/* ---- ELOG_SYSTEM_NVRAM_BLOCK ----------------------------------------- */
+
+/**
+ * @brief libnvram blogunun gercek hatasini veya yedeklilik kaybini yazar.
+ *
+ * Sonuc CORRUPT, READ, VERSION, PARAM veya UNCERTAIN ise ERROR yazilir.
+ * Aksi halde yalniz saglik SINGLE_COPY degilken SINGLE_COPY olduysa WARN
+ * yazilir. Bos Flash, saglam kopyalar, basarili onarim, tekrarlanan
+ * SINGLE_COPY ve kilitli bloga yeni deneme kayit uretmez. Islem basina en
+ * cok bir kayit yazilir; ELOG yazimi basarisiz olsa da NVRAM sonucu degismez.
+ *
+ * info: block_id(2, big-endian) result(1) health(1); result ve health
+ * nvram_result_t / nvram_health_t sayisal degerleridir ve sabit kalir.
+ *
+ * @param[in] block_id         nvram_t.id degeri.
+ * @param[in] result           nvram_load/save/restore_defaults sonucu.
+ * @param[in] previous_health  Islemden onceki saglik; load icin
+ *                             NVRAM_HEALTH_UNKNOWN.
+ * @param[in] health           Islemden sonraki saglik (nvram_get_health).
+ */
+void elog_log_nvram_block(uint16_t block_id, nvram_result_t result, nvram_health_t previous_health,
+                          nvram_health_t health);
 
 /* ---- ELOG_SYSTEM_FW_UPDATE ------------------------------------------- */
 

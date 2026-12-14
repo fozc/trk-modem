@@ -32,6 +32,43 @@ const nvram_port_t *flash_storage_get_nvram_port(void);
 /* CSLOG cikisi testte kullanilmaz. */
 bool console_logger_is_enabled_flag = false;
 
+/* ELOG yerine cagri kaydi. Kayit politikasi gercek elog.c ile
+ * test_elog_uart_recovery.c icinde sinanir; burada blok kimligi, sonuc ve
+ * islem oncesi/sonrasi saglik dogrulanir. */
+typedef struct
+{
+    uint16_t        block_id;
+    nvram_result_t  result;
+    nvram_health_t  previous_health;
+    nvram_health_t  health;
+} nvram_report_t;
+
+#define MAX_REPORTS 32U
+
+static nvram_report_t   reports[MAX_REPORTS];
+static size_t           report_count;
+
+void elog_log_nvram_block(uint16_t block_id, nvram_result_t result, nvram_health_t previous_health,
+                          nvram_health_t health)
+{
+    /* Cok sayida acilis yapan testler yalniz ilk kayitlara bakar. */
+    if (report_count < MAX_REPORTS) {
+        reports[report_count] = (nvram_report_t){block_id, result, previous_health, health};
+    }
+
+    report_count++;
+}
+
+static void assert_report(size_t index, uint16_t block_id, nvram_result_t result,
+                          nvram_health_t previous_health, nvram_health_t health)
+{
+    TEST_ASSERT_TRUE(index < report_count);
+    TEST_ASSERT_EQUAL_UINT16(block_id, reports[index].block_id);
+    TEST_ASSERT_EQUAL_INT(result, reports[index].result);
+    TEST_ASSERT_EQUAL_INT(previous_health, reports[index].previous_health);
+    TEST_ASSERT_EQUAL_INT(health, reports[index].health);
+}
+
 /* spi_flash_log tam okumada watchdog besler; testte etkisizdir. */
 void bsp_kick_wdt(void)
 {
@@ -153,6 +190,7 @@ static void corrupt_slot(uint32_t slot_addr)
 void setUp(void)
 {
     nor_model_reset(4096U, 256U, 1U);
+    report_count = 0U;
     settings_init();
 }
 
@@ -755,6 +793,80 @@ void test_reset_flag_not_written_keeps_settings_and_clears_current_relays(void)
     TEST_ASSERT_EQUAL_UINT8(0U, settings_get_relay_states());
     nor_model_clear_faults();
     TEST_ASSERT_TRUE(settings_save_relay_states(RELAY_1));
+}
+
+/* ------------------------------------------- NVRAM teshis kaydi (ELOG) */
+
+void test_boot_reports_every_settings_block_load(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(4U, report_count);
+
+    for (size_t index = 0U; index < 4U; index++) {
+        assert_report(index, (uint16_t)(index + 1U), NVRAM_DEFAULTS_LOADED, NVRAM_HEALTH_UNKNOWN,
+                      NVRAM_HEALTH_NOT_PERSISTED);
+    }
+}
+
+/* Bos Flash'ta ilk kayit: ikinci kopya silinemezse saglik NOT_PERSISTED'dan
+ * dogrudan SINGLE_COPY'ye gecer; sonuc yine NVRAM_OK'dir. */
+void test_first_save_reports_not_persisted_to_single_copy(void)
+{
+    report_count = 0U;
+    nor_model_fail_erase_at(2U);
+
+    set_baud_rate(9600U);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, report_count);
+    assert_report(0U, SYSTEM_BLOCK_ID, NVRAM_OK, NVRAM_HEALTH_NOT_PERSISTED, NVRAM_HEALTH_SINGLE_COPY);
+}
+
+/* Commit okunamazsa blok kilitlenir ama saglik degismeyebilir; cagri yine
+ * sonucu ve degismeyen sagligi iletir. */
+void test_uncertain_save_reports_unchanged_health(void)
+{
+    const uint32_t commit_addr = SYSTEM_SLOT_A + 16U + (uint32_t)sizeof(settings_system_t) + 4U;
+
+    report_count = 0U;
+    nor_model_fail_reads_in(commit_addr, commit_addr + 4U);
+
+    TEST_ASSERT_EQUAL(NVRAM_ERR_UNCERTAIN, set_retain(true));
+
+    TEST_ASSERT_EQUAL_UINT32(1U, report_count);
+    assert_report(0U, SYSTEM_BLOCK_ID, NVRAM_ERR_UNCERTAIN, NVRAM_HEALTH_NOT_PERSISTED,
+                  NVRAM_HEALTH_NOT_PERSISTED);
+
+    nor_model_clear_faults();
+    TEST_ASSERT_EQUAL(NVRAM_ERR_LOCKED, set_retain(false));
+    assert_report(1U, SYSTEM_BLOCK_ID, NVRAM_ERR_LOCKED, NVRAM_HEALTH_NOT_PERSISTED,
+                  NVRAM_HEALTH_NOT_PERSISTED);
+}
+
+void test_corrupt_system_load_is_reported(void)
+{
+    set_baud_rate(9600U);
+    corrupt_slot(SYSTEM_SLOT_A);
+    corrupt_slot(SYSTEM_SLOT_B);
+    report_count = 0U;
+
+    reboot();
+
+    assert_report(0U, SYSTEM_BLOCK_ID, NVRAM_ERR_CORRUPT, NVRAM_HEALTH_UNKNOWN, NVRAM_HEALTH_NOT_PERSISTED);
+}
+
+void test_factory_reset_reports_each_restored_block(void)
+{
+    set_baud_rate(9600U);
+    report_count = 0U;
+
+    TEST_ASSERT_TRUE(settings_factory_reset());
+
+    TEST_ASSERT_EQUAL_UINT32(4U, report_count);
+    assert_report(0U, SYSTEM_BLOCK_ID, NVRAM_OK, NVRAM_HEALTH_REDUNDANT, NVRAM_HEALTH_REDUNDANT);
+
+    for (size_t index = 1U; index < 4U; index++) {
+        assert_report(index, (uint16_t)(index + 1U), NVRAM_OK, NVRAM_HEALTH_NOT_PERSISTED,
+                      NVRAM_HEALTH_REDUNDANT);
+    }
 }
 
 /*** end of file ***/

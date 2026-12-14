@@ -12,6 +12,7 @@
 #include "settings.h"
 
 #include "console_logger.h"
+#include "elog.h"
 #include "flash_storage.h"
 #include "iec104_config.h"
 #include "rf_config.h"
@@ -374,6 +375,8 @@ static nvram_result_t load_block(size_t index)
 
     const nvram_result_t result = nvram_load(block);
 
+    elog_log_nvram_block(block->id, result, NVRAM_HEALTH_UNKNOWN, nvram_get_health(block));
+
     if ((result != NVRAM_OK) && (result != NVRAM_DEFAULTS_LOADED))
     {
         CSLOG_ERR("settings: %s yuklenemedi (sonuc %u), varsayilanlar kullaniliyor\r\n",
@@ -389,7 +392,10 @@ static nvram_result_t save_block(size_t index, const void *candidate)
         return NVRAM_ERR_PARAM;
     }
 
-    const nvram_result_t result = nvram_save(&blocks[index], candidate);
+    const nvram_health_t previous_health = nvram_get_health(&blocks[index]);
+    const nvram_result_t result          = nvram_save(&blocks[index], candidate);
+
+    elog_log_nvram_block(blocks[index].id, result, previous_health, nvram_get_health(&blocks[index]));
 
     if (result != NVRAM_OK)
     {
@@ -404,7 +410,10 @@ static bool restore_blocks(void)
 {
     for (size_t index = 0U; index < SETTINGS_BLOCK_COUNT; index++)
     {
-        const nvram_result_t result = nvram_restore_defaults(&blocks[index]);
+        const nvram_health_t previous_health = nvram_get_health(&blocks[index]);
+        const nvram_result_t result          = nvram_restore_defaults(&blocks[index]);
+
+        elog_log_nvram_block(blocks[index].id, result, previous_health, nvram_get_health(&blocks[index]));
 
         if (result != NVRAM_OK)
         {

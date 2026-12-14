@@ -15,6 +15,7 @@
 #include "bsp.h"
 #include "console_logger.h"
 #include "cp56time2a.h"
+#include "elog.h"
 #include "flash_storage.h"
 #include "libnvram/nvram.h"
 #include "shell.h"
@@ -84,7 +85,10 @@ static void append_record(fault_history_t *history, const fault_log_t *record)
 
 static bool save_feeder(uint8_t feeder)
 {
-    const nvram_result_t result = nvram_save(&blocks[feeder], &candidate);
+    const nvram_health_t previous_health = nvram_get_health(&blocks[feeder]);
+    const nvram_result_t result          = nvram_save(&blocks[feeder], &candidate);
+
+    elog_log_nvram_block(blocks[feeder].id, result, previous_health, nvram_get_health(&blocks[feeder]));
 
     if (result != NVRAM_OK) {
         CSLOG_WARN("Feeder %u: ariza gecmisi kaydedilemedi (sonuc %d)\r\n", (unsigned)feeder + 1U, (int)result);
@@ -225,7 +229,13 @@ void fault_log_clear(void)
     for (uint8_t feeder = 0U; feeder < MAX_POWER_LINE_COUNT; feeder++)
     {
         bsp_kick_wdt();
-        if (nvram_restore_defaults(&blocks[feeder]) != NVRAM_OK) {
+
+        const nvram_health_t previous_health = nvram_get_health(&blocks[feeder]);
+        const nvram_result_t result          = nvram_restore_defaults(&blocks[feeder]);
+
+        elog_log_nvram_block(blocks[feeder].id, result, previous_health, nvram_get_health(&blocks[feeder]));
+
+        if (result != NVRAM_OK) {
             is_ok = false;
         }
     }
@@ -365,7 +375,10 @@ void fault_log_init(void)
             .slot_size  = FAULT_LOG_SLOT_SIZE,
             .port       = flash_storage_get_nvram_port(),
         };
-        log_load_result(feeder, nvram_load(&blocks[feeder]));
+        const nvram_result_t result = nvram_load(&blocks[feeder]);
+
+        elog_log_nvram_block(blocks[feeder].id, result, NVRAM_HEALTH_UNKNOWN, nvram_get_health(&blocks[feeder]));
+        log_load_result(feeder, result);
     }
 
     shell_register_command(&(shell_cmd_t){

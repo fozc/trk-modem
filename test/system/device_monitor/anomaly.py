@@ -10,7 +10,8 @@ Kaynaklar (kanitli satirlar):
 elog kurallari /syslogs recs metninden (http_handlers.c:986-994 bicimi,
 "CODE:<AD> INFO:...") taranir: HARDFAULT, anormal RESET_CAUSE nedenleri
 (IWDG/WWDG/BOR/LPWR; reset_source.c:42-44), UART_TX_RECOVERY,
-NVRAM_RECOVERED ve timestamp=0 (TS:1970). RESET_CAUSE her acilista
+eski NVRAM_RECOVERED, NVRAM_BLOCK (LVL:3 hata kritik, LVL:2 tek kopya
+uyari) ve timestamp=0 (TS:1970). RESET_CAUSE her acilista
 yazilir; yalniz ARTIM (yeni kayit) taramaya verilir - ilk okuma taban
 sayilir (web_probe sorumlulugu).
 
@@ -43,6 +44,11 @@ DEFAULT_ELOG_RULES = [
      re.compile(r"CODE:UART_TX_RECOVERY")),
     ("elog_nvram_recovered", "warning",
      re.compile(r"CODE:NVRAM_RECOVERED")),
+    # elog.h: ELOG_LEVEL_ERROR=3 (yukleme hatasi, UNCERTAIN), WARN=2 (tek kopya).
+    ("elog_nvram_block_error", "critical",
+     re.compile(r"LVL:3 CODE:NVRAM_BLOCK")),
+    ("elog_nvram_single_copy", "warning",
+     re.compile(r"LVL:2 CODE:NVRAM_BLOCK")),
     ("elog_time_lost", "warning", re.compile(r"TS:1970")),
 ]
 

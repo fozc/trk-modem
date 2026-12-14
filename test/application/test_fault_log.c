@@ -15,6 +15,7 @@
 #include "fault_log.h"
 #include "crc32.h"
 #include "fault_log_platform_fake.h"
+#include "libnvram/nvram.h"
 #include "nor_flash_model.h"
 #include "spi_flash_organization.h"
 
@@ -52,6 +53,41 @@ void shell_putchr(int ch)
     shell_output[shell_output_len] = (char)ch;
     shell_output_len++;
     shell_output[shell_output_len] = '\0';
+}
+
+/* ELOG yerine cagri kaydi; kayit politikasi gercek elog.c ile ayrica sinanir. */
+typedef struct
+{
+    uint16_t        block_id;
+    nvram_result_t  result;
+    nvram_health_t  previous_health;
+    nvram_health_t  health;
+} nvram_report_t;
+
+#define MAX_REPORTS         16U
+#define FEEDER_BLOCK_ID(f)  ((uint16_t)(16U + (f)))
+
+static nvram_report_t   reports[MAX_REPORTS];
+static size_t           report_count;
+
+void elog_log_nvram_block(uint16_t block_id, nvram_result_t result, nvram_health_t previous_health,
+                          nvram_health_t health)
+{
+    if (report_count < MAX_REPORTS) {
+        reports[report_count] = (nvram_report_t){block_id, result, previous_health, health};
+    }
+
+    report_count++;
+}
+
+static void assert_report(size_t index, uint16_t block_id, nvram_result_t result,
+                          nvram_health_t previous_health, nvram_health_t health)
+{
+    TEST_ASSERT_TRUE(index < report_count);
+    TEST_ASSERT_EQUAL_UINT16(block_id, reports[index].block_id);
+    TEST_ASSERT_EQUAL_INT(result, reports[index].result);
+    TEST_ASSERT_EQUAL_INT(previous_health, reports[index].previous_health);
+    TEST_ASSERT_EQUAL_INT(health, reports[index].health);
 }
 
 static fault_log_t make_record(uint8_t feeder, uint8_t phase, bool is_permanent, uint32_t duration_ms)
@@ -114,6 +150,7 @@ void setUp(void)
     mock_set_session_level(SHELL_LVL_USER);
     shell_output_len = 0U;
     shell_output[0]  = '\0';
+    report_count     = 0U;
     fault_log_init();
 }
 
@@ -595,6 +632,55 @@ void test_invalid_type_is_rejected_without_touching_output(void)
 
     TEST_ASSERT_FALSE(fault_log_read_nth(0U, 0U, (fault_log_type_t)2, 0U, &output));
     TEST_ASSERT_EQUAL_MEMORY(&previous, &output, sizeof(output));
+}
+
+/* ------------------------------------------- NVRAM teshis kaydi (ELOG) */
+
+void test_boot_reports_every_feeder_block_load(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(7U, report_count);
+
+    for (uint8_t feeder = 0U; feeder < 7U; feeder++) {
+        assert_report(feeder, FEEDER_BLOCK_ID(feeder), NVRAM_DEFAULTS_LOADED, NVRAM_HEALTH_UNKNOWN,
+                      NVRAM_HEALTH_NOT_PERSISTED);
+    }
+}
+
+void test_unreadable_feeder_load_is_reported(void)
+{
+    add_record(2U, 0U, false, 1U);
+    nor_model_fail_reads_in(BLOCK_ADDR(2U), BLOCK_ADDR(3U));
+    report_count = 0U;
+
+    fault_log_init();
+
+    TEST_ASSERT_EQUAL_UINT32(7U, report_count);
+    TEST_ASSERT_EQUAL_UINT16(FEEDER_BLOCK_ID(2U), reports[2].block_id);
+    TEST_ASSERT_EQUAL_INT(NVRAM_ERR_READ, reports[2].result);
+    TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_UNKNOWN, reports[2].previous_health);
+}
+
+void test_add_reports_health_before_and_after_save(void)
+{
+    report_count = 0U;
+    nor_model_fail_erase_at(2U);
+
+    add_record(4U, 1U, true, 5U);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, report_count);
+    assert_report(0U, FEEDER_BLOCK_ID(4U), NVRAM_OK, NVRAM_HEALTH_NOT_PERSISTED, NVRAM_HEALTH_SINGLE_COPY);
+}
+
+void test_clear_reports_each_restored_feeder(void)
+{
+    add_record(1U, 0U, false, 1U);
+    report_count = 0U;
+
+    fault_log_clear();
+
+    TEST_ASSERT_EQUAL_UINT32(7U, report_count);
+    assert_report(1U, FEEDER_BLOCK_ID(1U), NVRAM_OK, NVRAM_HEALTH_REDUNDANT, NVRAM_HEALTH_REDUNDANT);
+    assert_report(0U, FEEDER_BLOCK_ID(0U), NVRAM_OK, NVRAM_HEALTH_NOT_PERSISTED, NVRAM_HEALTH_REDUNDANT);
 }
 
 /*** end of file ***/

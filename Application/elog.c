@@ -436,6 +436,23 @@ static const char *bms_work_state_str(uint8_t state)
     }
 }
 
+static const char *nvram_result_name(uint8_t result)
+{
+    static const char *const names[] =
+    {
+        "OK", "DEFAULTS", "CORRUPT", "PARAM", "WRITE", "READ", "UNCERTAIN", "VERSION", "LOCKED"
+    };
+
+    return (result < (sizeof(names) / sizeof(names[0]))) ? names[result] : "?";
+}
+
+static const char *nvram_health_name(uint8_t health)
+{
+    static const char *const names[] = {"UNKNOWN", "REDUNDANT", "SINGLE_COPY", "NOT_PERSISTED"};
+
+    return (health < (sizeof(names) / sizeof(names[0]))) ? names[health] : "?";
+}
+
 const char *elog_info_to_text(const elog_entry_t *entry)
 {
     static char text[112];
@@ -493,6 +510,12 @@ const char *elog_info_to_text(const elog_entry_t *entry)
                       (info[0] == ELOG_NVRAM_RESTORED_FROM_BACKUP) ? "backup" : "defaults",
                       (unsigned long)elog_rd_be32(&info[1]),
                       (unsigned long)elog_rd_be32(&info[5]));
+            break;
+
+        case ELOG_SYSTEM_NVRAM_BLOCK:
+            xsnprintf(text, sizeof(text), "block=%u result=%s health=%s",
+                      (unsigned)(((uint32_t)info[0] << 8U) | (uint32_t)info[1]),
+                      nvram_result_name(info[2]), nvram_health_name(info[3]));
             break;
 
         case ELOG_SYSTEM_FW_UPDATE:
@@ -1023,15 +1046,48 @@ void elog_log_hardfault(uint32_t pc, uint32_t lr, uint32_t cfsr, uint32_t hfsr)
     elog_add(ELOG_SYSTEM_HARDFAULT, ELOG_LEVEL_FATAL, info, sizeof(info));
 }
 
-void elog_log_nvram_recovery(uint8_t action, uint32_t stored_crc, uint32_t calc_crc)
+/* ELOG_SYSTEM_NVRAM_BLOCK kayitlari bu sayilari Flash'a yazar: degisemezler. */
+_Static_assert((NVRAM_OK == 0) && (NVRAM_DEFAULTS_LOADED == 1) && (NVRAM_ERR_CORRUPT == 2) &&
+               (NVRAM_ERR_PARAM == 3) && (NVRAM_ERR_WRITE == 4) && (NVRAM_ERR_READ == 5) &&
+               (NVRAM_ERR_UNCERTAIN == 6) && (NVRAM_ERR_VERSION == 7) && (NVRAM_ERR_LOCKED == 8),
+               "ELOG NVRAM_BLOCK sonuc degerleri sabittir");
+_Static_assert((NVRAM_HEALTH_UNKNOWN == 0) && (NVRAM_HEALTH_REDUNDANT == 1) &&
+               (NVRAM_HEALTH_SINGLE_COPY == 2) && (NVRAM_HEALTH_NOT_PERSISTED == 3),
+               "ELOG NVRAM_BLOCK saglik degerleri sabittir");
+
+void elog_log_nvram_block(uint16_t block_id, nvram_result_t result, nvram_health_t previous_health,
+                          nvram_health_t health)
 {
-    /* info: action(1) stored_crc(4) calc_crc(4) */
+    elog_level_t level = ELOG_LEVEL_ERROR;
+
+    switch (result)
+    {
+        case NVRAM_ERR_CORRUPT:
+        case NVRAM_ERR_PARAM:
+        case NVRAM_ERR_READ:
+        case NVRAM_ERR_UNCERTAIN:
+        case NVRAM_ERR_VERSION:
+            level = ELOG_LEVEL_ERROR;
+        break;
+
+        default:
+            /* Yalniz tek kopyaya ilk gecis; tekrar ve kilitli deneme sessizdir. */
+            if ((previous_health == NVRAM_HEALTH_SINGLE_COPY) || (health != NVRAM_HEALTH_SINGLE_COPY)) {
+                return;
+            }
+
+            level = ELOG_LEVEL_WARN;
+        break;
+    }
+
+    /* info: block_id(2) result(1) health(1) */
     uint8_t info[16] = {0};
 
-    info[0] = action;
-    elog_pack_u32_be(&info[1], stored_crc);
-    elog_pack_u32_be(&info[5], calc_crc);
-    elog_add(ELOG_SYSTEM_NVRAM_RECOVERED, ELOG_LEVEL_ERROR, info, sizeof(info));
+    info[0] = (uint8_t)(block_id >> 8U);
+    info[1] = (uint8_t)block_id;
+    info[2] = (uint8_t)result;
+    info[3] = (uint8_t)health;
+    elog_add(ELOG_SYSTEM_NVRAM_BLOCK, level, info, sizeof(info));
 }
 
 void elog_log_fw_update(uint8_t source, uint8_t result, uint32_t size)

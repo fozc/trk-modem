@@ -131,6 +131,15 @@ Kurallar:
   kayıtla değiştirir. `persist=false` çağrıları (XMODEM, RF bridge,
   HardFault) yalnız RAM'i değiştirir. Başlangıç sırası
   `test/scripts/test_boot_sequence.py` ile denetlenir.
+- Blok sorunları ELOG'a `NVRAM_BLOCK` (kod 45) olarak yazılır; içerik blok
+  kimliği, sonuç ve sağlıktır. Yükleme hatası (`CORRUPT`, `READ`, `VERSION`,
+  `PARAM`) ve her `NVRAM_ERR_UNCERTAIN` ERROR, sağlığın tek kopyaya ilk
+  düşmesi (ilk kayıt dahil) WARN'dır. Boş Flash, sağlam kopyalar, başarılı
+  onarım, tekrarlanan tek kopya ve kilitli bloğa yeni deneme kayıt üretmez.
+  ELOG yazımı NVRAM sonucunu değiştirmez. Kayıttaki sonuç ve sağlık
+  `nvram_result_t` ve `nvram_health_t` sayılarıdır; `elog.c` bu sayıları
+  `_Static_assert` ile sabitler. Eski NVRAM'in kod 41 kayıtları aynı metinle
+  çözülür, artık yazılmaz.
 - Blok yapıları packed değildir. Her blok için `sizeof` ve kritik alanların
   `offsetof` değeri `_Static_assert` ile denetlenmelidir. Örtük dolgu
   bırakılmamalıdır; gerekirse açık `reserved` alanı eklenmelidir.
@@ -563,3 +572,4 @@ Bu paketin oluşturulması bu kararların kabulü sayılmaz.
 | 2026-12-14 | 1.15.0 | A06: RF STORE kayıt sırası, EventStoreWaiting, MH kapasite sınırı, çift kayıt ve FAULT_LOG_VERSION kuralı |
 | 2026-12-14 | 1.16.0 | A06.1: AT25SF321B datasheet değerleri, Flash ömür bütçesi, kullanım varsayımları, bilinen riskler ve cihaz ölçüm planı |
 | 2026-12-14 | 1.17.0 | A06: AUTH sürümünün PBKDF2 tur sayısına bağlılığı, kalıcı log ayarlarının yükleme ve kayıt sözleşmesi; A06.1 fabrika ayarı ve SPI hatası düzeltmeleri |
+| 2026-12-14 | 1.18.0 | A06: NVRAM blok teşhis kaydı (ELOG kod 45) ve kayıt politikası |

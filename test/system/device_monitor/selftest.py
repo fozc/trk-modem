@@ -114,7 +114,21 @@ def test_anomaly():
                            "CODE:RESET_CAUSE INFO:POR|PIN normal")
         detector.scan_elog("6#44 TS:1970-01-01 00:00:00 LVL:1 "
                            "CODE:RF_CFG_COMMIT INFO:...")
+        detector.scan_elog("7#45 TS:2026-12-14 10:00:00 LVL:3 "
+                           "CODE:NVRAM_BLOCK INFO:block=1 result=CORRUPT "
+                           "health=NOT_PERSISTED")
+        detector.scan_elog("8#46 TS:2026-12-14 10:00:01 LVL:2 "
+                           "CODE:NVRAM_BLOCK INFO:block=17 result=OK "
+                           "health=SINGLE_COPY")
+        detector.scan_elog("9#47 TS:2026-12-14 10:00:02 LVL:3 "
+                           "CODE:NVRAM_RECOVERED INFO:backup stored=0x1 calc=0x2")
         classes = [item["class"] for item in findings]
+        severities = {item["class"]: item["severity"] for item in findings}
+        check("elog_nvram_rules",
+              severities.get("elog_nvram_block_error") == "critical" and
+              severities.get("elog_nvram_single_copy") == "warning" and
+              "elog_nvram_recovered" in classes,
+              "classes=%s" % classes)
         check("elog_rules", "elog_hardfault" in classes and
               "elog_time_lost" in classes and
               classes.count("elog_reset_abnormal") == 1,
