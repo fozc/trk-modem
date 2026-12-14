@@ -167,9 +167,13 @@ kanıtını ayırmak. Bu tablo tam üretim kabulü veya coverage yüzdesi değil
 
 ### İşlev sınırları: test eklemek tek başına tamamlamaz
 
-- Single/double command 45/46 aktif destek listesinde değildir. SCADA
-  üzerinden kesici aç/kapa veya SBO çalışıyor kabul edilmemelidir.
-  Host testleri bu komutların olumsuz yanıtını doğrular.
+- Fider kesicileri için single/double command 45/46 aktif destek
+  listesinde değildir. SCADA üzerinden kesici aç/kapa çalışıyor kabul
+  edilmemelidir. Host testleri bu komutların olumsuz yanıtını doğrular.
+- Genel amaçlı iki röle çıkışı Type 45 ile kumanda edilir. IEC104 SBO
+  ayarı kapalıyken (fabrika varsayılanı) tek EXECUTE, açıkken SELECT +
+  EXECUTE kullanılır. Tezgâh kabulü `run_relay_din.py --relay-test
+  --relay-mode direct|sbo` ile yapılır (`test/system/README.md`).
 - Genel setpoint 48/49/50 için aktif handler bulunmaz. Web'de ayar
   bulunması, aynı ayarın IEC104 üzerinden set edilebildiğini göstermez.
 - QRP=2 kullanıcı kararıyla desteklenmez; ACT_CON, PN=1 ile

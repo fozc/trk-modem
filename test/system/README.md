@@ -68,10 +68,11 @@ Röle koşusu RTU konsolu için ayrıca `pyserial` kullanır.
 3. Röle kumandasını denemek için `--relay-test` ve RTU konsolunu ekleyin.
    `--relay-mode` cihazın IEC104 SBO ayarıyla aynı olmalıdır: SBO kapalıysa
    `direct` (fabrika varsayılanı, parametre verilmezse bu kullanılır), SBO
-   açıksa `sbo`. Betik önce çıkışı değiştirmeyen bir komutla modu doğrular;
-   mod uyuşmazsa röleye dokunmadan `Relay mode mismatch` hatası verir.
-   Ardından her iki röleyi sırayla değiştirir ve her röleden sonra, hata
-   olsa da, ilk durumları geri yükleyip konsoldan doğrular. Geri yükleme
+   açıksa `sbo`. Betik önce modu yalnız SELECT göndererek doğrular; SELECT
+   hiçbir modda çıkışı değiştirmez. Mod uyuşmazsa röleye dokunmadan
+   `Relay mode mismatch` hatası verir. Ardından her iki röleyi sırayla
+   değiştirir ve her röleden sonra, hata veya Ctrl+C kesintisi olsa da, ilk
+   durumları geri yükleyip konsoldan doğrular. Geri yükleme
    başarısızsa `Initial relay states could not be restored` yazılır; bu
    durumda röleleri elle ilk durumlarına alın.
 

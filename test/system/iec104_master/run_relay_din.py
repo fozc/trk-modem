@@ -137,17 +137,18 @@ def relay_command(wire, ioa, state, *, select, negative=False):
 def check_relay_mode(wire, ioa, current, mode):
     """Cikisi degistirmeden cihazin komut modunu dogrular.
 
-    SBO beklenirken mevcut durumu tasiyan secimsiz Execute gonderilir:
-    DIRECT cihaz kabul eder ama cikis zaten bu durumdadir. DIRECT beklenirken
-    mevcut durum icin Select gonderilir: SBO cihaz secer, cikisa dokunmaz.
+    Yalniz SELECT gonderilir; SELECT hicbir modda cikisa dokunmaz. SBO acik
+    cihaz gecerli SELECT'e olumlu, DIRECT cihaz olumsuz ACT_CON (COT 7)
+    verir. Bilinmeyen IOA gibi baska hatalar COT 7 tasimaz ve
+    send_single_command() tarafindan hata olarak raporlanir.
     """
-    if mode == "sbo":
-        if send_single_command(wire, ioa, current, select=False):
-            raise RuntimeError("Relay mode mismatch: device accepts direct "
-                               "Execute (SBO disabled); rerun with --relay-mode direct")
-    elif send_single_command(wire, ioa, current, select=True):
+    is_sbo_device = send_single_command(wire, ioa, current, select=True)
+    if is_sbo_device and mode == "direct":
         raise RuntimeError("Relay mode mismatch: device accepts Select "
                            "(SBO enabled); rerun with --relay-mode sbo")
+    if not is_sbo_device and mode == "sbo":
+        raise RuntimeError("Relay mode mismatch: device rejects Select "
+                           "(SBO disabled); rerun with --relay-mode direct")
 
 
 def set_relay(wire, ioa, state, mode):
@@ -190,7 +191,7 @@ def exercise_relay(wire, console, initial, channel, ioa, mode):
         relay_command(wire, ioa, desired, select=False, negative=True)
 
 
-def check_relays(wire, console, ioas=RELAY_IOAS, mode="sbo"):
+def check_relays(wire, console, ioas=RELAY_IOAS, mode="direct"):
     if mode not in RELAY_MODES:
         raise ValueError(f"Unknown relay mode: {mode}")
     initial = relay_states(console)
@@ -201,16 +202,18 @@ def check_relays(wire, console, ioas=RELAY_IOAS, mode="sbo"):
         error = None
         try:
             exercise_relay(wire, console, initial, channel, ioa, mode)
-        except (OSError, RuntimeError, ValueError) as exc:
+        except BaseException as exc:
+            # KeyboardInterrupt dahil her kesinti geri yuklemeye gider.
             error = exc
-        try:
-            restore_relays(wire, console, initial, ioas, mode)
-        except RuntimeError as restore_error:
-            if error is None:
-                raise
-            raise RuntimeError(f"{error}; {restore_error}") from error
-        if error is not None:
-            raise error
+            raise
+        finally:
+            try:
+                restore_relays(wire, console, initial, ioas, mode)
+            except RuntimeError as restore_error:
+                if error is None:
+                    raise
+                reason = str(error) or type(error).__name__
+                raise RuntimeError(f"{reason}; {restore_error}") from error
         print(f"PASS relay {channel} {mode.upper()}, initial commanded state restored")
 
 

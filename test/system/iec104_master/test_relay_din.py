@@ -20,9 +20,15 @@ class FakeRelayDevice:
         self.changes = 0
         self.reject_execute_after = None
         self.misread_after_change = False
+        self.interrupt_after_change = False
+        self.commands = []
 
     def send(self, wire, ioa, state, *, select):
         del wire
+        self.commands.append(("select" if select else "execute", ioa, state))
+        if ioa not in IOAS:
+            # Uretim olumsuz yaniti COT 47 tasir; betik bunu hata sayar.
+            raise RuntimeError("Unexpected Type 45 confirmation: unknown IOA")
         channel = IOAS.index(ioa) + 1
         if select:
             if not self.sbo:
@@ -43,6 +49,9 @@ class FakeRelayDevice:
 
     def read(self, console):
         del console
+        if self.interrupt_after_change and self.changes > 0:
+            self.interrupt_after_change = False
+            raise KeyboardInterrupt
         if self.misread_after_change and self.changes > 0:
             self.misread_after_change = False
             return {1: not self.states[1], 2: not self.states[2]}
@@ -50,11 +59,56 @@ class FakeRelayDevice:
 
 
 class RelayAcceptance(unittest.TestCase):
-    def run_check(self, device, mode):
+    def run_check(self, device, mode, ioas=IOAS):
         with mock.patch.object(relay_din, "send_single_command", device.send), \
              mock.patch.object(relay_din, "relay_states", device.read), \
              mock.patch("builtins.print"):
-            relay_din.check_relays(None, None, IOAS, mode)
+            relay_din.check_relays(None, None, ioas, mode)
+
+    def test_mode_probe_sends_only_select(self):
+        for device_sbo, mode in ((False, "direct"), (True, "sbo")):
+            with self.subTest(mode=mode):
+                device = FakeRelayDevice(sbo=device_sbo)
+                self.run_check(device, mode)
+                self.assertEqual("select", device.commands[0][0])
+
+    def test_initially_on_relays_are_switched_and_restored(self):
+        for device_sbo, mode in ((False, "direct"), (True, "sbo")):
+            with self.subTest(mode=mode):
+                device = FakeRelayDevice(sbo=device_sbo, initial=(True, True))
+                self.run_check(device, mode)
+                self.assertEqual({1: True, 2: True}, device.states)
+                self.assertEqual(4, device.changes)
+
+    def test_wrong_mode_with_reversed_ioas_sends_no_execute(self):
+        for device_sbo, mode in ((False, "sbo"), (True, "direct")):
+            with self.subTest(device_sbo=device_sbo, mode=mode):
+                device = FakeRelayDevice(sbo=device_sbo)
+                with self.assertRaisesRegex(RuntimeError, "Relay mode mismatch"):
+                    self.run_check(device, mode, ioas=IOAS[::-1])
+                self.assertEqual(0, device.changes)
+                self.assertEqual({1: False, 2: True}, device.states)
+                self.assertNotIn("execute", [cmd[0] for cmd in device.commands])
+
+    def test_unknown_ioa_is_not_taken_as_direct_mode(self):
+        device = FakeRelayDevice(sbo=True)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected Type 45 confirmation"):
+            self.run_check(device, "sbo", ioas=(20000, IOAS[1]))
+        self.assertEqual(0, device.changes)
+
+    def test_interrupt_after_change_restores_initial_states(self):
+        device = FakeRelayDevice(sbo=False)
+        device.interrupt_after_change = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_check(device, "direct")
+        self.assertEqual({1: False, 2: True}, device.states)
+
+    def test_interrupt_and_restore_failure_are_both_reported(self):
+        device = FakeRelayDevice(sbo=False)
+        device.interrupt_after_change = True
+        device.reject_execute_after = 1
+        with self.assertRaisesRegex(RuntimeError, "KeyboardInterrupt; .*could not be restored"):
+            self.run_check(device, "direct")
 
     def test_direct_mode_switches_each_relay_and_restores(self):
         device = FakeRelayDevice(sbo=False)
