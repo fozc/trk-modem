@@ -77,6 +77,24 @@ void nor_model_cut_power_after(uint32_t writes);
 /** @brief Enerji kesildi mi. */
 bool nor_model_is_power_cut(void);
 
+/**
+ * @brief n yazma isleminden sonraki (n+1'inci) yazma isleminin ortasinda
+ *        enerji kesilir.
+ *
+ * Gercek NOR'da sayfa programlama ve sektor silme butun hucreleri paralel
+ * degistirir; yarida kalan islem rastgele bir bit alt kumesi olarak kalir.
+ * Programlamada 1'den 0'a inmesi gereken her bit, silmede 0'dan 1'e cikmasi
+ * gereken her bit `permille / 1000` olasilikla degismis olur. Islem false
+ * doner ve sonraki butun yazmalar bos gecer.
+ *
+ * @param[in] writes       Kesintiden once tamamlanan yazma islemi sayisi.
+ * @param[in] permille     Degisen bit orani (0..1000).
+ * @param[in] seed         Bit seciminin tohumu; sifir olmamalidir.
+ * @param[in] is_unstable  true ise degismeyen bitler kararsizdir: bir sonraki
+ *                         silmeye kadar her okumada rastgele 0 ya da 1 doner.
+ */
+void nor_model_tear_power_after(uint32_t writes, uint32_t permille, uint32_t seed, bool is_unstable);
+
 /** @brief Flash'a dogrudan bayt yazar (bozulma senaryolari). */
 void nor_model_poke(uint32_t addr, uint8_t value);
 

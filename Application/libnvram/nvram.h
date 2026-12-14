@@ -32,9 +32,9 @@ typedef enum
     NVRAM_DEFAULTS_LOADED,  /**< Yalniz load: iki kopya da bos; RAM'de varsayilanlar. */
     NVRAM_ERR_CORRUPT,      /**< Yalniz load: gecerli kayit yok, bozuk kayit var; RAM'de varsayilanlar. */
     NVRAM_ERR_PARAM,        /**< NULL, boyut, hizalama veya yapilandirma hatasi; Flash'a erisilmedi. */
-    NVRAM_ERR_WRITE,        /**< Kaydedilemedi; RAM ve gecerli kopya eski degerde. */
+    NVRAM_ERR_WRITE,        /**< Ilk kopya commit yazilmadan basarisiz; RAM ve gecerli kopya eski degerde. */
     NVRAM_ERR_READ,         /**< Bir kopya okunamadi. Yeniden load edilene kadar kayit kilitli. */
-    NVRAM_ERR_UNCERTAIN,    /**< Ilk kopyanin commit'i okunamadi. Yeniden load edilene kadar kayit kilitli. */
+    NVRAM_ERR_UNCERTAIN,    /**< Ilk kopyanin commit'i dogrulanamadi. Yeniden load edilene kadar kayit kilitli. */
     NVRAM_ERR_VERSION,      /**< En yeni kayit baska surumde ve korunur. Yalniz restore_defaults kaydeder. */
     NVRAM_ERR_LOCKED        /**< Kayit kilitli; load yapilmadi veya onceki sonuc kayda izin vermiyor. */
 } nvram_result_t;

@@ -12,7 +12,7 @@ Dosyalar:
 | `nvram_port.h` | Bellek erişimi için port tanımı |
 | `nvram.c` | Uygulama |
 
-Ana depo: `github.com/fozc/libnvram` (`dc7d8d3`). Bu dizindeki kaynaklar
+Ana depo: `github.com/fozc/libnvram` (`8d04b15`). Bu dizindeki kaynaklar
 oradaki `src/` dosyalarının birebir kopyasıdır; değişiklik önce ana depoda
 yapılır. Ana depo şekilli anlatım, örnek uygulama ve testleri içerir.
 
@@ -120,8 +120,8 @@ kopya eski değerde kalır.
 | `NVRAM_ERR_CORRUPT` | Geçerli kayıt yok, bozuk kayıt var | Varsayılanlar | Serbest |
 | `NVRAM_ERR_VERSION` | En yeni kayıt başka sürümde; Flash'ta korunur | Varsayılanlar | Yalnız `nvram_restore_defaults()` |
 | `NVRAM_ERR_READ` | Bir kopya okunamadı | Okunabilen kopya veya varsayılanlar | Yeniden `nvram_load()` gerekir |
-| `NVRAM_ERR_UNCERTAIN` | İlk kopyanın commit alanı geri okunamadı | Değişmez | Yeniden `nvram_load()` gerekir |
-| `NVRAM_ERR_WRITE` | Kayıt yazılamadı veya doğrulanamadı | Değişmez | Serbest |
+| `NVRAM_ERR_UNCERTAIN` | İlk kopyanın commit alanı geri okunamadı veya beklenen değer okunmadı | Değişmez | Yeniden `nvram_load()` gerekir |
+| `NVRAM_ERR_WRITE` | İlk kopya commit yazılmadan önce silinemedi, yazılamadı veya doğrulanamadı | Değişmez | Serbest |
 | `NVRAM_ERR_LOCKED` | Yükleme yapılmadı veya önceki sonuç kaydı engelliyor | Değişmez | Kilit sürer |
 | `NVRAM_ERR_PARAM` | Yapılandırma veya parametre hatası; Flash'a erişilmedi | Tanımsız (load) / değişmez | — |
 
@@ -147,6 +147,11 @@ sonucu kaydın başarılı olacağını garanti etmez.
   desteklenmez.
 - Kütüphane thread-safe değildir. Aynı bloğa erişim tek bağlamdan yapılır
   veya çağıran taraf korur. ISR içinden çağrılmaz.
-- Enerji kesintisi testleri kesintiyi port çağrıları arasında uygular.
-  Yarım kalmış bir programlama veya silme işleminin fiziksel davranışı host
-  testinde modellenmez.
+- Enerji kesintisi testleri kesintiyi port çağrıları arasında ve yarım
+  kalan silme veya programlama içinde uygular. Yarım kalan hücrelerin
+  davranışı bir hata modelidir; hedef donanımda ayrıca doğrulanmalıdır.
+- Açılışta bir kez geçerli okunan commit güvenilir, bir kez yanlış okunan
+  commit geçersiz sayılır. İki bağımsız arızanın üst üste geldiği üç durumda
+  doğrulanmış veri yerine varsayılanlar veya daha eski veri yüklenebilir.
+  Durumlar ana deponun README'sindeki "Garantinin sınırları" bölümündedir ve
+  testlerde atlanan açık bulgu olarak durur.

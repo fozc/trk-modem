@@ -31,7 +31,8 @@ TEST_SOURCE_FILE("nor_flash_model.c")
 #define RECORD_MAGIC       UINT32_C(0x4D52564E)
 #define RECORD_COMMIT      UINT32_C(0x5AA5C33C)
 #define HEADER_LEN         16U
-#define OLD_SEED           0x10U
+#define RECORD_CRC_LEN     4U
+#define OLD_SEED          0x10U
 #define NEW_SEED           0x40U
 #define DEFAULT_SEED       0xD0U
 #define FILL_SEED          0xA5U
@@ -512,6 +513,310 @@ void test_power_cut_at_every_write_with_16_byte_write_unit(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Yarida kalan silme ve programlama                                  */
+/* ------------------------------------------------------------------ */
+
+#define TEAR_SEED_COUNT    16U
+#define TEAR_RELOADS       3U
+#define TEAR_SEED_BASE     UINT32_C(0x1234)
+#define TEAR_SEED_STEP     UINT32_C(0x9E37)
+#define REPAIR_PERMILLE    500U
+/* Bir kopyanin yazimindaki silme ve programlama sayisinin ust siniri. */
+#define SLOT_WRITES_MAX    8U
+
+/* Dusuk oranlar silmenin basini taklit eder: baslik ve commit cogunlukla
+ * saglam kalir, verinin birkac biti degisir; bu durumu yalniz CRC yakalar. */
+static const uint32_t tear_permilles[] = { 2U, 5U, 20U, 100U, 500U, 900U };
+
+static uint32_t tear_seed(size_t index, uint32_t cut)
+{
+    return TEAR_SEED_BASE + ((uint32_t)index * TEAR_SEED_STEP) + cut;
+}
+
+/* Kesinti oncesi durumu kurar: bos Flash, istenirse eski kayit. */
+static void prepare_before_tear(bool has_old_record, bool is_single_copy)
+{
+    nor_model_reset(block.port->erase_size, block.port->program_size, block.port->write_align);
+    configure(block.version, block.size, block.slot_size);
+    (void)nvram_load(&block);
+
+    if (has_old_record) {
+        save_old_record(is_single_copy);
+    }
+}
+
+/* Acilistan sonra RAM'deki veriyi siniflar: yeni, eski ya da varsayilan. */
+static uint8_t loaded_seed(void)
+{
+    if (ram_has(NEW_SEED)) {
+        return NEW_SEED;
+    }
+
+    if (ram_has(OLD_SEED)) {
+        return OLD_SEED;
+    }
+
+    return ram_has(DEFAULT_SEED) ? DEFAULT_SEED : 0U;
+}
+
+/*
+ * Kesintiden sonraki acilis. Model kesintiden sonra okuma hatasi birakmaz;
+ * sonuc OK ise kayitli veri, digerlerinde varsayilan yuklenmis olmalidir.
+ * Okuma hatasinda kaydin kilitlenmesi ayri testlerde sinanir.
+ */
+static nvram_result_t reload_after_cut(void)
+{
+    nor_model_clear_faults();
+    const nvram_result_t result = reload();
+
+    TEST_ASSERT_TRUE_MESSAGE((result == NVRAM_OK) || (result == NVRAM_DEFAULTS_LOADED) ||
+                             (result == NVRAM_ERR_CORRUPT),
+                             "Acilista beklenmeyen sonuc");
+    if (result == NVRAM_OK) {
+        TEST_ASSERT_TRUE_MESSAGE(!ram_has(DEFAULT_SEED), "OK sonucunda varsayilan veri");
+    } else {
+        TEST_ASSERT_TRUE_MESSAGE(ram_has(DEFAULT_SEED), "Hata sonucunda kayitli veri");
+    }
+
+    return result;
+}
+
+/*
+ * Her yazma adimini yarida keser. Beklenti: acilista veri ya eski (ilk
+ * kayitta varsayilan) ya yeni olur; yeni goruldukten sonraki adimlarda eski
+ * geri gelmez. Eski gecerli kopya varsa ilk acilistaki sonuc sonraki
+ * acilislarda degismez. Ilk kayitta gecerli kopya olmadigindan kararsiz
+ * commit bir kez varsayilandan yeniye gecebilir; geri donemez.
+ */
+static void run_tear_matrix(bool has_old_record, bool is_single_copy, bool is_unstable)
+{
+    const uint8_t expected_old = has_old_record ? OLD_SEED : DEFAULT_SEED;
+
+    prepare_before_tear(has_old_record, is_single_copy);
+    nor_model_clear_faults();
+    TEST_ASSERT_EQUAL_INT(NVRAM_OK, save_pattern(NEW_SEED));
+    const uint32_t writes_per_save = total_writes();
+
+    for (size_t p = 0U; p < (sizeof(tear_permilles) / sizeof(tear_permilles[0])); p++)
+    {
+        for (size_t s = 0U; s < TEAR_SEED_COUNT; s++)
+        {
+            bool has_seen_new = false;
+
+            for (uint32_t cut = 0U; cut < writes_per_save; cut++)
+            {
+                prepare_before_tear(has_old_record, is_single_copy);
+                nor_model_tear_power_after(cut, tear_permilles[p], tear_seed(s, cut), is_unstable);
+                /* Donus degerine bakilmaz: gercek kesintide MCU da durur.
+                 * Karar, sonraki acilista okunan veridir. */
+                (void)save_pattern(NEW_SEED);
+                TEST_ASSERT_TRUE(nor_model_is_power_cut());
+
+                nvram_result_t result = reload_after_cut();
+                uint8_t        seen   = loaded_seed();
+
+                if (has_old_record) {
+                    TEST_ASSERT_EQUAL_INT_MESSAGE(NVRAM_OK, result, "Gecerli eski kopya varken acilis basarisiz");
+                }
+
+                TEST_ASSERT_TRUE_MESSAGE((seen == NEW_SEED) || (seen == expected_old),
+                                         "Acilista ne eski ne yeni veri var");
+                if (seen == NEW_SEED) {
+                    has_seen_new = true;
+                } else {
+                    TEST_ASSERT_FALSE_MESSAGE(has_seen_new, "Yeni veri goruldukten sonra eski veri geri geldi");
+                }
+
+                for (uint32_t boot = 1U; boot < TEAR_RELOADS; boot++)
+                {
+                    (void)reload_after_cut();
+                    const uint8_t next = loaded_seed();
+                    const bool    is_first_save_settling = !has_old_record && (seen == DEFAULT_SEED) &&
+                                                           (next == NEW_SEED);
+
+                    TEST_ASSERT_TRUE_MESSAGE((next == seen) || is_first_save_settling,
+                                             "Sonraki acilista veri degisti");
+                    seen = next;
+                }
+
+                nor_model_clear_faults();
+                TEST_ASSERT_EQUAL_INT(NVRAM_OK, save_pattern(NEW_SEED + 1U));
+                TEST_ASSERT_EQUAL_INT(NVRAM_OK, reload());
+                TEST_ASSERT_TRUE(ram_has(NEW_SEED + 1U));
+                TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_REDUNDANT, nvram_get_health(&block));
+            }
+        }
+    }
+}
+
+void test_torn_write_at_every_step_keeps_old_or_new_data(void)
+{
+    run_tear_matrix(true, false, false);
+}
+
+void test_torn_write_during_first_save_keeps_defaults_or_new_data(void)
+{
+    run_tear_matrix(false, false, false);
+}
+
+void test_torn_write_when_only_one_copy_is_valid(void)
+{
+    run_tear_matrix(true, true, false);
+}
+
+void test_torn_write_with_16_byte_write_unit(void)
+{
+    nor_model_reset(SLOT_SIZE, 256U, 16U);
+    configure(1U, 7U, SLOT_SIZE);
+    run_tear_matrix(true, false, false);
+}
+
+void test_torn_write_with_unstable_bits_gives_same_data_on_every_boot(void)
+{
+    run_tear_matrix(true, false, true);
+}
+
+void test_torn_first_save_with_unstable_bits_never_returns_to_defaults(void)
+{
+    run_tear_matrix(false, false, true);
+}
+
+/*
+ * Kesinti olmadan tamamlanan ve NVRAM_OK ile bildirilen tek kopyali kayit,
+ * sonraki acilistaki onarim sirasinda yarim kalan silme ile kaybolmamalidir.
+ * Onarim yalniz eski kopyayi yeniden yazar; onaylanan kopyaya dokunmaz.
+ */
+static void run_repair_tear(bool is_unstable)
+{
+    for (size_t p = 0U; p < (sizeof(tear_permilles) / sizeof(tear_permilles[0])); p++)
+    {
+        for (size_t s = 0U; s < TEAR_SEED_COUNT; s++)
+        {
+            /* Her oran ve tohum icin onarim gercekten kesilmis olmali. */
+            uint32_t repair_cuts = 0U;
+
+            for (uint32_t cut = 0U; cut < (2U * SLOT_WRITES_MAX); cut++)
+            {
+                prepare_before_tear(true, false);
+                nor_model_clear_faults();
+                nor_model_fail_erase_at(2U);
+                TEST_ASSERT_EQUAL_INT(NVRAM_OK, save_pattern(NEW_SEED));
+                TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_SINGLE_COPY, nvram_get_health(&block));
+
+                nor_model_clear_faults();
+                nor_model_tear_power_after(cut, tear_permilles[p], tear_seed(s, cut), is_unstable);
+                (void)reload();
+                if (nor_model_is_power_cut()) {
+                    repair_cuts++;
+                }
+
+                for (uint32_t boot = 0U; boot < TEAR_RELOADS; boot++)
+                {
+                    TEST_ASSERT_EQUAL_INT(NVRAM_OK, reload_after_cut());
+                    TEST_ASSERT_EQUAL_HEX8_MESSAGE(NEW_SEED, loaded_seed(), "Onaylanan tek kopya onarimda kayboldu");
+                }
+            }
+
+            TEST_ASSERT_TRUE_MESSAGE(repair_cuts > 0U, "Onarim sirasinda kesinti hic gerceklesmedi");
+        }
+    }
+}
+
+void test_torn_repair_keeps_acknowledged_single_copy(void)
+{
+    run_repair_tear(false);
+}
+
+void test_torn_repair_with_unstable_bits_keeps_acknowledged_single_copy(void)
+{
+    run_repair_tear(true);
+}
+
+/*
+ * Acik bulgu: commit'i kararsiz kalan kayit bir acilista gecerli okunur,
+ * onarim eski kopyayi silerken enerji yeniden kesilir, sonraki acilista
+ * commit gecersiz okunur. Iki gecerli kopya da gider ve varsayilanlar
+ * yuklenir. Mevcut kayit bicimi "onaylanmis ama yedegi yazilamamis" kaydi
+ * "commit'i tesadufen dogru okunmus" kayittan ayiramaz.
+ */
+void test_double_tear_during_repair_keeps_old_or_new_data(void)
+{
+    TEST_IGNORE_MESSAGE("Acik bulgu: art arda iki kesintide onarim gecerli kopyayi kaybettirebilir");
+
+    prepare_before_tear(true, false);
+    nor_model_clear_faults();
+    TEST_ASSERT_EQUAL_INT(NVRAM_OK, save_pattern(NEW_SEED));
+    const uint32_t writes_per_save = total_writes();
+
+    for (size_t s = 0U; s < TEAR_SEED_COUNT; s++)
+    {
+        /* Her tohum icin onarim gercekten kesilmis olmali. */
+        uint32_t repair_cuts = 0U;
+
+        for (uint32_t cut = 0U; cut < writes_per_save; cut++)
+        {
+            for (uint32_t repair_cut = 0U; repair_cut < SLOT_WRITES_MAX; repair_cut++)
+            {
+                prepare_before_tear(true, false);
+                nor_model_tear_power_after(cut, 900U, tear_seed(s, cut), true);
+                (void)save_pattern(NEW_SEED);
+
+                nor_model_clear_faults();
+                nor_model_tear_power_after(repair_cut, REPAIR_PERMILLE, tear_seed(s, repair_cut) ^ cut, false);
+                (void)reload();
+                if (nor_model_is_power_cut()) {
+                    repair_cuts++;
+                }
+
+                for (uint32_t boot = 0U; boot < TEAR_RELOADS; boot++)
+                {
+                    (void)reload_after_cut();
+                    const uint8_t seen = loaded_seed();
+
+                    TEST_ASSERT_TRUE_MESSAGE((seen == NEW_SEED) || (seen == OLD_SEED),
+                                             "Iki kesintiden sonra gecerli veri kayboldu");
+                }
+            }
+        }
+
+        TEST_ASSERT_TRUE_MESSAGE(repair_cuts > 0U, "Onarim sirasinda kesinti hic gerceklesmedi");
+    }
+}
+
+/*
+ * Acik bulgu (ayni kok neden): yedek kopyanin commit'i kesintiyle kararsiz
+ * kalir ve acilista gecerli okunur; iki kopya saglam sayilir (REDUNDANT).
+ * Sonraki kayit once gercekten saglam olan kopyayi siler; programlama hata
+ * verirse geriye yalniz kararsiz kopya kalir ve sonraki acilista
+ * varsayilanlar yuklenir. Bir kez gecerli okunan commit kalici guvenilir
+ * sayilir; mevcut bicim yarim commit'i ayirt edemez.
+ */
+void test_torn_backup_then_failed_save_keeps_confirmed_data(void)
+{
+    TEST_IGNORE_MESSAGE("Acik bulgu: kararsiz yedek commit ve ardindan yazma hatasi dogrulanmis veriyi gizleyebilir");
+
+    prepare_before_tear(true, false);
+    nor_model_tear_power_after(5U, 900U, 0x1239U, true);
+    (void)save_pattern(NEW_SEED);
+    TEST_ASSERT_TRUE(nor_model_is_power_cut());
+
+    TEST_ASSERT_EQUAL_INT(NVRAM_OK, reload_after_cut());
+    TEST_ASSERT_TRUE(ram_has(NEW_SEED));
+    TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_REDUNDANT, nvram_get_health(&block));
+
+    nor_model_clear_faults();
+    nor_model_fail_program_at(1U);
+    TEST_ASSERT_EQUAL_INT(NVRAM_ERR_WRITE, save_pattern(NEW_SEED + 1U));
+    TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_SINGLE_COPY, nvram_get_health(&block));
+    TEST_ASSERT_TRUE(ram_has(NEW_SEED));
+    assert_no_violations();
+
+    nor_model_clear_faults();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(NVRAM_OK, reload(), "Dogrulanmis veri sonraki acilista yuklenemedi");
+    TEST_ASSERT_TRUE(ram_has(NEW_SEED));
+}
+
+/* ------------------------------------------------------------------ */
 /* Yazma hatalari                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -623,11 +928,123 @@ void test_commit_program_error_with_written_commit_is_success(void)
     nor_model_fail_after_program_at(calls);
     TEST_ASSERT_EQUAL_INT(NVRAM_OK, save_pattern(NEW_SEED));
     TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_REDUNDANT, nvram_get_health(&block));
+}
+
+/*
+ * Commit programlamasi yazmadan hata doner. Geri okunan silinmis deger
+ * commit'in yazilmadigini kanitlamaz (bkz. commit geri okuma testleri);
+ * sonuc belirsizdir, kayit kilitlenir ve acilis eski kaydi bulur.
+ */
+void test_unwritten_commit_returns_uncertain_and_locks(void)
+{
+    (void)nvram_load(&block);
+    const uint32_t calls = program_calls_per_slot();
+
+    nor_model_fail_program_at(calls);
+    TEST_ASSERT_EQUAL_INT(NVRAM_ERR_UNCERTAIN, save_pattern(NEW_SEED));
+    TEST_ASSERT_TRUE(ram_has(OLD_SEED));
 
     nor_model_clear_faults();
-    nor_model_fail_program_at(calls);
-    TEST_ASSERT_EQUAL_INT(NVRAM_ERR_WRITE, save_pattern(OLD_SEED));
+    TEST_ASSERT_FALSE(nvram_can_save(&block));
+    TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, save_pattern(NEW_SEED));
+    TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, nvram_restore_defaults(&block));
+    assert_no_flash_write();
+
+    TEST_ASSERT_EQUAL_INT(NVRAM_OK, reload());
+    TEST_ASSERT_TRUE(ram_has(OLD_SEED));
+    TEST_ASSERT_TRUE(nvram_can_save(&block));
+}
+
+/* Commit adresine dokunan ilk basarili okumayi bir kez bozar; Flash'taki
+ * deger degismez. Basarili donen ama yanlis bayt getiren okumayi taklit eder. */
+typedef enum
+{
+    READ_FAULT_FLIP_BIT,   /* Ilk baytin bir biti cevrilir. */
+    READ_FAULT_ERASED      /* Adresten okuma sonuna kadar 0xFF okunur. */
+} read_fault_t;
+
+static nvram_port_t faulty_read_port;
+static uint32_t     read_fault_addr;
+static read_fault_t read_fault;
+static bool         has_pending_read_fault;
+
+static bool read_with_fault(uint32_t addr, void *buffer, size_t len)
+{
+    if (!nor_model_port()->read(addr, buffer, len)) {
+        return false;
+    }
+
+    if (has_pending_read_fault && (read_fault_addr >= addr) && ((read_fault_addr - addr) < len))
+    {
+        uint8_t     *bytes = buffer;
+        const size_t start = read_fault_addr - addr;
+
+        if (read_fault == READ_FAULT_FLIP_BIT) {
+            bytes[start] ^= 0x01U;
+        } else {
+            (void)memset(&bytes[start], 0xFF, len - start);
+        }
+
+        has_pending_read_fault = false;
+    }
+
+    return true;
+}
+
+/* Okuma bozulmasini kurar. reload() portu yeniden NOR modeline baglar. */
+static void use_faulty_read(uint32_t addr, read_fault_t fault)
+{
+    faulty_read_port       = *nor_model_port();
+    faulty_read_port.read  = read_with_fault;
+    read_fault_addr        = addr;
+    read_fault             = fault;
+    has_pending_read_fault = true;
+    block.port             = &faulty_read_port;
+}
+
+/* write_align = 1 icin slotun commit adresi: baslik + veri + CRC. */
+static uint32_t commit_addr(uint32_t slot)
+{
+    return BLOCK_ADDR + (slot * SLOT_SIZE) + HEADER_LEN + DATA_LEN + RECORD_CRC_LEN;
+}
+
+/*
+ * Commit Flash'a yazilir ama geri okuma yanlis deger getirir. Yanlis deger
+ * commit'in yazilmadigini kanitlamaz: sonuc belirsizdir ve kayit kilitlenir.
+ * Kesin hata donseydi kayit acik kalir, sonraki acilis ise yeni kaydi
+ * yuklerdi.
+ */
+static void check_commit_readback_fault(read_fault_t fault)
+{
+    (void)nvram_load(&block);
+    (void)save_pattern(OLD_SEED);
+    nor_model_clear_faults();
+
+    /* Iki kopya saglam: ilk yazilan A'dir. Dogrulama okumasi commit'e ulasmaz. */
+    use_faulty_read(commit_addr(0U), fault);
+    TEST_ASSERT_EQUAL_INT(NVRAM_ERR_UNCERTAIN, save_pattern(NEW_SEED));
+    TEST_ASSERT_FALSE_MESSAGE(has_pending_read_fault, "Commit geri okumasi bozulmadi");
+    TEST_ASSERT_TRUE(ram_has(OLD_SEED));
+
+    nor_model_clear_faults();
+    TEST_ASSERT_FALSE(nvram_can_save(&block));
+    TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, save_pattern(OLD_SEED));
+    TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, nvram_restore_defaults(&block));
+    assert_no_flash_write();
+
+    TEST_ASSERT_EQUAL_INT(NVRAM_OK, reload());
     TEST_ASSERT_TRUE(ram_has(NEW_SEED));
+    TEST_ASSERT_TRUE(nvram_can_save(&block));
+}
+
+void test_commit_readback_bit_error_returns_uncertain_and_locks(void)
+{
+    check_commit_readback_fault(READ_FAULT_FLIP_BIT);
+}
+
+void test_erased_commit_readback_returns_uncertain_and_locks(void)
+{
+    check_commit_readback_fault(READ_FAULT_ERASED);
 }
 
 void test_unreadable_first_commit_returns_uncertain_and_locks(void)
@@ -735,6 +1152,36 @@ void test_data_changed_after_classification_is_not_accepted(void)
     TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_SINGLE_COPY, nvram_get_health(&block));
     TEST_ASSERT_EQUAL_INT(NVRAM_ERR_LOCKED, save_pattern(OLD_SEED));
     assert_no_flash_write();
+}
+
+/*
+ * Acik bulgu: A'da onaylanan yeni kayit, B'de eski kayit vardir (ikinci
+ * kopya yazilamadi veya kesinti oldu). Acilista A'nin commit'i bir kez
+ * yanlis okunur; B secilir ve onarim A'yi eski kayitla yeniden yazar.
+ * Hatasiz sonraki acilista yeni veri artik yoktur. Yeniden okuma gecici
+ * okuma hatasini yarim kalan islemin kararsiz hucrelerinden ayiramaz;
+ * farkli okumada kilitlemek onarimi engeller ve blok bircok acilis boyunca
+ * yazilamaz kalabilir. Ayni kok neden: bir kez okunan commit karar verir.
+ */
+void test_transient_commit_read_error_at_load_keeps_newer_copy(void)
+{
+    TEST_IGNORE_MESSAGE("Acik bulgu: acilistaki gecici okuma hatasi onarimla yeni kopyayi sildirebilir");
+
+    (void)nvram_load(&block);
+    (void)save_pattern(OLD_SEED);
+    nor_model_clear_faults();
+    nor_model_fail_erase_at(2U);
+    TEST_ASSERT_EQUAL_INT(NVRAM_OK, save_pattern(NEW_SEED));
+    TEST_ASSERT_EQUAL_INT(NVRAM_HEALTH_SINGLE_COPY, nvram_get_health(&block));
+
+    nor_model_clear_faults();
+    configure(block.version, block.size, block.slot_size);
+    use_faulty_read(commit_addr(0U), READ_FAULT_FLIP_BIT);
+    (void)nvram_load(&block);
+    TEST_ASSERT_FALSE_MESSAGE(has_pending_read_fault, "A'nin commit okumasi bozulmadi");
+
+    TEST_ASSERT_EQUAL_INT(NVRAM_OK, reload());
+    TEST_ASSERT_TRUE_MESSAGE(ram_has(NEW_SEED), "Onaylanan yeni veri onarimda kayboldu");
 }
 
 /* ------------------------------------------------------------------ */

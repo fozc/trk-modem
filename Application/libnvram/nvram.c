@@ -313,7 +313,10 @@ static write_status_t write_slot(const nvram_t *block, size_t slot, const record
         return WRITE_UNCERTAIN;
     }
 
-    return (read_uint32_little_endian(readback) == NVRAM_COMMIT_VALUE) ? WRITE_OK : WRITE_FAILED;
+    /* NOTE: Beklenen deger okunmazsa da commit Flash'ta yazilmis olabilir:
+     * basarili donen bir okuma yanlis bayt getirebilir. Okunan deger
+     * commit'in yazilmadigini kanitlamaz; sonucu acilis kesinlestirir. */
+    return (read_uint32_little_endian(readback) == NVRAM_COMMIT_VALUE) ? WRITE_OK : WRITE_UNCERTAIN;
 }
 
 static bool is_erased(const uint8_t *bytes, uint32_t len)
