@@ -3236,6 +3236,8 @@ void test_relay_sbo_requires_matching_unexpired_selection_and_consumes_it(void)
     send_relay_request(relay, 5U, 0x80U, COT_ACTIVATION_CON, false);
     relay_accepts = false;
     send_relay_request(relay, 5U, 0x00U, COT_ACTIVATION_CON, true);
+    /* Reddedilen EXECUTE icin ACT_TERM uretilmez. */
+    TEST_ASSERT_EQUAL_INT(-1, find_asdu(C_SC_NA_1, COT_ACTIVATION_TERM));
     send_relay_request(relay, 5U, 0x00U, COT_ACTIVATION_CON, true);
     TEST_ASSERT_EQUAL_UINT8(2U, relay_calls);
     TEST_ASSERT_EQUAL_HEX8(0x02U, relay_mask);

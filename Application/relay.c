@@ -289,7 +289,7 @@ static int relay_shell_handler(int argc, char *argv[])
 
     if (!relay_set((relay_channel_t)(ch_no - 1), on))
     {
-        SHELL_LOG("Relay state could not be saved; command rejected\r\n");
+        SHELL_LOG("Relay command rejected (state not saved or opposite command pending)\r\n");
         return -1;
     }
     return 0;
@@ -340,6 +340,14 @@ bool relay_set(relay_channel_t channel, bool on)
         return false;
     }
 
+    /* Kanal basina tek bekleyen komut vardir. Surec calismadan gelen ters
+     * komut oncekini ezer ve kabul edilmis komut hic uygulanmaz: reddedilir. */
+    const relay_cmd_t cmd = on ? RELAY_CMD_ON : RELAY_CMD_OFF;
+    if ((pending_cmd[channel] != RELAY_CMD_NONE) && (pending_cmd[channel] != cmd))
+    {
+        return false;
+    }
+
     const uint8_t bit = (uint8_t)(1U << (uint8_t)channel);
     uint8_t states = settings_get_relay_states();
     states = on ? (uint8_t)(states | bit) : (uint8_t)(states & ~bit);
@@ -347,7 +355,7 @@ bool relay_set(relay_channel_t channel, bool on)
     {
         return false;
     }
-    pending_cmd[channel] = on ? RELAY_CMD_ON : RELAY_CMD_OFF;
+    pending_cmd[channel] = cmd;
     process_poll(&relay_process);
     return true;
 }

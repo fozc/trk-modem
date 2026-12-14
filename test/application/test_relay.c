@@ -43,6 +43,7 @@ static shell_cmd_t registered_command;
 static uint32_t shell_register_count;
 static int parsed_channel;
 static uint8_t saved_states;
+static uint32_t save_count;
 static bool reject_save;
 
 static uint8_t get_states_callback(int call_count)
@@ -54,6 +55,7 @@ static uint8_t get_states_callback(int call_count)
 static bool save_states_callback(uint8_t states, int call_count)
 {
     (void)call_count;
+    save_count++;
     if (reject_save)
     {
         return false;
@@ -141,6 +143,7 @@ void setUp(void)
     shell_register_count = 0U;
     parsed_channel = 1;
     saved_states = 0U;
+    save_count = 0U;
     reject_save = false;
     settings_get_relay_states_StubWithCallback(get_states_callback);
     settings_save_relay_states_StubWithCallback(save_states_callback);
@@ -185,13 +188,69 @@ void test_relay_set_rejects_invalid_channels(void)
 
 void test_relay_pending_command_is_visible_before_process_runs(void)
 {
-    relay_set(RELAY_CH_1, true);
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_1, true));
     TEST_ASSERT_TRUE(relay_is_on(RELAY_CH_1));
     TEST_ASSERT_EQUAL_UINT32(1U, process_poll_count);
 
-    relay_set(RELAY_CH_1, false);
+    relay_test_apply_commands();
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_1, false));
     TEST_ASSERT_FALSE(relay_is_on(RELAY_CH_1));
     TEST_ASSERT_EQUAL_UINT32(2U, process_poll_count);
+}
+
+/* Surec calismadan gelen ters komut bekleyen komutu ezmez: Flash'a yazilmadan
+ * reddedilir, ilk komut PWM'e uygulanir, uygulamadan sonra ters komut kabul
+ * edilir. */
+void test_relay_opposite_command_while_on_is_pending_is_rejected(void)
+{
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_1, true));
+    const uint32_t saves = save_count;
+
+    TEST_ASSERT_FALSE(relay_set(RELAY_CH_1, false));
+    TEST_ASSERT_EQUAL_UINT32(saves, save_count);
+    TEST_ASSERT_EQUAL_UINT8(0x01U, saved_states);
+    TEST_ASSERT_TRUE(relay_is_on(RELAY_CH_1));
+    TEST_ASSERT_EQUAL_UINT32(1U, process_poll_count);
+
+    relay_test_apply_commands();
+    TEST_ASSERT_EQUAL_UINT16(RELAY_PEAK_DUTY_PERMILLE, duty[RELAY_CH_1]);
+
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_1, false));
+    relay_test_apply_commands();
+    TEST_ASSERT_EQUAL_UINT16(0U, duty[RELAY_CH_1]);
+    TEST_ASSERT_EQUAL_UINT8(0x00U, saved_states);
+}
+
+void test_relay_opposite_command_while_off_is_pending_is_rejected(void)
+{
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_2, true));
+    relay_test_apply_commands();
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_2, false));
+    const uint32_t saves = save_count;
+
+    TEST_ASSERT_FALSE(relay_set(RELAY_CH_2, true));
+    TEST_ASSERT_EQUAL_UINT32(saves, save_count);
+    TEST_ASSERT_EQUAL_UINT8(0x00U, saved_states);
+    TEST_ASSERT_FALSE(relay_is_on(RELAY_CH_2));
+
+    relay_test_apply_commands();
+    TEST_ASSERT_EQUAL_UINT16(0U, duty[RELAY_CH_2]);
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_2, true));
+}
+
+/* Ayni yondeki tekrar komut eskisi gibi kabul edilir; diger kanal bekleyen
+ * komuttan etkilenmez. */
+void test_relay_same_direction_and_other_channel_are_accepted_while_pending(void)
+{
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_1, true));
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_1, true));
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_2, true));
+    TEST_ASSERT_TRUE(relay_set(RELAY_CH_2, true));
+    TEST_ASSERT_EQUAL_UINT8(0x03U, saved_states);
+
+    relay_test_apply_commands();
+    TEST_ASSERT_EQUAL_UINT16(RELAY_PEAK_DUTY_PERMILLE, duty[RELAY_CH_1]);
+    TEST_ASSERT_EQUAL_UINT16(RELAY_PEAK_DUTY_PERMILLE, duty[RELAY_CH_2]);
 }
 
 void test_relay_on_applies_peak_and_arms_full_interval(void)
@@ -337,6 +396,10 @@ void test_relay_shell_validates_arguments_and_sets_selected_channel(void)
                           registered_command.func(3, invalid_action));
     TEST_ASSERT_EQUAL_INT(0, registered_command.func(3, on));
     TEST_ASSERT_TRUE(relay_is_on(RELAY_CH_2));
+    /* Ters komut, ON uygulanmadan reddedilir. */
+    TEST_ASSERT_EQUAL_INT(-1, registered_command.func(3, off));
+    TEST_ASSERT_TRUE(relay_is_on(RELAY_CH_2));
+    relay_test_apply_commands();
     TEST_ASSERT_EQUAL_INT(0, registered_command.func(3, off));
     TEST_ASSERT_FALSE(relay_is_on(RELAY_CH_2));
 }

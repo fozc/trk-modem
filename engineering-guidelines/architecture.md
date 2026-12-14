@@ -191,10 +191,22 @@ uygulamada çıkış koruması açılmamalıdır:
   firmware'e geri dönülürse koruma açık kalmış olabilir ve son geçerli röle
   kaydı açılışta uygulanır.
 
-[AÇIK] IEC104 ACT_TERM fiziksel uygulamadan önce gönderilir. Kanal başına
-tek bekleyen komut vardır; `relay_process` çalışmadan aynı kanala gelen
-ikinci komut öncekinin yerini alabilir. Gerçek protokol çağrı yolunda bu
-durumun oluşup oluşamayacağı ayrıca incelenmelidir.
+- Kanal başına tek bekleyen röle komutu vardır. `relay_process` komutu
+  uygulamadan aynı kanala ters yönde komut gelirse yeni komut Flash'a
+  yazılmadan reddedilir (IEC104 negatif ACT_CON, Modbus 0x04, shell hata).
+  Aynı yöndeki komut ve diğer kanal etkilenmez; `relay_all_off()` önceliğini
+  korur. Gerekçe: `process_start()` süreci listenin başına ekler, bu yüzden
+  `do_poll()` röle sürecini Modbus'tan önce geçer. Modbus poll'unda kabul
+  edilen ON, aynı `process_run()` turunda IEC104 event'iyle gelen OFF ile
+  ezilebiliyordu.
+
+[AÇIK] IEC104 ACT_TERM, kuyruk boşken PWM uygulanmadan önce gönderim
+tamponuna girer. Gönderim engellenirse yanıt kuyrukta bekler ve sonraki
+çevrimlerde yeniden denenir; engel sürerse zaman aşımında oturum kapanabilir.
+Kontak geri beslemesi olmadığından ACT_TERM fiziksel hareketi göstermez.
+
+[AÇIK] `is_sbo_active` ayarı komut yolunda okunmaz. SBO her zaman zorunludur
+ve doğrudan EXECUTE reddedilir. Ayarın anlamı ayrı bir ürün kararıdır.
 
 ## A07. Zaman, hata ve toparlanma
 

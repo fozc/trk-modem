@@ -73,6 +73,8 @@ void relay_init(void);
  * @param[in] channel  Relay channel identifier.
  * @param[in] on       true to energise, false to release.
  * @return true on acceptance; false preserves the previous command.
+ * @note Ayni kanalda surecin henuz uygulamadigi ters yonde bir komut varsa
+ *       yeni komut Flash'a yazilmadan reddedilir (false).
  * Call only from cooperative context; never from an ISR.
  */
 bool relay_set(relay_channel_t channel, bool on);
