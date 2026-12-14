@@ -343,21 +343,29 @@ Cihaz kabul sonuçları (2026-12-14, `4b58d5a`, tezgâh kartı, güç kartı
 beslemesiz):
 
 - Ölçüldü:
-  - Açılış: bootloader atlamasından shell yanıtına 959–968 ms (boş
-    günlükler).
+  - Açılış: bootloader atlamasından shell yanıtına 959–968 ms (tam dolu
+    olmayan günlükler).
   - Yedi fider kaydı (14 silme): 453–903 ms, fider başına 65–130 ms.
   - Fabrika ayarı: 206 ms. Aynı veriyi atlayan kayıtlar nedeniyle en
     kötü durum değildir.
   - Kalıcılık: SYSTEM, IEC104, RF ve log ayarları ile 42 arıza listesi
     yazılım resetinden sonra korundu. 15 kayıt sınırı ve sıra doğrulandı.
   - ELOG kod 45: ilk açılışta yeni bölgedeki eski içerik AUTH ve fider 1
-    için `CORRUPT` olarak kaydedildi. AUTH kilidi fabrika ayarıyla, fider
-    kilidi `fltlog clear` ile açıldı.
-  - Kayıt sırasında ST-Link NRST: fider kaydında 30 ms adımla 32 tur, 23
-    tur kayıt ortasında kesildi. SYSTEM kaydında 40 rastgele tur (7 eski,
-    33 yeni değer). Bütün turlarda veri eski ya da yeni değerde kaldı; liste
-    bozulması ve `NVRAM_BLOCK` kaydı görülmedi. NRST yalnız MCU'yu durdurur;
-    SPI Flash beslemede kalır ve yürüyen silme/programlamayı tamamlar.
+    için `CORRUPT` olarak kaydedildi. `CORRUPT` bloğu kilitlemez; RAM'e
+    varsayılanlar alınır ve kayıt serbesttir. Fider 1, ilk kayıtla geçerli
+    kayıt oluşturularak düzeldi. AUTH güvenilmez sayıldığı için giriş
+    fabrika ayarına kadar kapalı kaldı (uygulama kuralı).
+  - Kayıt sırasında ST-Link NRST, toplam 162 tur. Fider kaydında 57 tur
+    (25 rastgele, 32 tanesi 30 ms adımlı tarama); 28 turda reset yedi
+    fiderlik komutun ortasına düştü. SYSTEM kaydında 105 tur (12 + 25 tur
+    kayıt bittikten sonra, 28 tur tarama: 27 eski / 1 yeni, 40 rastgele:
+    7 eski / 33 yeni değer). Bütün turlarda veri eski ya da yeni değerde
+    kaldı; liste bozulması ve `NVRAM_BLOCK` kaydı görülmedi.
+  - Bu test fiziksel enerji kesintisini kanıtlamaz: NRST yalnız MCU'yu
+    durdurur; SPI Flash beslemede kalır ve yürüyen silme/programlamayı
+    tamamlar. Resetin hangi yazım aşamasına (silme, veri, commit, ikinci
+    kopya) denk geldiği gözlenmedi; bütün aşamaların kapsandığı
+    gösterilmemiştir.
 - Kısmi: watchdog. 0,9 s'lik Flash kayıtlarında watchdog reseti olmadı.
   Çekirdek ST-Link ile durdurulunca görülen reset ST-Link bağlantısından
   ayırt edilemedi; meşgulde takılan Flash denenmedi.
