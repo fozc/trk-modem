@@ -4,6 +4,7 @@ A fake device models the RTU command rules (SBO on: Select then Execute,
 SBO off: direct Execute, Select rejected). The real check_relays() flow
 runs against it; only the wire command and console read are replaced.
 """
+import json
 import unittest
 from unittest import mock
 
@@ -58,12 +59,55 @@ class FakeRelayDevice:
         return dict(self.states)
 
 
+class FakeWeb:
+    def __init__(self, status=200, config=None):
+        self.status = status
+        self.config = {"Relay1IOA": IOAS[0], "Relay2IOA": IOAS[1]} if config is None else config
+
+    def request(self, path):
+        assert path == "/config/iec104"
+        return self.status, json.dumps(self.config)
+
+
 class RelayAcceptance(unittest.TestCase):
     def run_check(self, device, mode, ioas=IOAS):
         with mock.patch.object(relay_din, "send_single_command", device.send), \
              mock.patch.object(relay_din, "relay_states", device.read), \
              mock.patch("builtins.print"):
             relay_din.check_relays(None, None, ioas, mode)
+
+    def run_relay_test(self, device, mode, web, ioas=IOAS):
+        with mock.patch.object(relay_din, "send_single_command", device.send), \
+             mock.patch.object(relay_din, "relay_states", device.read), \
+             mock.patch("builtins.print"):
+            relay_din.run_relay_test(web, None, None, ioas, mode)
+
+    def test_verified_ioa_mapping_runs_relay_test(self):
+        device = FakeRelayDevice(sbo=False)
+        self.run_relay_test(device, "direct", FakeWeb())
+        self.assertEqual(4, device.changes)
+        self.assertEqual({1: False, 2: True}, device.states)
+
+    def test_reversed_ioas_with_correct_mode_never_touch_relays(self):
+        # Ters sira ve ayni baslangic durumu IOA kontrolu olmadan yanlis
+        # roleyi degistirip geri yukleyemiyordu.
+        for device_sbo, mode in ((False, "direct"), (True, "sbo")):
+            for initial in ((False, False), (True, True)):
+                with self.subTest(mode=mode, initial=initial):
+                    device = FakeRelayDevice(sbo=device_sbo, initial=initial)
+                    with self.assertRaisesRegex(RuntimeError, "Relay IOA mapping mismatch"):
+                        self.run_relay_test(device, mode, FakeWeb(), ioas=IOAS[::-1])
+                    self.assertEqual([], device.commands)
+                    self.assertEqual({1: initial[0], 2: initial[1]}, device.states)
+
+    def test_unverifiable_mapping_never_touches_relays(self):
+        for web in (FakeWeb(status=401), FakeWeb(config={"Relay1IOA": IOAS[0]}),
+                    FakeWeb(config={"Relay1IOA": "x", "Relay2IOA": IOAS[1]})):
+            with self.subTest(status=web.status, config=web.config):
+                device = FakeRelayDevice(sbo=False)
+                with self.assertRaisesRegex(RuntimeError, "Relay IOAs|/config/iec104"):
+                    self.run_relay_test(device, "direct", web)
+                self.assertEqual([], device.commands)
 
     def test_mode_probe_sends_only_select(self):
         for device_sbo, mode in ((False, "direct"), (True, "sbo")):

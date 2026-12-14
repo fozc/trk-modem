@@ -2,6 +2,7 @@
 
 import argparse
 import datetime
+import json
 from pathlib import Path
 import re
 import time
@@ -9,6 +10,7 @@ import time
 import apdu
 import console_io
 from evidence import JsonlEvidence
+import oracle
 from oracle import DIN_IOAS
 from wire_master import WireMaster
 
@@ -102,6 +104,25 @@ def relay_states(console):
 
 
 RELAY_MODES = ("direct", "sbo")
+RELAY_IOA_KEYS = ("Relay1IOA", "Relay2IOA")
+
+
+def verify_relay_ioas(web, ioas):
+    """Role IOA eslemesini cihazin /config/iec104 ayariyla dogrular.
+
+    Eslemesi dogrulanamayan role testi baslatilmaz: ters sira yanlis roleyi
+    degistirir ve ayni yanlis eslemeyle geri yuklenemez.
+    """
+    status, payload = web.request("/config/iec104")
+    if status != 200:
+        raise RuntimeError(f"/config/iec104 HTTP {status}; relay IOAs not verified")
+    try:
+        configured = tuple(int(json.loads(payload)[key]) for key in RELAY_IOA_KEYS)
+    except (KeyError, TypeError, ValueError) as error:
+        raise RuntimeError(f"Relay IOAs missing in /config/iec104: {error}") from error
+    if configured != tuple(ioas):
+        raise RuntimeError(f"Relay IOA mapping mismatch: device {configured}, "
+                           f"--relay-ioas {tuple(ioas)}")
 
 
 def send_single_command(wire, ioa, state, *, select):
@@ -217,6 +238,13 @@ def check_relays(wire, console, ioas=RELAY_IOAS, mode="direct"):
         print(f"PASS relay {channel} {mode.upper()}, initial commanded state restored")
 
 
+def run_relay_test(web, wire, console, ioas, mode):
+    """Role testi: once IOA eslemesi, sonra cikis degistiren adimlar."""
+    verify_relay_ioas(web, ioas)
+    print(f"PASS relay IOA mapping: {tuple(ioas)}")
+    check_relays(wire, console, ioas, mode)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
@@ -230,6 +258,10 @@ def main():
     parser.add_argument("--relay-mode", choices=RELAY_MODES, default="direct",
                         help="Device IEC104 SBO setting: direct (SBO off, factory "
                              "default) or sbo (SBO on)")
+    parser.add_argument("--user", default="admin",
+                        help="Web user for the relay IOA check")
+    parser.add_argument("--password", default=None,
+                        help="Web password (default: IP-derived admin password)")
     parser.add_argument("--din-changes", action="store_true",
                         help="Observe manually toggled inputs on the test bench")
     parser.add_argument("--din-timeout", type=float, default=30)
@@ -250,6 +282,10 @@ def main():
     wire = WireMaster(args.host, args.port, args.ca, evidence)
     console = None
     try:
+        web = None
+        if args.relay_test:
+            web = oracle.WebDevice(args.host)
+            web.login(args.user, args.password or oracle.derive_admin_password(args.host))
         if not wire.connect(timeout_s=15):
             raise RuntimeError("STARTDT_CON did not arrive")
         states = read_din(wire, args.din_ioas)
@@ -258,7 +294,7 @@ def main():
             check_din_changes(wire, states, args.din_timeout)
         if args.relay_test:
             console = console_io.open_console(args.console, run_dir / "console.log")
-            check_relays(wire, console, args.relay_ioas, args.relay_mode)
+            run_relay_test(web, wire, console, args.relay_ioas, args.relay_mode)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL: {error}")
         return 1

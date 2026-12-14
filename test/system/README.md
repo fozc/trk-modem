@@ -68,9 +68,15 @@ Röle koşusu RTU konsolu için ayrıca `pyserial` kullanır.
 3. Röle kumandasını denemek için `--relay-test` ve RTU konsolunu ekleyin.
    `--relay-mode` cihazın IEC104 SBO ayarıyla aynı olmalıdır: SBO kapalıysa
    `direct` (fabrika varsayılanı, parametre verilmezse bu kullanılır), SBO
-   açıksa `sbo`. Betik önce modu yalnız SELECT göndererek doğrular; SELECT
+   açıksa `sbo`. Betik röleye dokunmadan önce web arayüzüne girer ve
+   `/config/iec104` içindeki `Relay1IOA`/`Relay2IOA` değerlerini
+   `--relay-ioas` ile karşılaştırır; eşleme doğrulanamazsa veya farklıysa
+   röle testine başlamaz. Web kullanıcısı `--user` (varsayılan `admin`),
+   parola `--password` ile verilir; verilmezse IP'den türetilen yönetici
+   parolası kullanılır. Web arayüzü 80 numaralı portta olmalıdır.
+   Ardından modu yalnız SELECT göndererek doğrular; SELECT
    hiçbir modda çıkışı değiştirmez. Mod uyuşmazsa röleye dokunmadan
-   `Relay mode mismatch` hatası verir. Ardından her iki röleyi sırayla
+   `Relay mode mismatch` hatası verir. Sonra her iki röleyi sırayla
    değiştirir ve her röleden sonra, hata veya Ctrl+C kesintisi olsa da, ilk
    durumları geri yükleyip konsoldan doğrular. Geri yükleme
    başarısızsa `Initial relay states could not be restored` yazılır; bu
