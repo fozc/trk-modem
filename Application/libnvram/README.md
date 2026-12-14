@@ -12,6 +12,10 @@ Dosyalar:
 | `nvram_port.h` | Bellek erişimi için port tanımı |
 | `nvram.c` | Uygulama |
 
+Ana depo: `github.com/fozc/libnvram` (`dc7d8d3`). Bu dizindeki kaynaklar
+oradaki `src/` dosyalarının birebir kopyasıdır; değişiklik önce ana depoda
+yapılır. Ana depo şekilli anlatım, örnek uygulama ve testleri içerir.
+
 Tek dış bağımlılık `crc32.h` / `crc32.c` dosyasıdır (`Application/libs/`).
 Host testleri `test/libnvram/test_nvram.c` içindedir.
 

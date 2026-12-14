@@ -61,6 +61,12 @@ projeye özel kurallar zorunludur.
   | — | `STM32U375VETX_RAM.ld` | RAM | Yalnız RAM'de debug |
 - Vendor HAL, CMSIS ve kullanılan kütüphanelerin sürümleri: `Drivers/`
   altındaki STM32U3 HAL/LL ve CMSIS. Sürüm: TODO.
+- `Application/libnvram/` (`nvram.c`, `nvram.h`, `nvram_port.h`):
+  `github.com/fozc/libnvram` deposunun `dc7d8d3` commit'indeki `src/`
+  dosyalarının birebir kopyasıdır. Modemde değiştirilmemeli; düzeltme ana
+  depoda yapılıp yeni sürüm buraya kopyalanmalıdır. `test/libnvram/test_nvram.c`
+  ve `test/support*/nor_flash_model.*` aynı commit'teki `test/` dosyalarıyla
+  aynıdır (yalnız Ceedling kaynak bildirimi farklıdır).
 - `Application/libs/spi_flash_log.c/.h`: `github.com/fozc/spi-flash-logger`
   deposunun `35ebf20` commit'indeki `src/` dosyalarının birebir kopyasıdır.
   Modemde değiştirilmemeli; düzeltme ana depoda yapılıp yeni sürüm
