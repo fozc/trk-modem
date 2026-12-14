@@ -3406,6 +3406,37 @@ void test_relay_sbo_select_rejects_pulse_qualifiers(void)
     TEST_ASSERT_EQUAL_HEX8(0x01U, relay_mask);
 }
 
+/* DEACT (break off) desteklenmez: COT 45 ile reddedilir, role ve secim
+ * degismez; secim yine gecerli EXECUTE ile kullanilabilir. */
+void test_relay_deactivation_is_rejected_and_keeps_selection(void)
+{
+    setup_local_io(64U, 0U);
+    const uint32_t relay = IEC104_RELAY_IOA_FIRST;
+    send_relay_request(relay, 5U, 0x81U, COT_ACTIVATION_CON, false);
+
+    uint8_t frame[16];
+    build_interrogation(frame, iec104_get_receive_sn(), iec104_get_send_sn(), TEST_COMMON_ADDRESS, 0x81U);
+    frame[6]  = C_SC_NA_1;
+    frame[8]  = COT_DEACTIVATION;
+    frame[9]  = 5U;
+    frame[12] = (uint8_t)relay;
+    frame[13] = (uint8_t)(relay >> 8U);
+    frame[14] = (uint8_t)(relay >> 16U);
+    tx_clear();
+    iec104_data_received(frame, sizeof(frame));
+    libiec104_poll();
+
+    const int reply = find_asdu(C_SC_NA_1, UkCauseTx);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, reply);
+    TEST_ASSERT_EQUAL_UINT8(1U, frame_asdu_pn(tx_log[reply]));
+    TEST_ASSERT_EQUAL_INT(-1, find_asdu(C_SC_NA_1, COT_DEACTIVATION_CON));
+    TEST_ASSERT_EQUAL_UINT8(0U, relay_calls);
+
+    send_relay_request(relay, 5U, 0x01U, COT_ACTIVATION_CON, false);
+    TEST_ASSERT_EQUAL_UINT8(1U, relay_calls);
+    TEST_ASSERT_EQUAL_HEX8(0x01U, relay_mask);
+}
+
 void test_relay_sbo_selection_does_not_survive_session_reset(void)
 {
     setup_local_io(64U, 0U);

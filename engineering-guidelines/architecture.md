@@ -200,27 +200,7 @@ uygulamada çıkış koruması açılmamalıdır:
   edilen ON, aynı `process_run()` turunda IEC104 event'iyle gelen OFF ile
   ezilebiliyordu.
 
-[AÇIK] IEC104 ACT_TERM, kuyruk boşken PWM uygulanmadan önce gönderim
-tamponuna girer. Gönderim engellenirse yanıt kuyrukta bekler ve sonraki
-çevrimlerde yeniden denenir; engel sürerse zaman aşımında oturum kapanabilir.
-Kontak geri beslemesi olmadığından ACT_TERM fiziksel hareketi göstermez.
-
-- Röle komut modu oturumun `is_sbo_active` ayarına göre seçilir (ürün
-  kararı 2026-12-14). Ayar yalnız oturum dışında uygulanır; komut sırasında
-  Flash okunmaz. Fabrika varsayılanı SBO kapalı, SBO süresi 60 s'dir.
-  - SBO kapalı: tek EXECUTE röleyi çalıştırır. SELECT olumsuz ACT_CON alır
-    (ürün tercihi; yanlış yapılandırılmış SCADA olumlu seçim yanıtı almaz).
-  - SBO açık: SELECT röleye ve Flash'a dokunmaz. EXECUTE, süre içinde aynı
-    kanal, yön ve originator ile gelmelidir; seçim tek kullanımlıktır ve
-    oturum kapanınca silinir. Seçimsiz EXECUTE olumsuz ACT_CON alır.
-  - İki modda da komut `relay_set()` üzerinden gider; K12 kalıcılık kuralı ve
-    bekleyen ters komut koruması geçerlidir. Reddedilen komut olumsuz
-    ACT_CON alır, ACT_TERM üretilmez.
-  - QU: yalnız 0 (ek tanım yok) ve 3 (kalıcı çıkış) kabul edilir; ikisi bu
-    çıkışta aynı sabit çıkışı üretir. 1 (kısa darbe) ve 2 (uzun darbe)
-    olumsuz ACT_CON alır. SELECT ile EXECUTE arasında QU eşleşmesi aranmaz.
-    Standart metni (IEC 60870-5-5/-101) elde olmadığından bu eşleşmenin
-    zorunlu olup olmadığı doğrulanmadı [AÇIK].
+IEC104 röle komut kuralları ve standart uyumu A08.1'dedir.
 
 ## A07. Zaman, hata ve toparlanma
 
@@ -249,6 +229,64 @@ Güvenli nonce yolundaki RNG hatası BSP erişilebilirlik fallback'i ile
 aşılmamalıdır. Kaynak: üretim raporu §9.1 ve
 [güncel üretim raporu §10.3](../URETIM_HAZIRLIK_RAPORU_2026-10.md#103-korunan-kararlar-ve-taşınan-kanıt-özeti).
 Yeni protokol davranışı için D06/G03 uygulanır.
+
+Protokol kapsamı ve sadelik: standartta isteğe bağlı olan bir özellik
+kendiliğinden ürün gereksinimi sayılmaz. Zorunluluk, birlikte çalışabilirlik,
+donanım ve bakım maliyeti birlikte değerlendirilir; referans uygulamanın
+(lib60870) tercihi de incelenir. Yeni durum, kuyruk, zamanlayıcı veya kalıcı
+veri gerektiren isteğe bağlı özellik somut ihtiyaç doğana kadar eklenmez.
+Desteklenmeyen özellik belgelenir; isteği protokole uygun reddedilir ve
+sistem durumunu değiştirmez.
+
+### A08.1. IEC104 röle komutları ve standart uyumu
+
+Kaynaklar: IEC 60870-5-5:1995 §6.8.1 (s. 69-71), IEC 60870-5-101:2003
+§7.3.2.1 (s. 98) ve §7.4.7 (s. 125), IEC 60870-5-104:2006 §7.7 (s. 67).
+
+- Komut modu oturumun `is_sbo_active` ayarına göre seçilir (ürün kararı
+  2026-12-14). Ayar yalnız oturum dışında uygulanır; komut sırasında Flash
+  okunmaz. Fabrika varsayılanı SBO kapalı, SBO süresi 60 s'dir.
+  - SBO kapalı: tek EXECUTE röleyi çalıştırır. SELECT olumsuz ACT_CON alır
+    (ürün tercihi; yanlış yapılandırılmış SCADA olumlu seçim yanıtı almaz).
+  - SBO açık: SELECT röleye ve Flash'a dokunmaz. EXECUTE, süre içinde aynı
+    kanal, yön ve originator ile gelmelidir; seçim tek kullanımlıktır ve
+    oturum kapanınca silinir. Seçimsiz EXECUTE olumsuz ACT_CON alır.
+  - İki modda da komut `relay_set()` üzerinden gider; K12 kalıcılık kuralı ve
+    bekleyen ters komut koruması (A06) geçerlidir. Reddedilen komut olumsuz
+    ACT_CON alır, ACT_TERM üretilmez.
+- Olumlu ACT_CON, 60870-5-5 §6.8.1'deki anlamıyla komutun kabul edildiğini ve
+  uygulanmak üzere olduğunu bildirir: komut `relay_process` için kuyruğa
+  alınmıştır, koruma açıksa Flash'a kaydedilmiştir.
+- ACT_TERM komut prosedürünün sonlandığını bildirir (104 §7.7 A_COTERM).
+  ACT_CON'dan hemen sonra gönderim tamponuna girer; PWM henüz
+  uygulanmamış olabilir. Normal scheduler akışında `relay_process` sonraki
+  `process_run` turunda PWM'i ayarlar. Tampon 100 ms'lik IEC104 çevriminde
+  slot slot GSM'e verilir; GSM payload'u `#SSENDEXT` isteminden sonra gider.
+  Bu yüzden ACT_TERM'in kabloya PWM'den sonra çıkması beklenir. Bu sıra
+  kaynaktan çıkarılmıştır, cihazda ölçülmemiştir [AÇIK: cihaz doğrulaması].
+  Kontak geri beslemesi olmadığından ACT_TERM mekanik hareketi göstermez.
+  Gönderim engellenirse ACT_TERM kuyrukta bekler; engel t1'i aşarsa oturum
+  kapanır, röle uygulanmış kalır.
+- DEACT (break off, COT 8) desteklenmez (ürün kararı 2026-12-14). İstek
+  olumsuz COT 45 ile reddedilir; röle ve seçim değişmez. Seçim süre dolunca,
+  kullanılınca veya oturum kapanınca silinir.
+- QU yalnız 0 (ek tanım yok) ve 3 (kalıcı çıkış) kabul edilir; ikisi bu
+  çıkışta aynı sabit çıkışı üretir. 1 ve 2 (darbe) olumsuz ACT_CON alır.
+  SELECT ile EXECUTE arasında QU eşleşmesi aranmaz; standart bu eşleşmeyi
+  ayrıca tanımlamaz.
+
+| Özellik | Standart | Ürün |
+|---|---|---|
+| Direct command | 5-5 §6.8: iki standart prosedürden biri | Desteklenir (SBO kapalı) |
+| Select and execute | 5-5 §6.8: iki standart prosedürden biri; seçim zaman aşımıyla denetlenir | Desteklenir (SBO açık, 1-300 s) |
+| C_SC ACT / ACTCON | 101 §7.4.7: kullanılır | Desteklenir |
+| C_SC ACTTERM | 5-5 §6.8.1: isteğe bağlı; 101 §7.4.7 profili: kullanılır | Desteklenir |
+| DEACT / DEACTCON | 5-5 §6.8.1: seçim break off ile kesilebilir; 101 §7.4.7: yalnız select and execute ile kullanılır | Desteklenmez, COT 45 (ürün kararı) |
+| Return information (control operation complete) | 101 §7.4.7: varsa kullanılır | Yok; kontak geri beslemesi donanımda yok |
+| QU 0 ve 3 | 101 §7.2.6.26 QOC | Desteklenir |
+| QU 1 ve 2 (darbe) | Sistem parametresine bağlı seçenek | Desteklenmez, olumsuz ACT_CON |
+| C_DC_NA_1, zaman etiketli komutlar | Seçenek (104 birlikte çalışabilirlik listesi) | Desteklenmez, COT 44 |
+| Yedekli bağlantıda yanıtların yeniden gönderimi | 104 §10: yedekli bağlantı seçeneği | Desteklenmez; tek bağlantı |
 
 ## A09. Kaynak ve değişiklik sınırı
 
@@ -393,3 +431,4 @@ Bu paketin oluşturulması bu kararların kabulü sayılmaz.
 | 2026-10-27 | 1.11.0 | A09.1: Kullanıcı kararıyla ek RF reset darbe ölçümü kabul kapısından çıkarıldı |
 | 2026-10-27 | 1.12.0 | A09.1: Akü değişti komutunun kabul/sonuç ELOG izi; manuel sonuç sorgusu korunur. |
 | 2026-10-31 | 1.13.0 | A09.1: stats dört sektör/68 bayt sürüm 2; RTC ve stack geçmişi, eski sayaçlar taşınmaz. |
+| 2026-12-14 | 1.14.0 | A08: protokol kapsamı ve sadelik ilkesi; A08.1: IEC104 röle komutları, ACT_TERM, DEACT ve standart uyum tablosu |
