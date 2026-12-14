@@ -378,6 +378,7 @@ void setUp(void)
     rf_group_is_active_StubWithCallback(config_active);
     rf_events_init_Ignore();
     rf_events_storage_degraded_IgnoreAndReturn(false);
+    rf_events_store_waiting_IgnoreAndReturn(false);
     rf_events_boot_protect_StubWithCallback(protect_inventory);
     rf_group_init_Ignore();
     rf_apply_init_Ignore();
@@ -2278,6 +2279,22 @@ void test_degraded_event_store_is_explicit_in_monitor_and_terminal(void)
     TEST_ASSERT_NOT_NULL(strstr(json, "\"EventStoreDegraded\":true"));
     TEST_ASSERT_EQUAL_INT(0, rf_shell_status(0, NULL));
     TEST_ASSERT_NOT_NULL(strstr(shell_output, "event retrieval unavailable; contact Bolatex"));
+    TEST_ASSERT_NOT_NULL(strstr(json, "\"EventStoreWaiting\":false"));
+    TEST_ASSERT_NULL(strstr(shell_output, "Local event storage failed"));
+}
+
+void test_local_store_wait_is_separate_from_mh_degraded_state(void)
+{
+    rf_events_store_waiting_StopIgnore();
+    rf_events_store_waiting_IgnoreAndReturn(true);
+    char json[8192];
+    size_t length = 0U;
+    TEST_ASSERT_TRUE(rf_json_monitor_build(json, sizeof(json), 0, fake_tick, &length));
+    TEST_ASSERT_NOT_NULL(strstr(json, "\"EventStoreWaiting\":true"));
+    TEST_ASSERT_NOT_NULL(strstr(json, "\"EventStoreDegraded\":false"));
+    TEST_ASSERT_EQUAL_INT(0, rf_shell_status(0, NULL));
+    TEST_ASSERT_NOT_NULL(strstr(shell_output, "Local event storage failed"));
+    TEST_ASSERT_NULL(strstr(shell_output, "event retrieval unavailable"));
 }
 
 void test_config_error_two_explains_mh_security_and_fram_service_checks(void)

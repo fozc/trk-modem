@@ -165,6 +165,10 @@ static int rf_shell_status(int argc, char **argv)
     {
         SHELL_LOG("MH event storage degraded: inventory allowed, event retrieval unavailable; contact Bolatex.\r\n");
     }
+    if (rf_events_store_waiting())
+    {
+        SHELL_LOG("Local event storage failed: MH events are held and retried every 60 s.\r\n");
+    }
     rf_service_status_t service;
     rf_get_service_status(&service);
     if (service.replay_storage_phases != 0U)

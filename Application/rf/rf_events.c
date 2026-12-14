@@ -226,6 +226,11 @@ bool rf_events_storage_degraded(void)
     return state == EVENTS_DEGRADED;
 }
 
+bool rf_events_store_waiting(void)
+{
+    return (state == EVENTS_STORE) && store_waiting;
+}
+
 static void head_received(const rf_scp_message_t *message)
 {
     const uint16_t head = message->body.log_head.head;

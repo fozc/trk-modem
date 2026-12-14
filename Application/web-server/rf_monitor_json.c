@@ -212,6 +212,7 @@ static void emit_service_status(json_writer_t *writer)
     emit_u32(writer, "CounterStatus", status.counter_status);
     emit_u32(writer, "ReplayStoragePhases", status.replay_storage_phases);
     emit_bool(writer, "EventStoreDegraded", rf_events_storage_degraded());
+    emit_bool(writer, "EventStoreWaiting", rf_events_store_waiting());
     emit_u32(writer, "EpochFeeder", status.epoch_feeder);
     emit_u32(writer, "EpochPhases", status.epoch_phases);
     emit_u32(writer, "EpochDurationMs", status.epoch_duration_ms);

@@ -122,7 +122,11 @@ const exhausted=render({Feeder:1,Missing120:1,RetryUsed:true});
 if(!exhausted.includes('Extra refresh used; maintenance required.'))throw Error(exhausted);
 const degraded=c.buildRfMonitorTable({Phases:[],Maintenance:{EventStoreDegraded:true}});
 if(!degraded.includes('event retrieval is unavailable. Maintenance is required.'))throw Error(degraded);
-if(/bolatex/i.test(exhausted+degraded))throw Error('Unexpected supplier reference');
+if(degraded.includes('could not write an event record'))throw Error(degraded);
+const waiting=c.buildRfMonitorTable({Phases:[],Maintenance:{EventStoreWaiting:true}});
+if(!waiting.includes('MH events are held and retried every 60 s.'))throw Error(waiting);
+if(waiting.includes('event retrieval is unavailable'))throw Error(waiting);
+if(/bolatex/i.test(exhausted+degraded+waiting))throw Error('Unexpected supplier reference');
 """
         subprocess.run(["node", "-e", checker], input=json.dumps(function),
                        encoding="utf-8", capture_output=True, check=True)

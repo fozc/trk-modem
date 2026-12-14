@@ -171,10 +171,41 @@ davranışları tamamlanmalıdır.
   silinir. 100 000 silme döngüsü varsayımıyla fider başına günde 10 arıza
   yaklaşık 27 yıl, 100 arıza yaklaşık 2,7 yıl eder. Ürün ömrü ve en kötü
   arıza sıklığı doğrulanmamıştır.
+- `FAULT_LOG_VERSION` değiştirilen değişiklik, eski kayıtlar için migration
+  veya bilinçli sıfırlama kararını aynı değişiklikte vermelidir. Sürüm
+  uyuşmazlığında geçmiş kendiliğinden silinmez (2026-12-14 kullanıcı
+  kararı): blok kilitli kalır, RF STORE bekler ve kilit ancak `fltlog clear`
+  ile açılır. Firmware geri alındığında da aynı durum oluşur.
+- RF olay kaydı (STORE) MH batch'ini (en fazla 4 kayıt) sırayla ham günlüğe,
+  arıza geçmişine ve IEC104 olay günlüğüne yazar. Normal akışta batch
+  tamamen kaydedilince tek `CONSUME_IF` ile tüketilir (eski MH'de
+  `CONSUME_TO`). Batch içinde geçersiz (CRC'si bozuk) kayıt varsa yalnız
+  ondan önce kaydedilmiş kayıtlar tüketilir; geçersiz kayıt atlanmaz.
+  Kaydedilemeyen kayıt da atlanmaz; STORE 60 s'de bir yeniden dener. Bekleme `EventStoreWaiting` ile RF izleme JSON'unda, `rf`
+  komutunda ve web RF izleme sayfasında görünür; `EventStoreDegraded` yalnız
+  MH olay deposu arızasını gösterir.
+- IEC104 olay kaydı replay aralığını yazımdan önce kalıcı yapar; STORE ve
+  alarm teslimi kayıttan sonra ek `iec104_event_log_sync()` yapmaz.
+- STORE beklerken MH bütün fiderlerin olaylarını bekletir. MH halkası en
+  fazla 99 tüketilmemiş kayıt tutar; koruma açıkken 90 kayıtta ayırıcılardan
+  kayıt almayı bekletir, ayırıcıda bekleyen 99 kaydı aşan en eski kayıtların
+  üzerine yazılır (MH-RTU SCP arayüzü R2.4 §4.6). Bu yüzden süresiz
+  depolama hatasında kayıt kaybı olabilir; teslim garantisi verilmez.
+- Batch tüketilmeden enerji kesilirse veya cihaz yeniden başlarsa batch
+  yeniden okunur ve ham günlük, arıza geçmişi ve IEC104 olay günlüğünde çift
+  kayıt oluşabilir. SCADA aynı olayı birden fazla kez alabilir. Kaynak saati
+  geçersizse (`clock_quality = 0`) kayıt RTU saatiyle etiketlendiği için
+  çift kaydın zamanı farklı olabilir. Çift kayıt son 15 kayıt listesinden
+  gerçek bir eski arızanın erken düşmesine yol açabilir. Aynı çalışma
+  içinde yalnız arıza sınıflandırması RAM'de (`find_record`, `phase_saved`)
+  tekrarı önler; ham günlük ve alarm teslimi aynı kaydı yeniden okumada
+  tekrar yazabilir. Olay zincirinin tamamı için tekrar önleme garantisi
+  yoktur; kalıcı tekrar önleme eklenmemiştir (2026-12-14 kullanıcı kararı: düşük kayıt sıklığı, yeni
+  kalıcı durumun getireceği enerji kesintisi senaryoları).
 - Belirsiz arıza kaydından sonra fider bloğu yeniden başlatmaya kadar
-  kilitlidir; RF STORE durumu bu sürede bekler. Kayıt Flash'a inmişse hub
-  olayı yeniden gönderdiğinde geçmişe ikinci kez eklenebilir. Bu risk
-  önceki düzende de vardı ve açık kalmaktadır.
+  kilitlidir; RF STORE durumu bu sürede bekler. Gerçek sürücüde SPI okuma
+  hatası yeniden başlatmaya kadar sürdüğü için bu durum bütün Flash'ın
+  kullanılamadığı anlamına gelir. Otomatik reset eklenmemiştir.
 
 Kabul edilen kalan riskler (kullanıcı kararı 2026-12-13); ek mekanizma
 eklenmemiştir. Beklenmeyen yeniden enerjilenmenin kabul edilemediği
@@ -432,3 +463,4 @@ Bu paketin oluşturulması bu kararların kabulü sayılmaz.
 | 2026-10-27 | 1.12.0 | A09.1: Akü değişti komutunun kabul/sonuç ELOG izi; manuel sonuç sorgusu korunur. |
 | 2026-10-31 | 1.13.0 | A09.1: stats dört sektör/68 bayt sürüm 2; RTC ve stack geçmişi, eski sayaçlar taşınmaz. |
 | 2026-12-14 | 1.14.0 | A08: protokol kapsamı ve sadelik ilkesi; A08.1: IEC104 röle komutları, ACT_TERM, DEACT ve standart uyum tablosu |
+| 2026-12-14 | 1.15.0 | A06: RF STORE kayıt sırası, EventStoreWaiting, MH kapasite sınırı, çift kayıt ve FAULT_LOG_VERSION kuralı |

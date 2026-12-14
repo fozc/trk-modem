@@ -1224,11 +1224,15 @@ void test_replay_write_failure_holds_tail_and_keeps_both_previous_writes(void)
 
     replay_success = false;
     respond(&packet);
+    TEST_ASSERT_FALSE(rf_events_store_waiting());   /* Normal STORE bekleme degil. */
     rf_events_process(tick);
     TEST_ASSERT_EQUAL_UINT32(2U, requests);
+    TEST_ASSERT_TRUE(rf_events_store_waiting());
+    TEST_ASSERT_FALSE(rf_events_storage_degraded());
     replay_success = true;
     tick = 60000U;
     rf_events_process(tick);
+    TEST_ASSERT_FALSE(rf_events_store_waiting());
     TEST_ASSERT_EQUAL_UINT32(1U, raw_writes);
     TEST_ASSERT_EQUAL_UINT32(1U, fault_writes);
     TEST_ASSERT_EQUAL_UINT32(2U, replay_writes);

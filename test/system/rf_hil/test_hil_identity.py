@@ -147,6 +147,7 @@ uint8_t rf_comm_get_hub_major(void) { return 1U; }
  * in rf_shell.c: every new call it makes needs a stub here. */
 rf_inventory_status_t rf_inventory_get_status(void) { return RF_INVENTORY_READY; }
 bool rf_events_storage_degraded(void) { return false; }
+bool rf_events_store_waiting(void) { return false; }
 void rf_get_service_status(rf_service_status_t *out) { *out = (rf_service_status_t){0}; }
 bool rf_inventory_get_epoch_status(uint8_t feeder, rf_epoch_status_t *out)
 { (void)feeder; *out = (rf_epoch_status_t){0}; return false; }

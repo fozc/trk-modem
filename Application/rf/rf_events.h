@@ -25,6 +25,16 @@ void rf_events_process(uint32_t now_ms);
 bool rf_events_boot_protect(void);
 bool rf_events_inventory_allowed(void);
 bool rf_events_storage_degraded(void);
+/**
+ * @brief Yerel kalici kayit basarisiz oldugu icin STORE'un yeniden denemeyi
+ *        bekleyip beklemedigini dondurur.
+ *
+ * Normal STORE islemi bekleme sayilmaz. MH olay deposu arizasi
+ * rf_events_storage_degraded() ile ayrica bildirilir.
+ *
+ * @return Kayit hatasi nedeniyle bekleniyorsa true.
+ */
+bool rf_events_store_waiting(void);
 
 void rf_events_request_drain(void);
 bool rf_events_drain_complete(uint32_t *total);
