@@ -1169,4 +1169,67 @@ void test_event_log_init_fails_when_replay_log_cannot_be_opened(void)
     TEST_ASSERT_EQUAL_MEMORY(&before, &after, sizeof(before));
 }
 
+/* Halkadaki gecerli kayitlari ayri bir logger baglamiyla sayar. */
+static void count_record(const void *payload, uint32_t payload_size, uint32_t seq, void *user_ctx)
+{
+    (void)payload;
+    (void)payload_size;
+    (void)seq;
+    (*(uint32_t *)user_ctx)++;
+}
+
+static uint32_t count_valid_records(void)
+{
+    const log_config_t config = {
+        .base_addr    = IEC104_EVTLOG_ADDR,
+        .sector_count = IEC104_EVTLOG_SECTOR_COUNT,
+        .payload_size = sizeof(iec104_event_record_t),
+        .ops          = *flash_storage_get_log_ops(),
+    };
+    log_ctx_t scan;
+    uint32_t  present = 0U;
+
+    TEST_ASSERT_EQUAL_INT(LOG_OK, log_init(&scan, &config));
+    TEST_ASSERT_EQUAL_INT(LOG_OK, log_read_all(&scan, count_record, &present));
+
+    return present;
+}
+
+/* Yarim silme: sektordeki her kaydin seq alaninda bir bit 1'e doner; kayitlar
+ * gecersiz cop olur. Ardindan acilip sektor yeni kayitlarla doldurulur. */
+static void tear_erase_and_refill(uint32_t sector, uint32_t first_value)
+{
+    const uint32_t entry_size = LOG_ENTRY_OVERHEAD + sizeof(iec104_event_record_t);
+
+    for (uint32_t i = 0U; i < RING_SECTOR_RECORDS; i++)
+    {
+        uint8_t *slot = &flash[(sector * LOG_SECTOR_SIZE) + (i * entry_size)];
+
+        if (slot[0] != 0xFFU) {
+            slot[0] = (uint8_t)(slot[0] | (uint8_t)(slot[0] + 1U));
+        } else {
+            slot[1] = (uint8_t)(slot[1] | (uint8_t)(slot[1] + 1U));
+        }
+    }
+
+    reboot_fixture();
+    add_numbered_records(first_value, RING_SECTOR_RECORDS);
+}
+
+/* Dolu halkada iki yarim silmeden sonra sonraki sektorun copu seq tuketmez;
+ * replay araligi halka kapasitesinde kalir ve hicbir gecerli olay disarida
+ * kalmaz. */
+void test_replay_keeps_all_records_after_torn_erases_in_full_ring(void)
+{
+    add_numbered_records(0U, RING_SLOT_RECORDS);
+    tear_erase_and_refill(0U, RING_SLOT_RECORDS);
+    tear_erase_and_refill(1U, RING_SLOT_RECORDS + RING_SECTOR_RECORDS);
+    reboot_fixture();
+
+    TEST_ASSERT_EQUAL_UINT32(RING_SLOT_RECORDS, count_valid_records());
+    TEST_ASSERT_EQUAL_UINT32(RING_SLOT_RECORDS,
+                             replay_records(RING_SLOT_RECORDS + (2U * RING_SECTOR_RECORDS) - 1U,
+                                            2U * RING_SLOT_RECORDS));
+}
+
 /*** end of file ***/

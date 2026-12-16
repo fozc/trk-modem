@@ -140,137 +140,47 @@ static entry_state_t entry_check(const log_ctx_t *ctx, const uint8_t *buf) {
     return (calc == entry_get_crc(buf, ctx->payload_size)) ? ENTRY_VALID : ENTRY_CORRUPT;
 }
 
-/**
- * @brief Bir sektörü tarayarak yazının gerçek sonunu bulur; torn (CORRUPT)
- *        delikleri ATLAYARAK son geçerli entry ve ilk boş slot bilgisini çıkarır.
- *
- * Kurallar:
- *   - ENTRY_EMPTY (seq=0xFFFFFFFF) : yazılmamış bölgenin kesin sonu -> DUR.
- *   - ENTRY_CORRUPT (CRC tutmuyor) : kesinti artığı delik      -> ATLA, devam et.
- *   - ENTRY_VALID                  : son geçerli offset/seq'i güncelle.
- *
- * "Boş slotta dur" kuralı güvenlidir: yazımlar daima head'den itibaren ardışık
- * gider ve head her zaman ilk boş slota konur; dolayısıyla bir boş slottan
- * sonra geçerli kayıt yazılmış olamaz (yarım erase bu değişmezi bozabilir;
- * ertelenmiş silme politikasında iyileştirme boot'ta değil, head dolu sektör
- * sonundayken yapılan İLK yazmanın erase'ı ile gerçekleşir).
- */
-static log_status_t scan_sector(const log_ctx_t *ctx,
-                                 uint32_t sector_idx,
-                                 uint32_t *out_first_empty_off,
-                                 uint32_t *out_last_valid_off,
-                                 uint32_t *out_last_valid_seq,
-                                 bool     *out_sector_full) {
-    uint32_t base = ctx->base_addr + sector_idx * LOG_SECTOR_SIZE;
-    int32_t  last_valid = -1;
-    uint32_t last_seq   = 0;
-    uint8_t  buf[LOG_MAX_ENTRY_SIZE];
-    bool     hit_empty  = false;
-    uint32_t off        = 0;
-
-    for (; off + ctx->entry_size <= LOG_SECTOR_SIZE; off += ctx->entry_size) {
-        if (ctx->ops.read(base + off, buf, ctx->entry_size) != 0) {
-            return LOG_ERR_FLASH_READ;
-        }
-        entry_state_t st = entry_check(ctx, buf);
-        if (st == ENTRY_EMPTY) {
-            hit_empty = true;
-            break;               /* Yazılmamış bölge: kesin son. */
-        }
-        if (st == ENTRY_CORRUPT) {
-            continue;            /* Torn delik: atla, sonrasına bak. */
-        }
-        last_valid = (int32_t)off;
-        last_seq   = entry_get_seq(buf);
-    }
-
-    *out_first_empty_off = hit_empty ? off : LOG_SECTOR_SIZE;
-    *out_last_valid_off  = (last_valid < 0) ? UINT32_MAX : (uint32_t)last_valid;
-    *out_last_valid_seq  = last_seq;
-    *out_sector_full     = !hit_empty;   /* Yazılabilir boş slot kalmadı */
-    return LOG_OK;
-}
-
-
-/* Yazma konumunu ve sonraki seq'i Flash'tan kurar: acilista ve sonucu
- * belirsiz kalan bir yazmadan sonra ayni tarama kullanilir. Okuma hatasinda
- * ctx degistirilmez. */
+/* Ardışık yazmada ilk boş slot yazma konumudur. Yarım silinmiş en eski
+ * sektörde daha ileride kayıt kalabilir, ancak en yeni kayıt o sektörde
+ * değildir. Okuma hatasında RAM'deki konumu değiştirme. */
 static log_status_t locate_head(log_ctx_t *ctx) {
-    bool     found_any       = false;
-    uint32_t best_sector     = 0;
-    uint32_t best_first_empty = 0;
-    uint32_t best_seq        = 0;
-    bool     best_full       = false;
-    uint32_t sec0_first_empty = LOG_SECTOR_SIZE;
-    bool     sec0_full       = false;
+    uint8_t  buf[LOG_MAX_ENTRY_SIZE];
+    uint32_t best_sector = 0u;
+    uint32_t best_offset = 0u;
+    uint16_t best_seq    = ENTRY_SEQ_EMPTY;
+    const uint32_t limit = ctx->entries_per_sector * ctx->entry_size;
 
-    /* Sektörleri tarayarak en yüksek seq'e (en güncel) sahip sektörü bul.
-     * Tarama torn (CORRUPT) delikleri atladığından, deliklerin ardındaki
-     * geçerli kayıtlar da bulunur ve sector "dolu" ancak yazılabilir boş
-     * slot kalmadığında kabul edilir. */
-    for (uint32_t s = 0; s < ctx->sector_count; s++) {
-        uint32_t first_empty, off, seq; bool full;
-        log_status_t st = scan_sector(ctx, s, &first_empty, &off, &seq, &full);
-        if (st != LOG_OK) {
-            return st;
+    for (uint32_t s = 0u; s < ctx->sector_count; s++) {
+        const uint32_t base = ctx->base_addr + s * LOG_SECTOR_SIZE;
+        uint16_t last_seq = ENTRY_SEQ_EMPTY;
+        uint32_t off = 0u;
+
+        for (; off < limit; off += ctx->entry_size) {
+            if (ctx->ops.read(base + off, buf, ctx->entry_size) != 0) {
+                return LOG_ERR_FLASH_READ;
+            }
+            entry_state_t state = entry_check(ctx, buf);
+            if (state == ENTRY_EMPTY) {
+                break;
+            }
+            if (state == ENTRY_VALID) {
+                last_seq = entry_get_seq(buf);
+            }
         }
-        if (s == 0u) {
-            sec0_first_empty = first_empty;
-            sec0_full        = full;
-        }
-        if (off == UINT32_MAX) {
-            continue;   /* Bu sektörde hiç geçerli entry yok */
-        }
-        if (!found_any || seq_newer(seq, best_seq)) {
-            found_any        = true;
-            best_sector      = s;
-            best_first_empty = first_empty;
-            best_seq         = seq;
-            best_full        = full;
+
+        /* Geçerli kayıt yoksa sektör 0'daki yarım slotları da atla. */
+        if (s == 0u || (last_seq != ENTRY_SEQ_EMPTY &&
+                        (best_seq == ENTRY_SEQ_EMPTY || seq_newer(last_seq, best_seq)))) {
+            best_sector = s;
+            best_offset = off;
+            best_seq = last_seq;
         }
     }
 
-    if (!found_any) {
-        /* Hiç geçerli kayıt yok (bakır flash ya da ilk yazımlarda kesinti
-         * sonucu yalnızca delikler var): sektör 0'ın ilk BOŞ slotından başla.
-         * Corrupt bir slota asla yazılmaz (NOR 1->0 AND bozulması riski). */
-        if (sec0_full) {
-            /* Patolojik: sektör 0'ın tamamı delik. Silme burada da ertelenir:
-             * head sektör 0'ın sonunda bekler; ilk yazma sektör 1'i silip
-             * oradan devam eder, sektör 0'ı da bir sonraki turdaki silme
-             * temizler. */
-            ctx->write_sector_index = 0u;
-            ctx->write_offset       = ctx->entries_per_sector * ctx->entry_size;
-        } else {
-            ctx->write_sector_index = 0u;
-            ctx->write_offset       = sec0_first_empty;
-        }
-        ctx->next_seq = 0u;
-        return LOG_OK;
-    }
-
-    if (best_full) {
-        /* Aktif sektörde yazılabilir boş slot kalmadı (tamamen dolu ya da
-         * sonunda delikler birikti). Silme ERTELENMIS politika: en eski
-         * sektör, yeni bir kayıt ona gerçekten ihtiyaç duymadıkça korunur.
-         * Head dolu sektörün sonunda bekler; ilk yazma head_transition()
-         * ile ihtiyaç anında siler. Yarım kalmış (torn) bir erase de aynı
-         * idempotent erase ile bir sonraki yazışta kendini iyileştirir. */
-        ctx->write_sector_index = best_sector;
-        ctx->write_offset       = ctx->entries_per_sector * ctx->entry_size;
-        ctx->next_seq           = seq_next(best_seq);
-    } else {
-        /* Head: son geçerli kayıttan sonraki İLK BOŞ slot. Aradaki torn
-         * slotlar atlanır: corrupt slota yeniden yazmak NOR'un 1->0 kısıtı
-         * yüzünden eski ve yeni verinin AND'ine yol açar (içerik değişkense
-         * kalıcı CRC hatası + açılış başına donma). Atlanan delikler sektör
-         * erase'ine kadar 16-32 B yer feda eder; seq numaraları delikten
-         * sonraki kayıtla kesintisiz sürer. */
-        ctx->write_sector_index = best_sector;
-        ctx->write_offset       = best_first_empty;
-        ctx->next_seq           = seq_next(best_seq);
-    }
-
+    /* Dolu sektörün sonunda bekle. Sonraki sektörü ilk yazma siler. */
+    ctx->write_sector_index = best_sector;
+    ctx->write_offset = best_offset;
+    ctx->next_seq = (best_seq == ENTRY_SEQ_EMPTY) ? 0u : seq_next(best_seq);
     return LOG_OK;
 }
 
@@ -506,9 +416,6 @@ log_status_t log_read_last(log_ctx_t *ctx, uint32_t count,
         return LOG_OK;                    /* Yineleme çoktan bitti */
     }
     if (page->_state == 0u) {
-        /* "Log boş" için next_seq sınanmaz: seq 0xFFFE'den sonra 0'a sardığı
-         * için bu değer boş logu değil sarmayı da gösterebilir. Boş log zaten
-         * aşağıdaki geri tarama ilk ENTRY_EMPTY slotta durarak saptanır. */
         page->_state  = 1u;
         /* Yazma head'inin hemen gerisinden (yazılmış son slottan) başla */
         page->_sector = ctx->write_sector_index;
@@ -517,7 +424,9 @@ log_status_t log_read_last(log_ctx_t *ctx, uint32_t count,
 
     uint8_t  buf[LOG_MAX_ENTRY_SIZE];
     uint32_t eps      = ctx->entries_per_sector;
-    uint32_t lap_cap  = ctx->sector_count * eps;   /* tam bir halka: güvenlik sınıri */
+    /* Tam bir halka, aktif sektörün henüz yazılmamış kısmı hariç: geri tarama
+     * oraya ulaşmaz, böylece kullanılmamış slotlar delik sayılmaz. */
+    uint32_t lap_cap  = ((ctx->sector_count - 1u) * eps) + (ctx->write_offset / ctx->entry_size);
 
     while (page->page_count < count) {
         if (page->_examined++ >= lap_cap) {
@@ -546,7 +455,12 @@ log_status_t log_read_last(log_ctx_t *ctx, uint32_t count,
 
         entry_state_t st = entry_check(ctx, buf);
         if (st == ENTRY_EMPTY) {
-            /* Yazılmamış bölgeye ulaşıldı: logun başı */
+            /* Dolu sektörün ardından silme kesildiyse en eski sektördeki
+             * boş slotun gerisinde hâlâ geçerli kayıtlar olabilir. */
+            if (ctx->write_offset == eps * ctx->entry_size &&
+                page->_sector == (ctx->write_sector_index + 1u) % ctx->sector_count) {
+                continue;
+            }
             page->_state = 2u;
             break;
         }
@@ -618,10 +532,7 @@ log_status_t log_read_tail(log_ctx_t *ctx, uint32_t count,
         return LOG_OK;              /* log bos */
     }
 
-    /* Faz 2 - kronolojik ziyaret: konumlandirilan slottan head'e ileri.
-     * Pencere ile head arasinda yalnizca torn delikler olabilir; geri
-     * yuruyus erken durduysa basta kalan EMPTY bolgesi de atlanir
-     * (head konumu yuruyüsü her halükarda sonlandirir). */
+    /* Faz 2: pencerenin basindan head'e kadar yalniz gecerli kayitlari gez. */
     uint32_t eps = ctx->entries_per_sector;
     uint32_t s   = page._sector;
     uint32_t off = page._offset;

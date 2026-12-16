@@ -271,8 +271,8 @@ typedef struct {
  *
  * Torn (yarıda kalmış, CRC'si tutmayan) slot okuma aralığına denk gelirse
  * durulmaz: slot okunur, CRC kontrol edilir, geçersizse atlanır ve
- * @c skipped_corrupt sayacı artar. Geçerli kayıtların seq aralığı torn-skip
- * politikası gereği boşluksuz olduğundan parçalar kesişmez ve kayıt kaçmaz.
+ * @c skipped_corrupt sayacı artar. Yarım silinmiş en eski sektörde boş
+ * slotlar sayaca eklenmeden atlanır. İmleç fiziksel slotu izler.
  *
  * @param ctx        Başlatılmış log bağlamı.
  * @param count      Bu parçada en fazla ziyaret edilecek geçerli kayıt sayısı.

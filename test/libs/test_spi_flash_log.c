@@ -7,7 +7,7 @@
  *
  * NOR ring CRC, sequence, paging and sector recovery scenarios.
  *
- * spi-flash-logger 35ebf20 test/test_spi_flash_log_faults.c kopyasi:
+ * spi-flash-logger b0d057a test/test_spi_flash_log_faults.c kopyasi:
  * ertelenmis silme, program/okuma hatasindan sonra Flash'tan yeniden kurma,
  * log_read_newest ve log_write_verified. Simulator, standalone suite'in
  * NOR modeline ek olarak sessiz bozulma (flip_prog_once) ve yalan soyleyen
@@ -420,6 +420,7 @@ void test_torn_slot_skipped(void)
 
     read_all_collect();
     check(rec_n == 2U, "T5: hole skipped, both records visible");
+    check(recs[1].seq == 1U, "T5: torn slot did not consume seq 1");
     check(next_seq_of(&ctx) == 2U, "T5: next_seq continues past hole");
 }
 
