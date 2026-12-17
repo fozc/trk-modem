@@ -58,7 +58,7 @@ typedef enum {
     LOG_ERR_FLASH_ERASE     = -4,   /**< Flash sektör silme hatası                          */
     LOG_ERR_NOT_INITIALIZED = -5,   /**< Bağlam (context) henüz init edilmedi               */
     LOG_ERR_SEQ_OVERFLOW    = -6,   /**< KULLANILMIYOR: seq 16-bit ve sarmalı; ayrılmıştır  */
-    LOG_ERR_VERIFY          = -7    /**< Yazilan kayit geri okumada en yeni kayit degil    */
+    LOG_ERR_VERIFY          = -7    /**< Yazilan kayit geri okumada farkli okundu          */
 } log_status_t;
 
 /* -------------------------------------------------------------------------- */
@@ -190,12 +190,16 @@ typedef void (*log_visit_fn)(const void *payload, uint32_t payload_size, uint32_
 log_status_t log_init(log_ctx_t *ctx, const log_config_t *cfg);
 
 /**
- * @brief Verilen bağlama yeni bir log kaydı yazar (iki aşamalı: seq+payload ardından CRC).
+ * @brief Verilen bağlama yeni bir log kaydı yazar (iki aşamalı: seq+payload ardından CRC)
+ *        ve kaydı geri okuyarak doğrular.
  * @param ctx Başlatılmış log bağlamı.
  * @param payload Yazılacak, bağlamın payload_size boyutundaki veri.
- * @return LOG_OK ise başarılı, aksi halde ilgili hata kodu.
+ * @return LOG_OK yalnız kayıt yazılıp geri okunarak doğrulandığında döner; bu
+ *         durumda bir sonraki açılışta log_read_newest() bu payload'u verir.
+ *         Geri okuma hatasında LOG_ERR_FLASH_READ, okunan baytlar farklıysa
+ *         LOG_ERR_VERIFY; diğer hatalarda ilgili kod.
  *
- * @note LOG_ERR_FLASH_PROGRAM sonrasinda kayit Flash'ta olabilir de olmayabilir
+ * @note LOG_OK disindaki sonuclarda kayit Flash'ta olabilir de olmayabilir
  *       de. Yazma konumu ve sonraki seq, bir sonraki okuma veya yazmada
  *       acilis taramasiyla Flash'tan yeniden kurulur; bu tarama okuma hatasi
  *       verirse o cagri LOG_ERR_FLASH_READ doner ve hicbir sey yazilmaz.
@@ -313,22 +317,6 @@ log_status_t log_read_last(log_ctx_t *ctx, uint32_t count,
  */
 log_status_t log_read_tail(log_ctx_t *ctx, uint32_t count,
                            log_visit_fn visit, void *user_ctx);
-
-/**
- * @brief Kaydi yazar ve en yeni kayit olarak geri okuyup karsilastirir.
- *
- * Son durumu saklayan kullanicilar icindir: basari, bir sonraki acilista
- * log_read_newest() cagrisinin bu payload'u verecegi anlamina gelir.
- *
- * @param ctx      Baslatilmis log baglami.
- * @param payload  ctx payload boyutunda kaynak.
- *
- * @return LOG_OK; log_write() hatalari; geri okuma hatasinda
- *         LOG_ERR_FLASH_READ; kayit en yeni gecerli kayit degilse veya
- *         icerik farkliysa LOG_ERR_VERIFY. LOG_OK disindaki sonuclarda
- *         kaydin Flash'ta kalip kalmadigi bilinmez.
- */
-log_status_t log_write_verified(log_ctx_t *ctx, const void *payload);
 
 /**
  * @brief En yeni gecerli kaydin payload'unu okur.

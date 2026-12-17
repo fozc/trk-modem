@@ -52,7 +52,7 @@ bool rf_event_log_append(const uint8_t *data, size_t length)
 
     /* Kayit en yeni kayit olarak geri okunup bayt bayt karsilastirilir. */
     return (RF_CMD_OK == rf_scp_decode_event(data, length, &event)) &&
-           (LOG_OK == log_write_verified(&event_log, data));
+           (LOG_OK == log_write(&event_log, data));
 }
 
 typedef struct

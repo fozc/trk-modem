@@ -325,6 +325,22 @@ log_status_t log_write(log_ctx_t *ctx, const void *payload) {
         return LOG_ERR_FLASH_PROGRAM;
     }
 
+    /* 2. Geri okuma: surucu basari bildirse de baytlar Flash'ta olmayabilir
+     * (or. bos kalan slot sonraki kayitlari acilis taramasindan gizler).
+     * buf artik gerekmez; beklenen seq ve CRC yerelde, payload cagiranda.
+     * Dogrulanamayan kayitta konum ve seq Flash'tan yeniden kurulur. */
+    if (ctx->ops.read(addr, buf, ctx->entry_size) != 0) {
+        ctx->is_head_uncertain = true;
+        return LOG_ERR_FLASH_READ;
+    }
+
+    if ((memcmp(buf, &seq, LOG_SEQ_SIZE) != 0) ||
+        (memcmp(buf + LOG_SEQ_SIZE, payload, ctx->payload_size) != 0) ||
+        (memcmp(buf + crc_off, &crc, LOG_CRC_SIZE) != 0)) {
+        ctx->is_head_uncertain = true;
+        return LOG_ERR_VERIFY;
+    }
+
     ctx->next_seq = seq_next(ctx->next_seq);   /* wrap: 0xFFFE -> 0 */
     ctx->write_offset += ctx->entry_size;
 
@@ -572,37 +588,23 @@ log_status_t log_read_tail(log_ctx_t *ctx, uint32_t count,
 }
 
 /* -------------------------------------------------------------------------- */
-/* Son durum okuma ve dogrulamali yazma                                       */
+/* Son durum okuma                                                            */
 /* -------------------------------------------------------------------------- */
 
 typedef struct {
-    uint8_t  *payload;
-    uint32_t seq;
-    bool     is_found;
+    uint8_t *payload;
+    bool    is_found;
 } newest_reader_t;
 
 static void newest_visit(const void *payload, uint32_t payload_size, uint32_t seq, void *user_ctx) {
     newest_reader_t *reader = (newest_reader_t *)user_ctx;
 
+    (void)seq;
     (void)memcpy(reader->payload, payload, payload_size);
-    reader->seq      = seq;
     reader->is_found = true;
 }
 
-static log_status_t read_newest(log_ctx_t *ctx, uint8_t *payload, uint32_t *seq, bool *is_found) {
-    newest_reader_t reader = {.payload = payload, .seq = 0u, .is_found = false};
-    log_page_ctx_t  page   = {0};
-    const log_status_t status = log_read_last(ctx, 1u, newest_visit, &reader, &page);
-
-    *seq      = reader.seq;
-    *is_found = reader.is_found;
-
-    return status;
-}
-
 log_status_t log_read_newest(log_ctx_t *ctx, void *payload, size_t payload_size, bool *is_found) {
-    uint32_t seq = 0u;
-
     if ((ctx == NULL) || (payload == NULL) || (is_found == NULL)) {
         return LOG_ERR_INVALID_PARAM;
     }
@@ -617,50 +619,11 @@ log_status_t log_read_newest(log_ctx_t *ctx, void *payload, size_t payload_size,
         return LOG_ERR_INVALID_PARAM;
     }
 
-    return read_newest(ctx, (uint8_t *)payload, &seq, is_found);
-}
+    newest_reader_t reader = {.payload = (uint8_t *)payload, .is_found = false};
+    log_page_ctx_t  page   = {0};
+    const log_status_t status = log_read_last(ctx, 1u, newest_visit, &reader, &page);
 
-log_status_t log_write_verified(log_ctx_t *ctx, const void *payload) {
-    uint8_t  readback[LOG_MAX_PAYLOAD_SIZE];
-    uint32_t seq      = 0u;
-    bool     is_found = false;
-
-    if ((ctx == NULL) || (payload == NULL)) {
-        return LOG_ERR_INVALID_PARAM;
-    }
-
-    if (!ctx->initialized) {
-        return LOG_ERR_NOT_INITIALIZED;
-    }
-
-    /* Yazilacak kaydin seq'i: geri okunan en yeni kayit bu olmalidir. Konum
-     * belirsizse seq de Flash'tan kurulduktan sonra alinir. */
-    log_status_t   head_st      = resolve_head(ctx);
-    if (head_st != LOG_OK) {
-        return head_st;
-    }
-    const uint32_t expected_seq = ctx->next_seq;
-    log_status_t   status       = log_write(ctx, payload);
-
-    if (status != LOG_OK) {
-        return status;
-    }
-
-    status = read_newest(ctx, readback, &seq, &is_found);
-
-    if ((status == LOG_OK) &&
-        (!is_found || (seq != expected_seq) ||
-         (memcmp(readback, payload, ctx->payload_size) != 0))) {
-        status = LOG_ERR_VERIFY;
-    }
-
-    if (status != LOG_OK) {
-        /* Kayit dogrulanamadi: hic yazilmamis, yarim kalmis ya da inmis
-         * olabilir (yalniz geri okuma hata vermis olabilir). Konum ve seq
-         * sonraki okuma veya yazmada Flash'tan kurulur; boylece ne bos slotun
-         * ilerisine yazilir ne de inmis kayit gizlenir. */
-        ctx->is_head_uncertain = true;
-    }
+    *is_found = reader.is_found;
 
     return status;
 }

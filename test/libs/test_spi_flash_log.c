@@ -7,9 +7,9 @@
  *
  * NOR ring CRC, sequence, paging and sector recovery scenarios.
  *
- * spi-flash-logger b0d057a test/test_spi_flash_log_faults.c kopyasi:
+ * spi-flash-logger e43eafc test/test_spi_flash_log_faults.c kopyasi:
  * ertelenmis silme, program/okuma hatasindan sonra Flash'tan yeniden kurma,
- * log_read_newest ve log_write_verified. Simulator, standalone suite'in
+ * log_read_newest ve dogrulamali log_write. Simulator, standalone suite'in
  * NOR modeline ek olarak sessiz bozulma (flip_prog_once) ve yalan soyleyen
  * surucu (drop_prog_count) hatalarini da uretir.
  */
@@ -54,6 +54,8 @@ static bool fail_read_once;             /* next read fails once */
 static bool fail_erase_once;            /* next erase fails once */
 static bool flip_prog_once;             /* next program reports OK but clears one extra bit */
 static uint32_t drop_prog_count;        /* next N programs report OK but write nothing */
+static bool is_flip_addr_armed;         /* next program covering flip_addr flips one bit */
+static uint32_t flip_addr;
 
 static void sim_reset(void)
 {
@@ -67,6 +69,7 @@ static void sim_reset(void)
     fail_erase_once = false;
     flip_prog_once = false;
     drop_prog_count = 0U;
+    is_flip_addr_armed = false;
 }
 
 static bool canary_intact(void)
@@ -134,6 +137,11 @@ static int sim_program(uint32_t addr, const void *buf, size_t len)
     for (uint32_t i = 0U; i < (uint32_t)len; i++)
     {
         sim_flash[addr + i] &= src[i]; /* NOR: only 1 -> 0 */
+    }
+    if (is_flip_addr_armed && (flip_addr >= addr) && ((flip_addr - addr) < (uint32_t)len))
+    {
+        is_flip_addr_armed = false; /* one-shot: corrupts one chosen byte */
+        sim_flash[flip_addr] ^= 0x01U;
     }
     if (flip_prog_once && !injected)
     {
@@ -932,7 +940,7 @@ void test_sequence_wrap_boot_scan(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* log_read_newest / log_write_verified                               */
+/* log_read_newest / dogrulamali log_write                           */
 /* ------------------------------------------------------------------ */
 
 void test_read_newest_empty_log_reports_not_found(void)
@@ -988,10 +996,10 @@ void test_read_newest_requires_init(void)
 
     TEST_ASSERT_EQUAL_INT(LOG_ERR_NOT_INITIALIZED, log_read_newest(&blank, got, sizeof(got), &is_found));
     TEST_ASSERT_FALSE(is_found);
-    TEST_ASSERT_EQUAL_INT(LOG_ERR_NOT_INITIALIZED, log_write_verified(&blank, got));
+    TEST_ASSERT_EQUAL_INT(LOG_ERR_NOT_INITIALIZED, log_write(&blank, got));
 }
 
-void test_write_verified_persists_newest_record(void)
+void test_write_persists_newest_record(void)
 {
     uint8_t payload[PAYLOAD];
     uint8_t got[PAYLOAD];
@@ -1002,14 +1010,14 @@ void test_write_verified_persists_newest_record(void)
     TEST_ASSERT_EQUAL_INT(LOG_OK, write_one(1U));
     make_payload(payload, 2U);
 
-    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write(&ctx, payload));
     reboot_ctx();
     TEST_ASSERT_EQUAL_INT(LOG_OK, log_read_newest(&ctx, got, sizeof(got), &is_found));
     TEST_ASSERT_TRUE(is_found);
     TEST_ASSERT_TRUE(payload_matches(got, 2U));
 }
 
-void test_write_verified_across_sector_boundary(void)
+void test_write_across_sector_boundary(void)
 {
     uint8_t payload[PAYLOAD];
 
@@ -1018,12 +1026,12 @@ void test_write_verified_across_sector_boundary(void)
     for (uint32_t seed = 1U; seed <= (EPS + 2U); seed++)
     {
         make_payload(payload, seed);
-        TEST_ASSERT_EQUAL_INT(LOG_OK, log_write_verified(&ctx, payload));
+        TEST_ASSERT_EQUAL_INT(LOG_OK, log_write(&ctx, payload));
     }
     TEST_ASSERT_TRUE(canary_intact());
 }
 
-void test_write_verified_detects_silent_corruption(void)
+void test_write_detects_silent_corruption(void)
 {
     uint8_t payload[PAYLOAD];
     uint8_t got[PAYLOAD];
@@ -1035,7 +1043,7 @@ void test_write_verified_detects_silent_corruption(void)
     make_payload(payload, 2U);
     flip_prog_once = true;
 
-    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write(&ctx, payload));
 
     /* Bozuk kayit en yeni kayit olarak okunmaz; onceki durum gorulur. */
     reboot_ctx();
@@ -1044,7 +1052,39 @@ void test_write_verified_detects_silent_corruption(void)
     TEST_ASSERT_TRUE(payload_matches(got, 1U));
 }
 
-void test_write_verified_rejects_older_record_with_same_payload(void)
+/* Yalniz seq veya yalniz CRC alani bozulur; geri okuma her alani karsilastirir.
+ * Bozuk kayit CRC'yi gecemez, acilista onceki kayit en yeni kalir. */
+static void check_corrupted_field(uint32_t field_offset)
+{
+    uint8_t got[PAYLOAD];
+    bool is_found = false;
+
+    sim_reset();
+    ctx_setup(2U);
+    TEST_ASSERT_EQUAL_INT(LOG_OK, write_one(1U));
+    flip_addr          = head_addr() + field_offset;
+    is_flip_addr_armed = true;
+
+    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, write_one(2U));
+    TEST_ASSERT_FALSE(is_flip_addr_armed);
+
+    reboot_ctx();
+    TEST_ASSERT_EQUAL_INT(LOG_OK, log_read_newest(&ctx, got, sizeof(got), &is_found));
+    TEST_ASSERT_TRUE(is_found);
+    TEST_ASSERT_TRUE(payload_matches(got, 1U));
+}
+
+void test_write_detects_corrupted_seq(void)
+{
+    check_corrupted_field(0U);
+}
+
+void test_write_detects_corrupted_crc(void)
+{
+    check_corrupted_field(LOG_SEQ_SIZE + PAYLOAD);
+}
+
+void test_write_rejects_older_record_with_same_payload(void)
 {
     uint8_t payload[PAYLOAD];
 
@@ -1055,10 +1095,10 @@ void test_write_verified_rejects_older_record_with_same_payload(void)
     flip_prog_once = true;
 
     /* Onceki kayit ayni icerikte; yalniz seq bu kaydin yazilmadigini gosterir. */
-    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write(&ctx, payload));
 }
 
-void test_write_verified_first_record_corruption_reports_verify(void)
+void test_write_first_record_corruption_reports_verify(void)
 {
     uint8_t payload[PAYLOAD];
     uint8_t got[PAYLOAD];
@@ -1069,7 +1109,7 @@ void test_write_verified_first_record_corruption_reports_verify(void)
     make_payload(payload, 1U);
     flip_prog_once = true;
 
-    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write(&ctx, payload));
     reboot_ctx();
     TEST_ASSERT_EQUAL_INT(LOG_OK, log_read_newest(&ctx, got, sizeof(got), &is_found));
     TEST_ASSERT_FALSE(is_found);
@@ -1077,7 +1117,7 @@ void test_write_verified_first_record_corruption_reports_verify(void)
 
 /* Ilk programlama cagrisi veri yazmadan basari doner (seq 0xFFFF kalir,
  * CRC yazilir). Sonraki dogrulanmis kayit acilistan sonra da okunmalidir. */
-void test_write_verified_after_silent_first_phase_keeps_next_record(void)
+void test_write_after_silent_first_phase_keeps_next_record(void)
 {
     uint8_t payload[PAYLOAD];
     uint8_t got[PAYLOAD];
@@ -1086,12 +1126,12 @@ void test_write_verified_after_silent_first_phase_keeps_next_record(void)
     sim_reset();
     ctx_setup(2U);
     make_payload(payload, 1U);
-    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write(&ctx, payload));
     make_payload(payload, 2U);
     drop_prog_count = 1U;
-    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write(&ctx, payload));
     make_payload(payload, 3U);
-    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write(&ctx, payload));
 
     reboot_ctx();
     TEST_ASSERT_EQUAL_INT(LOG_OK, log_read_newest(&ctx, got, sizeof(got), &is_found));
@@ -1101,7 +1141,7 @@ void test_write_verified_after_silent_first_phase_keeps_next_record(void)
 }
 
 /* Butun programlama cagrilari sessizce atlanir; slot tamamen bos kalir. */
-void test_write_verified_after_silent_whole_write_keeps_next_record(void)
+void test_write_after_silent_whole_write_keeps_next_record(void)
 {
     uint8_t payload[PAYLOAD];
     uint8_t got[PAYLOAD];
@@ -1110,12 +1150,12 @@ void test_write_verified_after_silent_whole_write_keeps_next_record(void)
     sim_reset();
     ctx_setup(2U);
     make_payload(payload, 1U);
-    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write(&ctx, payload));
     make_payload(payload, 2U);
     drop_prog_count = 2U;
-    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, log_write(&ctx, payload));
     make_payload(payload, 3U);
-    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write(&ctx, payload));
 
     reboot_ctx();
     TEST_ASSERT_EQUAL_INT(LOG_OK, log_read_newest(&ctx, got, sizeof(got), &is_found));
@@ -1124,8 +1164,8 @@ void test_write_verified_after_silent_whole_write_keeps_next_record(void)
     TEST_ASSERT_EQUAL_UINT32(2U, read_all_collect());
 }
 
-/* Duz log_write ile de: seq'i yazilmamis ama CRC'si yazilmis slot acilis
- * taramasini durdurmamali. */
+/* Surucu ilk programlamayi yazmadan basari doner: seq bos, CRC yazili.
+ * log_write bunu geri okumada yakalar; slot acilis taramasini durdurmaz. */
 void test_slot_with_programmed_crc_and_empty_seq_is_skipped_at_boot(void)
 {
     uint8_t got[PAYLOAD];
@@ -1135,7 +1175,7 @@ void test_slot_with_programmed_crc_and_empty_seq_is_skipped_at_boot(void)
     ctx_setup(2U);
     TEST_ASSERT_EQUAL_INT(LOG_OK, write_one(1U));
     drop_prog_count = 1U;
-    TEST_ASSERT_EQUAL_INT(LOG_OK, write_one(2U)); /* surucu yalan soyler */
+    TEST_ASSERT_EQUAL_INT(LOG_ERR_VERIFY, write_one(2U)); /* surucu yalan soyler */
     TEST_ASSERT_EQUAL_INT(LOG_OK, write_one(3U));
 
     reboot_ctx();
@@ -1191,10 +1231,10 @@ void test_readback_error_does_not_hide_landed_record(void)
     sim_reset();
     ctx_setup(2U);
     make_payload(payload, 1U);
-    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_OK, log_write(&ctx, payload));
     make_payload(payload, 2U);
     fail_read_once = true;
-    TEST_ASSERT_NOT_EQUAL(LOG_OK, log_write_verified(&ctx, payload));
+    TEST_ASSERT_EQUAL_INT(LOG_ERR_FLASH_READ, log_write(&ctx, payload));
 
     TEST_ASSERT_EQUAL_INT(LOG_OK, log_read_newest(&ctx, got, sizeof(got), &is_found));
     TEST_ASSERT_TRUE(is_found);
@@ -1236,7 +1276,7 @@ void test_read_after_landed_program_error_matches_reboot(void)
     TEST_ASSERT_EQUAL_UINT32(3U, read_all_collect());
 }
 
-void test_write_verified_reports_program_failure(void)
+void test_write_reports_program_failure(void)
 {
     uint8_t payload[PAYLOAD];
 
@@ -1246,7 +1286,7 @@ void test_write_verified_reports_program_failure(void)
     make_payload(payload, 2U);
     arm_prog_fail(head_addr(), true, 1U);
 
-    TEST_ASSERT_NOT_EQUAL(LOG_OK, log_write_verified(&ctx, payload));
+    TEST_ASSERT_NOT_EQUAL(LOG_OK, log_write(&ctx, payload));
 }
 
 /* F04: Sektorun son slotunda CRC fiziksel olarak yazilir ama surucu hata

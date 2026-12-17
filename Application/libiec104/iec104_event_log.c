@@ -289,7 +289,7 @@ static bool add_durable_record(iec104_event_record_t *record, uint16_t *seq_out)
      * sirada, yazim ile senkronizasyon arasinda enerji kesilirse kayit Flash'ta
      * kalir ama replay araligina girmezdi. Ayrilmis ama yazilmamis kayit
      * tarama sirasinda atlanir. seq yazmadan hemen once alindigi icin
-     * log_write_verified() kaydi ayni seq ile yazar. */
+     * log_write() kaydi ayni seq ile yazar. */
     uint16_t seq = 0U;
 
     if (LOG_OK != log_get_next_seq(&event_log, &seq))
@@ -307,7 +307,7 @@ static bool add_durable_record(iec104_event_record_t *record, uint16_t *seq_out)
         return false;
     }
     record->crc = record_calc_crc(record);
-    const log_status_t status = log_write_verified(&event_log, record);
+    const log_status_t status = log_write(&event_log, record);
 
     /* Hata donse de kayit Flash'a inmis olabilir: imlec gecersizlesir. */
     write_gen++;
@@ -510,7 +510,7 @@ int iec104_event_log_sync(void)
         return -1;
     }
 
-    return (LOG_OK == log_write_verified(&replay_log, &replay_state)) ? 0 : -1;
+    return (LOG_OK == log_write(&replay_log, &replay_state)) ? 0 : -1;
 }
 
 bool iec104_event_log_clear(void)

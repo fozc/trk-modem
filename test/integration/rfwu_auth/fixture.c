@@ -277,7 +277,7 @@ void fixture_progress(uint32_t received)
     session.received_bytes = received;
     if (open_session_log(&ctx))
     {
-        (void)log_write_verified(&ctx, &session);
+        (void)log_write(&ctx, &session);
     }
     /* Yeniden acilis gibi: oturum gunlukten yeniden okunur. */
     rfwu_init(capture_response);

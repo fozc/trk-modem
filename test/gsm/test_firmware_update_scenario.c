@@ -151,7 +151,7 @@ static void store_session(test_session_t session)
     };
     log_ctx_t ctx;
     TEST_ASSERT_EQUAL(LOG_OK, log_init(&ctx, &config));
-    TEST_ASSERT_EQUAL(LOG_OK, log_write_verified(&ctx, &session));
+    TEST_ASSERT_EQUAL(LOG_OK, log_write(&ctx, &session));
 }
 
 static bool read_install_approval(int call_count)

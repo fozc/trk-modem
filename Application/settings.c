@@ -318,7 +318,7 @@ static bool write_device_state(uint8_t states, uint8_t is_reset_pending)
         return false;
     }
 
-    if (log_write_verified(&device_log, &next) != LOG_OK) {
+    if (log_write(&device_log, &next) != LOG_OK) {
         return resolve_failed_write(&next);
     }
 

@@ -69,12 +69,14 @@ projeye özel kurallar zorunludur.
   ve `test/support*/nor_flash_model.*` aynı commit'teki `test/` dosyalarıyla
   aynıdır (yalnız Ceedling kaynak bildirimi farklıdır).
 - `Application/libs/spi_flash_log.c/.h`: `github.com/fozc/spi-flash-logger`
-  deposunun `b0d057a` commit'indeki `src/` dosyalarının birebir kopyasıdır.
-  Kütüphane, kesintiden sonra Flash'ın kararlı okunduğunu varsayar
-  (upstream README "Okuma ve kesinti varsayımları").
+  deposunun `e43eafc` commit'indeki (`refactor/tek-yazma` dalı) `src/`
+  dosyalarının birebir kopyasıdır. Kütüphane, kesintiden sonra Flash'ın
+  kararlı okunduğunu varsayar (upstream README "Okuma ve kesinti
+  varsayımları"). `log_write()` her kaydı geri okuyarak doğrular.
   Modemde değiştirilmemeli; düzeltme ana depoda yapılıp yeni sürüm
   buraya kopyalanmalıdır. `test/libs/test_spi_flash_log.c` aynı commit'teki
-  `test/test_spi_flash_log_faults.c` dosyasından alınmıştır.
+  `test/test_spi_flash_log_faults.c` dosyasından alınmıştır (yalnız dosya
+  başlığı ve `bsp_kick_wdt` saplaması modeme özgüdür).
 
 Mevcut derleme sistemi korunmalıdır.
 

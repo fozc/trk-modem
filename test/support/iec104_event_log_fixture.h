@@ -206,7 +206,7 @@ static inline void store_replay_state(iec104_evtlog_state_t state)
     log_ctx_t ctx;
 
     TEST_ASSERT_EQUAL(LOG_OK, log_init(&ctx, &config));
-    TEST_ASSERT_EQUAL(LOG_OK, log_write_verified(&ctx, &state));
+    TEST_ASSERT_EQUAL(LOG_OK, log_write(&ctx, &state));
 }
 
 static inline void reboot_fixture(void)

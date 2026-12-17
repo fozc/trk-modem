@@ -163,7 +163,7 @@ bool runtime_stats_save(void)
     }
     encode(&record, payload);
     /* Kayit en yeni kayit olarak geri okunup bayt bayt karsilastirilir. */
-    return log_write_verified(&stats_log, payload) == LOG_OK;
+    return log_write(&stats_log, payload) == LOG_OK;
 }
 
 bool runtime_stats_init(void)

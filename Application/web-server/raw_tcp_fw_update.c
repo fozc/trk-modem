@@ -233,7 +233,7 @@ static void load_session(void)
 
 static bool save_session(const rfwu_session_t *next)
 {
-    if (!is_session_log_ready || (log_write_verified(&session_log, next) != LOG_OK)) {
+    if (!is_session_log_ready || (log_write(&session_log, next) != LOG_OK)) {
         return false;
     }
     session = *next;
