@@ -12,7 +12,7 @@ Dosyalar:
 | `nvram_port.h` | Bellek erişimi için port tanımı |
 | `nvram.c` | Uygulama |
 
-Ana depo: `github.com/fozc/libnvram` (`8d04b15`). Bu dizindeki kaynaklar
+Ana depo: `github.com/fozc/libnvram` (`d92dee6`). Bu dizindeki kaynaklar
 oradaki `src/` dosyalarının birebir kopyasıdır; değişiklik önce ana depoda
 yapılır. Ana depo şekilli anlatım, örnek uygulama ve testleri içerir.
 

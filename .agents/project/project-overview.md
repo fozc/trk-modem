@@ -62,8 +62,8 @@ projeye özel kurallar zorunludur.
 - Vendor HAL, CMSIS ve kullanılan kütüphanelerin sürümleri: `Drivers/`
   altındaki STM32U3 HAL/LL ve CMSIS. Sürüm: TODO.
 - `Application/libnvram/` (`nvram.c`, `nvram.h`, `nvram_port.h`):
-  `github.com/fozc/libnvram` deposunun `8d04b15` commit'indeki
-  (`test/torn-write-model` dalı) `src/`
+  `github.com/fozc/libnvram` deposunun `d92dee6` commit'indeki
+  (`refactor/sadelestirme` dalı) `src/`
   dosyalarının birebir kopyasıdır. Modemde değiştirilmemeli; düzeltme ana
   depoda yapılıp yeni sürüm buraya kopyalanmalıdır. `test/libnvram/test_nvram.c`
   ve `test/support*/nor_flash_model.*` aynı commit'teki `test/` dosyalarıyla

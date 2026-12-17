@@ -76,29 +76,39 @@ typedef struct
     uint32_t        stream_len;
 } record_t;
 
+/* Kayit bicimi little-endian'dir ve islemcinin bayt sirasiyla yazilir.
+ * Bayt sirasini bildiren derleyicide big-endian hedef reddedilir. */
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && (__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__)
+#error "libnvram little-endian islemci gerektirir"
+#endif
+
+/* memcpy hizalanmamis tampona da guvenle yazar ve okur. */
 static void write_uint16_little_endian(uint8_t *bytes, uint16_t value)
 {
-    bytes[0] = (uint8_t)(value & 0xFFU);
-    bytes[1] = (uint8_t)(value >> 8U);
+    (void)memcpy(bytes, &value, sizeof(value));
 }
 
 static void write_uint32_little_endian(uint8_t *bytes, uint32_t value)
 {
-    bytes[0] = (uint8_t)(value & 0xFFU);
-    bytes[1] = (uint8_t)((value >> 8U) & 0xFFU);
-    bytes[2] = (uint8_t)((value >> 16U) & 0xFFU);
-    bytes[3] = (uint8_t)(value >> 24U);
+    (void)memcpy(bytes, &value, sizeof(value));
 }
 
 static uint16_t read_uint16_little_endian(const uint8_t *bytes)
 {
-    return (uint16_t)((uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U));
+    uint16_t value;
+
+    (void)memcpy(&value, bytes, sizeof(value));
+
+    return value;
 }
 
 static uint32_t read_uint32_little_endian(const uint8_t *bytes)
 {
-    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U) |
-           ((uint32_t)bytes[2] << 16U) | ((uint32_t)bytes[3] << 24U);
+    uint32_t value;
+
+    (void)memcpy(&value, bytes, sizeof(value));
+
+    return value;
 }
 
 /* Cagiran, value + align degerinin tasmadigini garanti eder. */
@@ -130,10 +140,10 @@ static bool is_newer(uint32_t first, uint32_t second)
     return (diff != 0U) && (diff < SEQUENCE_HALF_RANGE);
 }
 
+/* 1, 2, 4, 8 veya 16: ikinin kuvveti ve en fazla MAX_WRITE_ALIGN. */
 static bool is_write_align_supported(uint32_t write_align)
 {
-    return (write_align == 1U) || (write_align == 2U) || (write_align == 4U) ||
-           (write_align == 8U) || (write_align == MAX_WRITE_ALIGN);
+    return (write_align != 0U) && (write_align <= MAX_WRITE_ALIGN) && ((write_align & (write_align - 1U)) == 0U);
 }
 
 static bool is_config_valid(const nvram_t *block)
@@ -200,6 +210,13 @@ static void build_record(const nvram_t *block, const void *data, uint32_t sequen
     record->data_len   = block->size;
     record->stream_len = commit_offset(block->size, block->port->write_align);
     write_uint32_little_endian(record->crc, calc_crc(record->header, data, block->size));
+}
+
+static uint32_t chunk_len(uint32_t total, uint32_t offset)
+{
+    const uint32_t remaining = total - offset;
+
+    return (remaining < CHUNK_SIZE) ? remaining : CHUNK_SIZE;
 }
 
 /* Akisin [offset, offset + len) araligini tampona doldurur. */
@@ -270,7 +287,7 @@ static bool program_and_verify_stream(const nvram_port_t *port, uint32_t base, c
 
     for (uint32_t offset = 0U; offset < record->stream_len; offset += CHUNK_SIZE)
     {
-        const uint32_t len = ((record->stream_len - offset) < CHUNK_SIZE) ? (record->stream_len - offset) : CHUNK_SIZE;
+        const uint32_t len = chunk_len(record->stream_len, offset);
 
         fill_stream(record, offset, expected, len);
 
@@ -281,7 +298,7 @@ static bool program_and_verify_stream(const nvram_port_t *port, uint32_t base, c
 
     for (uint32_t offset = 0U; offset < record->stream_len; offset += CHUNK_SIZE)
     {
-        const uint32_t len = ((record->stream_len - offset) < CHUNK_SIZE) ? (record->stream_len - offset) : CHUNK_SIZE;
+        const uint32_t len = chunk_len(record->stream_len, offset);
 
         fill_stream(record, offset, expected, len);
 
@@ -340,7 +357,7 @@ static bool read_data_crc(const nvram_port_t *port, uint32_t addr, const uint8_t
 
     for (uint32_t offset = 0U; offset < data_len; offset += CHUNK_SIZE)
     {
-        const uint32_t len = ((data_len - offset) < CHUNK_SIZE) ? (data_len - offset) : CHUNK_SIZE;
+        const uint32_t len = chunk_len(data_len, offset);
 
         if (!port->read(addr + offset, buffer, len)) {
             return false;

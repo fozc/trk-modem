@@ -1340,6 +1340,20 @@ void test_invalid_configuration_is_rejected_without_flash_access(void)
     configure(1U, DATA_LEN, SLOT_SIZE);
     assert_load_rejected();
 
+    /* Yazma birimi 0 veya 16'dan buyuk ikinin kuvveti olamaz. */
+    static const uint32_t bad_aligns[] = { 0U, 32U };
+    static nvram_port_t   bad_align_port;
+
+    for (size_t i = 0U; i < (sizeof(bad_aligns) / sizeof(bad_aligns[0])); i++)
+    {
+        nor_model_reset(SLOT_SIZE, 256U, 1U);
+        configure(1U, DATA_LEN, SLOT_SIZE);
+        bad_align_port             = *nor_model_port();
+        bad_align_port.write_align = bad_aligns[i];
+        block.port                 = &bad_align_port;
+        assert_load_rejected();
+    }
+
     nor_model_reset(SLOT_SIZE, 100U, 8U);
     configure(1U, DATA_LEN, SLOT_SIZE);
     assert_load_rejected();
