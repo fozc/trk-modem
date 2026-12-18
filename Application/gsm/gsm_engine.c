@@ -2625,69 +2625,102 @@ int32_t gsm_CEER_cb(void)
 	return at_res;
 }
 
+/* +CCLK yerel saati ve ceyrek saat cinsinden saat dilimini verir:
+ * "yy/MM/dd,hh:mm:ss+zz". NTP ile ayni saat kurali kullanilir: once UTC
+ * bulunur, sonra ayarli timezone eklenir. Boylece iki kaynak ayni saati yazar. */
+#define CCLK_MAX_ZONE_QUARTERS      56
+#define SECONDS_PER_QUARTER_HOUR    900
+#define SECONDS_PER_HOUR            3600
+
+static bool parse_cclk_time(const char *text, int32_t timezone, rtc_t *local)
+{
+    const char *quote = strchr(text, '"');
+
+    if (quote == NULL) {
+        return false;
+    }
+
+    const uint8_t *ptr        = (const uint8_t *)(quote + 1);
+    date_time_t    dt         = {0};
+    uint8_t        zone       = 0U;
+    bool           is_parsed  = (str_to_int(ptr, 2, &dt.year, 2, 0) != 0U) &&
+                                (str_to_int(ptr + 3, 2, &dt.month, 2, 0) != 0U) &&
+                                (str_to_int(ptr + 6, 2, &dt.day, 2, 0) != 0U) &&
+                                (str_to_int(ptr + 9, 2, &dt.hour, 2, 0) != 0U) &&
+                                (str_to_int(ptr + 12, 2, &dt.minute, 2, 0) != 0U) &&
+                                (str_to_int(ptr + 15, 2, &dt.second, 2, 0) != 0U) &&
+                                ((ptr[17] == '+') || (ptr[17] == '-')) &&
+                                (str_to_int(ptr + 18, 2, &zone, 2, 0) != 0U);
+
+    if (!is_parsed || (zone > CCLK_MAX_ZONE_QUARTERS)) {
+        return false;
+    }
+
+    datetime_t calendar = {0};
+
+    if (dt_init((uint16_t)(2000U + dt.year), dt.month, dt.day, dt.hour, dt.minute, dt.second, &calendar) != 0) {
+        return false;
+    }
+
+    /* Yerel saat - dilim = UTC; UTC + timezone = cihaz saati. */
+    int64_t zone_s  = (int64_t)zone * SECONDS_PER_QUARTER_HOUR;
+    int64_t epoch_s = (int64_t)dt_conv_to_epoch(&calendar);
+
+    epoch_s += (ptr[17] == '+') ? -zone_s : zone_s;
+    epoch_s += (int64_t)timezone * SECONDS_PER_HOUR;
+
+    if ((epoch_s < 0) || (epoch_s > (int64_t)UINT32_MAX)) {
+        return false;
+    }
+
+    /* Guvenli: epoch_s yukarida 0..UINT32_MAX araliginda dogrulandi. */
+    dt_conv_from_epoch((time32_t)epoch_s, &calendar);
+
+    if ((calendar.date.year < 2000U) || (calendar.date.year > 2099U)) {
+        return false;
+    }
+
+    /* Guvenli: yil 2000..2099 araliginda, fark 0..99 uint8_t'ye sigar. */
+    *local = (rtc_t){
+        .millisec = 0U,
+        .second   = calendar.time.second,
+        .minute   = calendar.time.minute,
+        .hour     = calendar.time.hour,
+        .day      = calendar.date.day,
+        .month    = calendar.date.month,
+        .year     = (uint8_t)(calendar.date.year - 2000U),
+    };
+
+    return true;
+}
+
 int32_t gsm_CCLK_cb(void)
 {
-	/* **+CCLK: "19/05/14,09:41:12+12"****OK** */
-	int32_t at_res = gsm_at_response_ready();
-	switch (at_res) {
-		case GSM_RESPONSE_OK:
-		{
-			/* CCLK komutu ayarlandiktan sonra periyodik olarak rtc bilgisini gondermekte,
-			 * Bu durumda surekli guncellenmesini istemiyoruz. Ayrica serverdan guncelleme yapilir ise gsm'den geleni gormezden geliyoruz ediyoruz. */
-			//if(rtc_get_last_update_source() != RTC_UPDATE_SOURCE_NONE)
-			{
-				//break;
-			}
-			int32_t index = str_index_of((char *)rx.buff, "\"");
-			if(index > 0)
-			{
-				date_time_t dt = {};
-				uint8_t *ptr = (uint8_t *)(rx.buff + index + 1);
+    int32_t at_res = gsm_at_response_ready();
 
-				if(str_to_int(ptr, 2, &dt.year, 2, 0))
-				{
-					ptr += 3;
-					if(str_to_int(ptr, 2, &dt.month, 2, 0))
-					{
-						ptr += 3;
-						if(str_to_int(ptr, 2, &dt.day, 2, 0))
-						{
-							ptr += 3;
-							if(str_to_int(ptr, 2, &dt.hour, 2, 0))
-							{
-								ptr += 3;
-								if(str_to_int(ptr, 2, &dt.minute, 2, 0))
-								{
-									ptr += 3;
-									if(str_to_int(ptr, 2, &dt.second, 2, 0))
-									{
-										/* Single entry point: updates software RTC,
-										 * hardware RTC and the epoch counter. */
-										rtc_t new_time = {
-											.millisec = 0U,
-											.second   = dt.second,
-											.minute   = dt.minute,
-											.hour     = dt.hour,
-											.day      = dt.day,
-											.month    = dt.month,
-											.year     = dt.year,
-										};
-										rtc_sync_with_source(&new_time, RTC_SOURCE_GSM);
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-		case GSM_ERROR:
-		case GSM_TIMEOUT:
-			break;
-		default:
-			break;
-	}
-	return at_res;
+    switch (at_res)
+    {
+        case GSM_RESPONSE_OK:
+        {
+            rtc_t local = {0};
+
+            if (parse_cclk_time((const char *)rx.buff, modem_config_get_timezone(), &local)) {
+                (void)rtc_sync_with_source(&local, RTC_SOURCE_GSM);
+            } else {
+                CSLOG_WARN("CCLK: gecersiz saat yaniti, RTC degismedi\r\n");
+            }
+        }
+        break;
+
+        case GSM_ERROR:
+        case GSM_TIMEOUT:
+        break;
+
+        default:
+        break;
+    }
+
+    return at_res;
 }
 
 int32_t gsm_CCID_cb(void)

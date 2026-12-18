@@ -783,6 +783,67 @@ void test_invalid_ntp_calendar_preserves_existing_clock(void)
     }
 }
 
+static void expect_cclk_time(const char *text, int32_t timezone,
+                             const rtc_t *expected)
+{
+    response_text = text;
+    modem_config_get_timezone_ExpectAndReturn(timezone);
+    rtc_sync_with_source_ExpectAndReturn(expected, RTC_SOURCE_GSM, true);
+    TEST_ASSERT_EQUAL_INT32(GSM_RESPONSE_OK, gsm_CCLK_cb());
+}
+
+/* Saha kaydi: sebeke +03 yerel saat verir; timezone 3 ise saat degismez. */
+void test_cclk_matching_timezone_keeps_network_local_time(void)
+{
+    const rtc_t expected = {.year = 26U, .month = 12U, .day = 18U,
+                            .hour = 10U, .minute = 47U, .second = 37U};
+    expect_cclk_time("\r\n+CCLK: \"26/12/18,10:47:37+12\"\r\n\r\nOK\r\n", 3,
+                     &expected);
+}
+
+/* Hata kaydi: timezone 2 iken NTP UTC+2 yazar; CCLK da ayni saati yazmali. */
+void test_cclk_uses_configured_timezone_like_ntp(void)
+{
+    const rtc_t expected = {.year = 26U, .month = 12U, .day = 18U,
+                            .hour = 9U, .minute = 47U, .second = 37U};
+    expect_cclk_time("\r\n+CCLK: \"26/12/18,10:47:37+12\"\r\n\r\nOK\r\n", 2,
+                     &expected);
+}
+
+void test_cclk_utc_timezone_crosses_year_boundary(void)
+{
+    const rtc_t expected = {.year = 26U, .month = 12U, .day = 31U,
+                            .hour = 22U, .minute = 30U, .second = 0U};
+    expect_cclk_time("\r\n+CCLK: \"27/01/01,01:30:00+12\"\r\n\r\nOK\r\n", 0,
+                     &expected);
+}
+
+void test_cclk_negative_zone_and_quarter_hours(void)
+{
+    /* -22 ceyrek = -5:30; yerel 20:00 -> UTC 01:30 (ertesi gun). */
+    const rtc_t expected = {.year = 28U, .month = 3U, .day = 1U,
+                            .hour = 1U, .minute = 30U, .second = 0U};
+    expect_cclk_time("\r\n+CCLK: \"28/02/29,20:00:00-22\"\r\n\r\nOK\r\n", 0,
+                     &expected);
+}
+
+void test_invalid_cclk_preserves_existing_clock(void)
+{
+    static const char *const invalid[] = {
+        "\r\n+CCLK: \"26/12/18,10:47:37\"\r\n\r\nOK\r\n",
+        "\r\n+CCLK: \"26/12/18,10:47:37+57\"\r\n\r\nOK\r\n",
+        "\r\n+CCLK: \"26/13/18,10:47:37+12\"\r\n\r\nOK\r\n",
+        "\r\n+CCLK: 26/12/18,10:47:37+12\r\n\r\nOK\r\n"
+    };
+    for (size_t index = 0U; index < sizeof(invalid) / sizeof(invalid[0]);
+         index++)
+    {
+        response_text = invalid[index];
+        modem_config_get_timezone_IgnoreAndReturn(3);
+        TEST_ASSERT_EQUAL_INT32(GSM_RESPONSE_OK, gsm_CCLK_cb());
+    }
+}
+
 void test_registration_callbacks_preserve_modem_error_and_timeout(void)
 {
     response_text = "\r\nERROR\r\n";
