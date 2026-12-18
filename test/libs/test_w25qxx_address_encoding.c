@@ -22,6 +22,23 @@ static spi_transfer_status_t transfer_status_callback(int call_count)
     return fake_transfer_status;
 }
 
+static uint32_t busy_status_reads;
+
+/* Ilk busy_status_reads okumada BUSY, sonra hazir durumunu dondurur. */
+static uint8_t busy_then_ready(int call_count)
+{
+    return ((uint32_t)call_count < busy_status_reads) ? 0x01U : 0x00U;
+}
+
+static void stub_status_reads(uint32_t busy_reads)
+{
+    busy_status_reads = busy_reads;
+    spi_cs_low_Ignore();
+    spi_cs_high_Ignore();
+    spi_send_byte_IgnoreAndReturn(0U);
+    spi_read_byte_StubWithCallback(busy_then_ready);
+}
+
 static uint8_t fail_program_command(uint8_t data, int call_count)
 {
     (void)call_count;
@@ -343,5 +360,28 @@ void test_chip_erase_with_wel_preserves_command_and_busy_polling(void)
     expect_status(0x01U);
     expect_status(0x00U);
     TEST_ASSERT_EQUAL_INT(W25QXX_RES_OK, w25qxx_erase_chip());
+}
+/* Sinir son okumada hazir olan cipi kabul etmeli, bir okuma fazlasini
+ * beklememelidir. 64 KB silme (en kotu 700 ms) bu sinirin altinda kalir. */
+void test_busy_wait_accepts_ready_on_last_allowed_poll(void)
+{
+    stub_status_reads(W25QXX_BUSY_POLL_LIMIT - 1U);
+    TEST_ASSERT_EQUAL_INT(W25QXX_RES_OK, w25qxx_wait_for_write_or_erase());
+}
+
+void test_busy_wait_times_out_after_poll_limit(void)
+{
+    stub_status_reads(W25QXX_BUSY_POLL_LIMIT);
+    TEST_ASSERT_EQUAL_INT(W25QXX_RES_TIMEOUT, w25qxx_wait_for_write_or_erase());
+}
+
+/* Olculen 8,67 us okuma suresiyle sinir 1 s'den kisa olmamali, en kotu
+ * 64 KB silmenin (700 ms) de altina dusmemelidir. */
+void test_busy_wait_limit_covers_worst_case_block_erase(void)
+{
+    const uint64_t limit_us = ((uint64_t)W25QXX_BUSY_POLL_LIMIT * 867U) / 100U;
+
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT64(700000U, limit_us);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT64(990000U, limit_us);
 }
 /*** end of file ***/

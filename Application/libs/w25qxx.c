@@ -56,6 +56,15 @@ _Static_assert(sizeof(spi_flash_layout_t) <= W25QXX_SIZE,
 
 #define w25qxx_wait_for_busy w25qxx_wait_for_write_or_erase
 
+/* Mesgul bekleme siniri, durum okumasi sayisi olarak. Sure yerine sayi
+ * kullanilir: kesmeler kapaliyken tick ilerlemez, sayac her baglamda biter.
+ * Bir durum okumasi SPI 3 MHz'de en az 8,67 us surer (BIST olcumu,
+ * 2026-12-18); 115000 okuma en az ~1 s eder. En uzun islem 64 KB silmedir:
+ * olculen 112-122 ms, AT25SF321B veri sayfasinda (Rev. I, s. 55) en kotu
+ * 700 ms. SPI hizi artarsa sinir yeniden hesaplanmalidir. Tum cip silme
+ * (en kotu 30 s) bu siniri asar; w25qxx_erase_chip() uretimde cagrilmaz. */
+#define W25QXX_BUSY_POLL_LIMIT  115000UL
+
 typedef struct
 {
 	uint8_t  data[W25QXX_SECTOR_SIZE];
@@ -125,31 +134,26 @@ static inline uint8_t w25qxx_read_status(void)
 
 int w25qxx_wait_for_write_or_erase(void)
 {
-	volatile uint32_t timeout = 300000u;
-	while (timeout > 0U)
-	{
-		if (SPI_TRANSFER_OK != spi_get_transfer_status())
-		{
-			return W25QXX_RES_TIMEOUT;
-		}
-		const uint8_t status = w25qxx_read_status();
-		if (SPI_TRANSFER_OK != spi_get_transfer_status())
-		{
-			return W25QXX_RES_TIMEOUT;
-		}
-		if (0U == (status & STATUS1_BUSY))
-		{
-			return W25QXX_RES_OK;
-		}
-		timeout--;
-	}
+    for (uint32_t poll = 0U; poll < W25QXX_BUSY_POLL_LIMIT; poll++)
+    {
+        if (SPI_TRANSFER_OK != spi_get_transfer_status())
+        {
+            return W25QXX_RES_TIMEOUT;
+        }
+        const uint8_t status = w25qxx_read_status();
+        if (SPI_TRANSFER_OK != spi_get_transfer_status())
+        {
+            return W25QXX_RES_TIMEOUT;
+        }
+        if (0U == (status & STATUS1_BUSY))
+        {
+            return W25QXX_RES_OK;
+        }
+    }
 
-	if(timeout == 0){
-		CCSLOG(XCOLOR_RED, "W25QXX wait for write/erase timeout!\r\n");
-		return W25QXX_RES_TIMEOUT;
-	}
+    CCSLOG(XCOLOR_RED, "W25QXX wait for write/erase timeout!\r\n");
 
-	return W25QXX_RES_OK;
+    return W25QXX_RES_TIMEOUT;
 }
 
 void w25qxx_write_enable(void)
@@ -432,7 +436,7 @@ int w25qxx_erase_sector(uint32_t addr)
 		return 1;
 	}
 
-	/* Sektor silme 45-400 ms surer ve kooperatif cekirdegi bloklar;
+	/* 4 KB silme olculen ~25 ms, en kotu 250 ms surer ve kooperatif cekirdegi bloklar;
 	 * EWDT'yi silme oncesi besle (write_buff icindeki desen ile ayni). */
 	bsp_kick_wdt();
 
