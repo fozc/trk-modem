@@ -16,6 +16,7 @@
 #include "boot_ipc.h"
 #include "breaker.h"
 #include "bsp.h"
+#include "console_port.h"
 #include "config_shell.h"
 #include "console_logger.h"
 #include "contiki.h"
@@ -53,6 +54,7 @@
 #include "shell.h"
 #include "stack_monitor.h"
 #include "system_status.h"
+#include "uart.h"
 #include "version.h"
 #include "w25qxx.h"
 #include "web_server.h"
@@ -298,7 +300,10 @@ __attribute__((noreturn)) void app_main(void)
     iec104_elog_shell_init();
     xmodem_app_init();
     app_ipc_init();
-#if !RF_SCP_OVER_MODBUS_PORT
+#if CONSOLE_OVER_MODBUS_PORT
+    /* Test derlemesi: UART4 konsola ayrildi, Modbus slave baslatilmaz. */
+    uart_set_rx_interrupt(UART_4, UART_RX_INT_ENABLE);
+#elif !RF_SCP_OVER_MODBUS_PORT
     modbus_process_init();
 #endif
 

@@ -29,6 +29,7 @@
 #include "rf_uart_bridge.h"
 #include "shell.h"
 #include "rf_hil_transport.h"
+#include "console_port.h"
 #include "at_engine2.h"
 /* USER CODE END Includes */
 
@@ -408,7 +409,38 @@ void USART3_IRQHandler(void)
 void UART4_IRQHandler(void)
 {
   /* USER CODE BEGIN UART4_IRQn 0 */
-#if RF_SCP_OVER_MODBUS_PORT
+#if CONSOLE_OVER_MODBUS_PORT
+	/* Test derlemesi: RS-485 hattindan gelen baytlar XMODEM aktifse ona,
+	 * degilse shell'e gider. */
+	const uint32_t isrflags = READ_REG(UART4->ISR);
+	const uint32_t cr1its   = READ_REG(UART4->CR1);
+
+	if (LL_USART_IsActiveFlag_PE(UART4))  { LL_USART_ClearFlag_PE(UART4);  }
+	if (LL_USART_IsActiveFlag_FE(UART4))  { LL_USART_ClearFlag_FE(UART4);  }
+	if (LL_USART_IsActiveFlag_NE(UART4))  { LL_USART_ClearFlag_NE(UART4);  }
+	if (LL_USART_IsActiveFlag_RTO(UART4)) { LL_USART_ClearFlag_RTO(UART4); }
+	if (LL_USART_IsActiveFlag_ORE(UART4)) { LL_USART_ClearFlag_ORE(UART4); }
+
+	if (LL_USART_IsActiveFlag_RXNE_RXFNE(UART4)
+		&& (cr1its & USART_CR1_RXNEIE_RXFNEIE))
+	{
+		const uint8_t rx_byte = LL_USART_ReceiveData8(UART4);
+
+		if (!(isrflags & (USART_ISR_FE | USART_ISR_PE)))
+		{
+			extern bool xmodem_is_active(void);
+			if (xmodem_is_active())
+			{
+				extern void xmodem_rx_isr(uint8_t data);
+				xmodem_rx_isr(rx_byte);
+			}
+			else
+			{
+				shell_on_rx_received((int)rx_byte);
+			}
+		}
+	}
+#elif RF_SCP_OVER_MODBUS_PORT
 	/* HIL bench build: UART4 carries SCP toward the PC simulator; the
 	 * Modbus slave RX path is not compiled (rf_hil_transport.h). Own
 	 * RS-485 echo frames are dropped later by the SCP DST check. */

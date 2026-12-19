@@ -7,6 +7,7 @@
  */
 #include "bsp.h"
 #include "main.h"
+#include "console_port.h"
 #include "contiki.h"
 #include "gpio.h"
 #include "uart.h"
@@ -320,9 +321,18 @@ void __attribute__ ((optimize("-O0"))) bsp_delay(uint32_t val)
 
 void bsp_putchr(int chr)
 {
+#if CONSOLE_OVER_MODBUS_PORT
+	/* Test derlemesi: konsol RS-485 hattinda; yon pini her bayt icin
+	 * acilip iletim bitince kapatilir. */
+	const uint8_t data = (uint8_t)chr;
+
+	uart_send_buffer_rs485(UART_4, MODBUS_OE_BSP_GPIO, MODBUS_OE_BSP_PIN,
+	                       true, &data, 1U);
+#else
 	//uart_send_byte(UART_1, chr);
 	while (!LL_LPUART_IsActiveFlag_TXE_TXFNF(LPUART1));
 	LL_LPUART_TransmitData8(LPUART1, (uint8_t)chr);
+#endif
 }
 
 
