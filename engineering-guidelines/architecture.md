@@ -323,10 +323,12 @@ Bloklama süresi (teorik, datasheet'ten; cihazda ölçülmemiştir):
   durum günlüğüne başlangıç ve bitiş kaydı yazar; günlük sektör sınırındaysa
   bir silme daha olur. En çok 9 silme, yalnız silmeler en fazla 2,25 s.
   Fider geçmişleri `fltlog clear` ile ayrıca silinir.
-- Dış watchdog her silme ve sayfa yazımından önce beslenir. Durum bekleme
-  döngüsü 300 000 sorgu sayar; SPI2 3 MHz'te (96 MHz / 32) yalnız veri
-  aktarımı en az 1,6 s sürer. Flash meşgul durumda takılırsa bu sürede
-  watchdog beslenmez.
+- Dış watchdog her silme ve sayfa yazımından önce beslenir. SPI2 48 MHz'te
+  (96 MHz / 2) çalışır. Durum bekleme en çok 1 s sürer ve tick ile ölçülür.
+  Kesmeler kapalıyken tick ilerlemediği için ayrıca 500 000 sorgu sınırı
+  vardır; 48 MHz'te bir sorgu en az 2,05 µs sürdüğünden bu da en az ~1 s
+  eder. En kötü 64 KB silme 700 ms'dir (AT25SF321B, Rev. I). Flash meşgul
+  durumda takılırsa bu sürede watchdog beslenmez.
 
 [AÇIK] Cihaz kabulünde ölçülecekler:
 

@@ -56,14 +56,16 @@ _Static_assert(sizeof(spi_flash_layout_t) <= W25QXX_SIZE,
 
 #define w25qxx_wait_for_busy w25qxx_wait_for_write_or_erase
 
-/* Mesgul bekleme siniri, durum okumasi sayisi olarak. Sure yerine sayi
- * kullanilir: kesmeler kapaliyken tick ilerlemez, sayac her baglamda biter.
- * Bir durum okumasi SPI 3 MHz'de en az 8,67 us surer (BIST olcumu,
- * 2026-12-18); 115000 okuma en az ~1 s eder. En uzun islem 64 KB silmedir:
+/* Mesgul bekleme siniri. Asil sinir 1 s'dir ve tick ile olculur; boylece
+ * SPI hizi degisse de sure ayni kalir. En uzun islem 64 KB silmedir:
  * olculen 112-122 ms, AT25SF321B veri sayfasinda (Rev. I, s. 55) en kotu
- * 700 ms. SPI hizi artarsa sinir yeniden hesaplanmalidir. Tum cip silme
- * (en kotu 30 s) bu siniri asar; w25qxx_erase_chip() uretimde cagrilmaz. */
-#define W25QXX_BUSY_POLL_LIMIT  115000UL
+ * 700 ms. Kesmeler kapaliyken tick ilerlemez; o durumda okuma sayisi
+ * siniri devreye girer. SPI 48 MHz'de bir durum okumasi en az 2,05 us
+ * surer (BIST olcumu, 2026-12-18): 500000 okuma en az ~1 s eder. Tum cip
+ * silme (en kotu 30 s) bu siniri asar; w25qxx_erase_chip() uretimde
+ * cagrilmaz. */
+#define W25QXX_BUSY_TIMEOUT_MS  1000U
+#define W25QXX_BUSY_MAX_POLLS   500000UL
 
 typedef struct
 {
@@ -134,7 +136,9 @@ static inline uint8_t w25qxx_read_status(void)
 
 int w25qxx_wait_for_write_or_erase(void)
 {
-    for (uint32_t poll = 0U; poll < W25QXX_BUSY_POLL_LIMIT; poll++)
+    const uint32_t start_ms = bsp_get_tick();
+
+    for (uint32_t poll = 0U; poll < W25QXX_BUSY_MAX_POLLS; poll++)
     {
         if (SPI_TRANSFER_OK != spi_get_transfer_status())
         {
@@ -148,6 +152,10 @@ int w25qxx_wait_for_write_or_erase(void)
         if (0U == (status & STATUS1_BUSY))
         {
             return W25QXX_RES_OK;
+        }
+        if ((bsp_get_tick() - start_ms) >= W25QXX_BUSY_TIMEOUT_MS)
+        {
+            break;
         }
     }
 
